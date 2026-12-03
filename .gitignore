@@ -1,0 +1,14 @@
+# Fichiers de simulation générés (recréés par iverilog / vvp)
+*.vcd
+sim/sim_*
+!sim/tb_*.v
+
+# Gowin EDA : préférences locales et sorties de synthèse / placement-routage
+*.gprj.user
+1st_part/impl/gwsynthesis/
+1st_part/impl/pnr/
+1st_part/impl/temp/
+
+# macOS / éditeurs
+.DS_Store
+*.swp

@@ -1,0 +1,4613 @@
+// font.hex : police IM-1, 256 caracteres x 16 lignes x 8 bits (rapport 04 par.5)
+// 1 octet par ligne ; bit 7 = pixel le plus a gauche ; ligne 15 et colonne 7 (bit 0) toujours vides
+// Majuscules/chiffres : lignes 2-11 ; minuscules courtes : 5-11 ; ligne de base : 11 ; jambages : 12-14
+// Remplace les 00 par tes dessins. Adresse d'un caractere = code x 16 (en hexa).
+
+// ---- 0x00 controle, non affiche ----
+@0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x01 controle, non affiche ----
+@10
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x02 controle, non affiche ----
+@20
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x03 controle, non affiche ----
+@30
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x04 controle, non affiche ----
+@40
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x05 controle, non affiche ----
+@50
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x06 controle, non affiche ----
+@60
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x07 controle, non affiche ----
+@70
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x08 Retour arriere (controle) ----
+@80
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x09 Tab (controle) ----
+@90
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x0A controle, non affiche ----
+@A0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x0B controle, non affiche ----
+@B0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x0C controle, non affiche ----
+@C0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x0D Entree (controle) ----
+@D0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x0E controle, non affiche ----
+@E0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x0F controle, non affiche ----
+@F0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x10 controle, non affiche ----
+@100
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x11 controle, non affiche ----
+@110
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x12 controle, non affiche ----
+@120
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x13 controle, non affiche ----
+@130
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x14 controle, non affiche ----
+@140
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x15 controle, non affiche ----
+@150
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x16 controle, non affiche ----
+@160
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x17 controle, non affiche ----
+@170
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x18 controle, non affiche ----
+@180
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x19 controle, non affiche ----
+@190
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x1A controle, non affiche ----
+@1A0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x1B Echap (controle) ----
+@1B0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x1C controle, non affiche ----
+@1C0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x1D controle, non affiche ----
+@1D0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x1E controle, non affiche ----
+@1E0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x1F controle, non affiche ----
+@1F0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x20 espace (vide, deja fait) ----
+@200
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x21 '!' ----
+@210
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x22 '"' ----
+@220
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x23 '#' ----
+@230
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x24 '$' ----
+@240
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x25 '%' ----
+@250
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x26 '&' ----
+@260
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x27 ''' ----
+@270
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x28 '(' ----
+@280
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x29 ')' ----
+@290
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x2A '*' ----
+@2A0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x2B '+' ----
+@2B0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x2C ',' ----
+@2C0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x2D '-' ----
+@2D0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x2E '.' ----
+@2E0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x2F '/' ----
+@2F0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x30 '0' ----
+@300
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x31 '1' ----
+@310
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x32 '2' ----
+@320
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x33 '3' ----
+@330
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x34 '4' ----
+@340
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x35 '5' ----
+@350
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x36 '6' ----
+@360
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x37 '7' ----
+@370
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x38 '8' ----
+@380
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x39 '9' ----
+@390
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x3A ':' ----
+@3A0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x3B ';' ----
+@3B0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x3C '<' ----
+@3C0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x3D '=' ----
+@3D0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x3E '>' ----
+@3E0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x3F '?' ----
+@3F0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x40 '@' ----
+@400
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x41 'A' ----
+@410
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x42 'B' ----
+@420
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x43 'C' ----
+@430
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x44 'D' ----
+@440
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x45 'E' ----
+@450
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x46 'F' ----
+@460
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x47 'G' ----
+@470
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x48 'H' ----
+@480
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x49 'I' ----
+@490
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x4A 'J' ----
+@4A0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x4B 'K' ----
+@4B0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x4C 'L' ----
+@4C0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x4D 'M' ----
+@4D0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x4E 'N' ----
+@4E0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x4F 'O' ----
+@4F0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x50 'P' ----
+@500
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x51 'Q' ----
+@510
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x52 'R' ----
+@520
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x53 'S' ----
+@530
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x54 'T' ----
+@540
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x55 'U' ----
+@550
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x56 'V' ----
+@560
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x57 'W' ----
+@570
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x58 'X' ----
+@580
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x59 'Y' ----
+@590
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x5A 'Z' ----
+@5A0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x5B '[' ----
+@5B0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x5C '\' ----
+@5C0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x5D ']' ----
+@5D0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x5E '^' ----
+@5E0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x5F '_' ----
+@5F0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x60 '`' ----
+@600
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x61 'a' ----
+@610
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x62 'b' ----
+@620
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x63 'c' ----
+@630
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x64 'd' ----
+@640
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x65 'e' ----
+@650
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x66 'f' ----
+@660
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x67 'g' ----
+@670
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x68 'h' ----
+@680
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x69 'i' ----
+@690
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x6A 'j' ----
+@6A0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x6B 'k' ----
+@6B0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x6C 'l' ----
+@6C0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x6D 'm' ----
+@6D0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x6E 'n' ----
+@6E0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x6F 'o' ----
+@6F0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x70 'p' ----
+@700
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x71 'q' ----
+@710
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x72 'r' ----
+@720
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x73 's' ----
+@730
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x74 't' ----
+@740
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x75 'u' ----
+@750
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x76 'v' ----
+@760
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x77 'w' ----
+@770
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x78 'x' ----
+@780
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x79 'y' ----
+@790
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x7A 'z' ----
+@7A0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x7B '{' ----
+@7B0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x7C '|' ----
+@7C0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x7D '}' ----
+@7D0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x7E '~' ----
+@7E0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x7F Suppr (controle) ----
+@7F0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x80 libre ----
+@800
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x81 libre ----
+@810
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x82 libre ----
+@820
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x83 libre ----
+@830
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x84 libre ----
+@840
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x85 libre ----
+@850
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x86 libre ----
+@860
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x87 libre ----
+@870
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x88 libre ----
+@880
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x89 libre ----
+@890
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x8A libre ----
+@8A0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x8B libre ----
+@8B0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x8C libre ----
+@8C0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x8D libre ----
+@8D0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x8E libre ----
+@8E0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x8F libre ----
+@8F0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x90 libre ----
+@900
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x91 libre ----
+@910
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x92 libre ----
+@920
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x93 libre ----
+@930
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x94 libre ----
+@940
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x95 libre ----
+@950
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x96 libre ----
+@960
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x97 libre ----
+@970
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x98 libre ----
+@980
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x99 libre ----
+@990
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x9A libre ----
+@9A0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x9B libre ----
+@9B0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x9C libre ----
+@9C0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x9D libre ----
+@9D0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x9E libre ----
+@9E0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0x9F libre ----
+@9F0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xA0 libre ----
+@A00
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xA1 libre ----
+@A10
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xA2 libre ----
+@A20
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xA3 livre sterling (Latin-1) ----
+@A30
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xA4 libre ----
+@A40
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xA5 libre ----
+@A50
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xA6 libre ----
+@A60
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xA7 paragraphe (Latin-1) ----
+@A70
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xA8 trema seul (Latin-1) ----
+@A80
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xA9 libre ----
+@A90
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xAA libre ----
+@AA0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xAB libre ----
+@AB0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xAC libre ----
+@AC0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xAD libre ----
+@AD0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xAE libre ----
+@AE0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xAF libre ----
+@AF0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xB0 degre (Latin-1) ----
+@B00
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xB1 libre ----
+@B10
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xB2 exposant 2 (Latin-1) ----
+@B20
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xB3 libre ----
+@B30
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xB4 libre ----
+@B40
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xB5 micro (Latin-1) ----
+@B50
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xB6 libre ----
+@B60
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xB7 libre ----
+@B70
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xB8 libre ----
+@B80
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xB9 libre ----
+@B90
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xBA libre ----
+@BA0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xBB libre ----
+@BB0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xBC libre ----
+@BC0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xBD libre ----
+@BD0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xBE libre ----
+@BE0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xBF libre ----
+@BF0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xC0 A accent grave (Latin-1) ----
+@C00
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xC1 libre ----
+@C10
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xC2 libre ----
+@C20
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xC3 libre ----
+@C30
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xC4 libre ----
+@C40
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xC5 libre ----
+@C50
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xC6 libre ----
+@C60
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xC7 libre ----
+@C70
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xC8 libre ----
+@C80
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xC9 E accent aigu (Latin-1) ----
+@C90
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xCA libre ----
+@CA0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xCB libre ----
+@CB0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xCC libre ----
+@CC0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xCD libre ----
+@CD0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xCE libre ----
+@CE0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xCF libre ----
+@CF0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xD0 libre ----
+@D00
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xD1 libre ----
+@D10
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xD2 libre ----
+@D20
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xD3 libre ----
+@D30
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xD4 libre ----
+@D40
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xD5 libre ----
+@D50
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xD6 libre ----
+@D60
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xD7 libre ----
+@D70
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xD8 libre ----
+@D80
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xD9 libre ----
+@D90
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xDA libre ----
+@DA0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xDB libre ----
+@DB0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xDC libre ----
+@DC0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xDD libre ----
+@DD0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xDE libre ----
+@DE0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xDF libre ----
+@DF0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xE0 a accent grave (Latin-1) ----
+@E00
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xE1 libre ----
+@E10
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xE2 a circonflexe (Latin-1) ----
+@E20
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xE3 libre ----
+@E30
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xE4 libre ----
+@E40
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xE5 libre ----
+@E50
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xE6 libre ----
+@E60
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xE7 c cedille (Latin-1) ----
+@E70
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xE8 e accent grave (Latin-1) ----
+@E80
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xE9 e accent aigu (Latin-1) ----
+@E90
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xEA e circonflexe (Latin-1) ----
+@EA0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xEB e trema (Latin-1) ----
+@EB0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xEC libre ----
+@EC0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xED libre ----
+@ED0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xEE i circonflexe (Latin-1) ----
+@EE0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xEF i trema (Latin-1) ----
+@EF0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xF0 libre ----
+@F00
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xF1 libre ----
+@F10
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xF2 libre ----
+@F20
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xF3 libre ----
+@F30
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xF4 o circonflexe (Latin-1) ----
+@F40
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xF5 libre ----
+@F50
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xF6 libre ----
+@F60
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xF7 libre ----
+@F70
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xF8 libre ----
+@F80
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xF9 u accent grave (Latin-1) ----
+@F90
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xFA libre ----
+@FA0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xFB u circonflexe (Latin-1) ----
+@FB0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xFC libre ----
+@FC0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xFD libre ----
+@FD0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xFE libre ----
+@FE0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15
+// ---- 0xFF libre ----
+@FF0
+00    // ligne  0
+00    // ligne  1
+00    // ligne  2
+00    // ligne  3
+00    // ligne  4
+00    // ligne  5
+00    // ligne  6
+00    // ligne  7
+00    // ligne  8
+00    // ligne  9
+00    // ligne 10
+00    // ligne 11
+00    // ligne 12
+00    // ligne 13
+00    // ligne 14
+00    // ligne 15

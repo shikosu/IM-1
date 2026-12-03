@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Fiche ISA IM-1 v1.0</title>
+<style>
+@page { size: A4; margin: 9mm; }
+* { box-sizing: border-box; }
+body { font-family: "DejaVu Sans", Arial, sans-serif; font-size: 8.3pt; color:#111; margin:0; line-height:1.25; }
+.page { page-break-after: always; }
+.page:last-child { page-break-after: auto; }
+h1 { font-size: 13pt; margin: 0 0 1mm 0; }
+h1 small { font-size: 8pt; font-weight: normal; color:#444; }
+h2 { font-size: 9.5pt; margin: 2.2mm 0 1mm 0; padding: 0.6mm 1.5mm; background:#222; color:#fff; }
+table { border-collapse: collapse; width: 100%; }
+td, th { border: 0.3mm solid #888; padding: 0.5mm 1.2mm; vertical-align: top; }
+th { background: #e6e6e6; text-align: left; }
+code, .m { white-space: nowrap; font-family: "DejaVu Sans Mono", monospace; font-size: 7.9pt; }
+.cols { display: flex; gap: 3mm; }
+.cols > div { flex: 1; }
+.fmt { table-layout: fixed; }
+.fmt td { text-align: center; font-family: "DejaVu Sans Mono", monospace; font-size: 7.6pt; padding: 0.6mm 0.3mm; }
+.fmt td.n { text-align:left; font-weight:bold; font-family: "DejaVu Sans", Arial; }
+.op { background:#dbe8ff; } .rd { background:#ffe3c4; } .r1 { background:#d9f2d9; } .r2 { background:#f2dcf2; } .fn { background:#eee; } .im { background:#fff6b3; }
+.fmt .bits td { font-size:6.8pt; color:#555; border:none; padding:0; text-align:center; }
+.note { font-size: 7.6pt; color:#333; margin: 0.8mm 0; }
+.box { border: 0.4mm solid #222; padding: 1.2mm 2mm; margin: 1mm 0; }
+.big { font-size: 9.5pt; font-weight: bold; }
+.c { text-align:center; }
+.ex td { font-family: "DejaVu Sans Mono", monospace; font-size: 7.6pt; }
+</style></head><body>
+
+<!-- ======================= RECTO ======================= -->
+<div class="page">
+<h1>IM-1 — Fiche ISA v1.0 <small>(validée le 30/11/2026 · instructions 16 bits · mémoire adressée par mots de 16 bits · rapport 01)</small></h1>
+
+<div class="cols">
+<div>
+<h2>Registres</h2>
+<table>
+<tr><th>Reg</th><th>Rôle (convention)</th><th>Sauvé par</th></tr>
+<tr><td>R0</td><td><b>toujours 0</b> (écriture ignorée)</td><td>—</td></tr>
+<tr><td>R1</td><td>argument 1 / <b>valeur de retour</b></td><td>appelant</td></tr>
+<tr><td>R2, R3</td><td>arguments 2 et 3</td><td>appelant</td></tr>
+<tr><td>R4, R5</td><td>variables longues</td><td>appelé</td></tr>
+<tr><td>R6</td><td><b>SP</b> pile (init 0x8000, descend)</td><td>—</td></tr>
+<tr><td>R7</td><td><b>LR</b> retour (écrit par JAL)</td><td>PUSH si appel imbriqué</td></tr>
+<tr><td>PC</td><td>adresse de mot, 0x0000 au reset</td><td></td></tr>
+</table>
+</div>
+<div>
+<h2>Drapeaux (mis à jour par ALU et ADDI seulement)</h2>
+<table>
+<tr><th>Flag</th><th>= 1 quand…</th></tr>
+<tr><td>Z</td><td>résultat = 0</td></tr>
+<tr><td>N</td><td>bit 15 du résultat = 1</td></tr>
+<tr><td>C</td><td>ADD : retenue sortante · SUB : <b>emprunt</b> (A &lt; B non signé)</td></tr>
+<tr><td>V</td><td>débordement signé</td></tr>
+</table>
+<p class="note">AND, OR, XOR, décalages : C = 0, V = 0. LW, SW, LLI, LUI, branchements, sauts : flags inchangés.</p>
+</div>
+</div>
+
+<h2>Les 5 formats</h2>
+<table class="fmt"><colgroup><col style="width:4%"><col style="width:6%"><col style="width:6%"><col style="width:6%"><col style="width:6%"><col style="width:6%"><col style="width:6%"><col style="width:6%"><col style="width:6%"><col style="width:6%"><col style="width:6%"><col style="width:6%"><col style="width:6%"><col style="width:6%"><col style="width:6%"><col style="width:6%"><col style="width:6%"></colgroup>
+<tr class="bits"><td></td><td>15</td><td>14</td><td>13</td><td>12</td><td>11</td><td>10</td><td>9</td><td>8</td><td>7</td><td>6</td><td>5</td><td>4</td><td>3</td><td>2</td><td>1</td><td>0</td></tr>
+<tr><td class="n">R</td><td class="op" colspan="4">opcode</td><td class="rd" colspan="3">rd</td><td class="r1" colspan="3">rs1</td><td class="r2" colspan="3">rs2</td><td class="fn" colspan="3">fn</td></tr>
+<tr><td class="n">I</td><td class="op" colspan="4">opcode</td><td class="rd" colspan="3">rd</td><td class="r1" colspan="3">rs1</td><td class="im" colspan="6">imm6 (signé, −32…+31)</td></tr>
+<tr><td class="n">L</td><td class="op" colspan="4">opcode</td><td class="rd" colspan="3">rd</td><td class="fn">0</td><td class="im" colspan="8">imm8 (non signé, 0…255)</td></tr>
+<tr><td class="n">B</td><td class="op" colspan="4">opcode</td><td class="rd" colspan="3">cond</td><td class="im" colspan="9">imm9 (signé, −256…+255)</td></tr>
+<tr><td class="n">J</td><td class="op" colspan="4">opcode</td><td class="im" colspan="12">imm12 (signé, −2048…+2047)</td></tr>
+</table>
+<p class="note">Le champ [11:9] est <b>lu</b> (source) pour SW et LUI, <b>écrit</b> pour les autres. sext = extension de signe sur 16 bits.</p>
+
+<h2>Opcodes</h2>
+<table>
+<tr><th>Op</th><th>Syntaxe</th><th>Fmt</th><th>Opération</th><th>Flags</th><th>Hexa = …</th></tr>
+<tr><td class="m">0</td><td class="m">ADD… rd, rs1, rs2</td><td>R</td><td>rd ← rs1 <i>op</i> rs2 (fn ci-dessous)</td><td>oui</td><td class="m">0000 + rd + rs1 + rs2 + fn</td></tr>
+<tr><td class="m">1</td><td class="m">ADDI rd, rs1, imm6</td><td>I</td><td>rd ← rs1 + sext(imm6)</td><td>oui</td><td class="m">1000 + rd + rs1 + imm6</td></tr>
+<tr><td class="m">2</td><td class="m">LW rd, imm6(rs1)</td><td>I</td><td>rd ← MEM[rs1 + sext(imm6)]</td><td>—</td><td class="m">2000 + rd + rs1 + imm6</td></tr>
+<tr><td class="m">3</td><td class="m">SW rd, imm6(rs1)</td><td>I</td><td>MEM[rs1 + sext(imm6)] ← rd</td><td>—</td><td class="m">3000 + rd + rs1 + imm6</td></tr>
+<tr><td class="m">4</td><td class="m">LLI rd, imm8</td><td>L</td><td>rd ← 0x00 : imm8 (octet haut mis à 0)</td><td>—</td><td class="m">4000 + rd + imm8</td></tr>
+<tr><td class="m">5</td><td class="m">LUI rd, imm8</td><td>L</td><td>rd ← imm8 : rd[7:0] (octet bas <b>gardé</b>)</td><td>—</td><td class="m">5000 + rd + imm8</td></tr>
+<tr><td class="m">6</td><td class="m">Bcc imm9</td><td>B</td><td>si cond : PC ← PC + 1 + sext(imm9)</td><td>—</td><td class="m">6000 + cond + imm9</td></tr>
+<tr><td class="m">7</td><td class="m">JAL imm12</td><td>J</td><td>R7 ← PC + 1 ; PC ← PC + 1 + sext(imm12)</td><td>—</td><td class="m">7000 + imm12</td></tr>
+<tr><td class="m">8</td><td class="m">JALR rd, rs1, imm6</td><td>I</td><td>rd ← PC + 1 ; PC ← rs1 + sext(imm6)</td><td>—</td><td class="m">8000 + rd + rs1 + imm6</td></tr>
+<tr><td class="m">9</td><td class="m">HALT</td><td>—</td><td>arrêt du CPU (seul le reset relance)</td><td>—</td><td class="m">9000</td></tr>
+<tr><td class="m">A–F</td><td colspan="5">réservés (MUL, octets, interruptions…) → le CPU passe en HALT</td></tr>
+</table>
+
+<div class="cols">
+<div>
+<h2>Fonctions ALU (opcode 0, champ fn)</h2>
+<table>
+<tr><th>fn</th><th>Instr.</th><th>Opération</th></tr>
+<tr><td class="m">0</td><td class="m">ADD</td><td>rs1 + rs2</td></tr>
+<tr><td class="m">1</td><td class="m">SUB</td><td>rs1 − rs2</td></tr>
+<tr><td class="m">2</td><td class="m">AND</td><td>ET bit à bit</td></tr>
+<tr><td class="m">3</td><td class="m">OR</td><td>OU bit à bit</td></tr>
+<tr><td class="m">4</td><td class="m">XOR</td><td>OU exclusif</td></tr>
+<tr><td class="m">5</td><td class="m">SLL</td><td>rs1 &lt;&lt; rs2[3:0] (entre des 0)</td></tr>
+<tr><td class="m">6</td><td class="m">SRL</td><td>rs1 &gt;&gt; rs2[3:0] (entre des 0)</td></tr>
+<tr><td class="m">7</td><td class="m">SRA</td><td>rs1 &gt;&gt; rs2[3:0] (recopie bit 15)</td></tr>
+</table>
+</div>
+<div>
+<h2>Conditions (format B, champ cond)</h2>
+<table>
+<tr><th>cond</th><th>Instr.</th><th>Après CMP a, b</th><th>Test</th><th>+ hexa</th></tr>
+<tr><td class="m">0</td><td class="m">B</td><td>toujours</td><td>—</td><td class="m">000</td></tr>
+<tr><td class="m">1</td><td class="m">BEQ</td><td>a = b</td><td>Z=1</td><td class="m">200</td></tr>
+<tr><td class="m">2</td><td class="m">BNE</td><td>a ≠ b</td><td>Z=0</td><td class="m">400</td></tr>
+<tr><td class="m">3</td><td class="m">BLT</td><td>a &lt; b signé</td><td>N≠V</td><td class="m">600</td></tr>
+<tr><td class="m">4</td><td class="m">BGE</td><td>a ≥ b signé</td><td>N=V</td><td class="m">800</td></tr>
+<tr><td class="m">5</td><td class="m">BLTU</td><td>a &lt; b non signé</td><td>C=1</td><td class="m">A00</td></tr>
+<tr><td class="m">6</td><td class="m">BGEU</td><td>a ≥ b non signé</td><td>C=0</td><td class="m">C00</td></tr>
+<tr><td class="m">7</td><td class="m">BGT</td><td>a &gt; b signé</td><td>Z=0 et N=V</td><td class="m">E00</td></tr>
+</table>
+<p class="note">Pas de BLE : <span class="m">a ≤ b</span> ⇔ <span class="m">CMP b, a</span> puis <span class="m">BGE</span>.</p>
+</div>
+</div>
+
+<div class="box"><span class="big">Offset de saut = cible − (adresse du saut + 1)</span> &nbsp;·&nbsp; en mots &nbsp;·&nbsp; Bcc : ±256 &nbsp;·&nbsp; JAL : ±2048 &nbsp;·&nbsp; plus loin : <span class="m">LLI/LUI R5, cible</span> puis <span class="m">JALR R7, R5, 0</span></div>
+</div>
+
+<!-- ======================= VERSO ======================= -->
+<div class="page">
+<h1>IM-1 — Encoder à la main <small>(verso de la fiche ISA v1.0)</small></h1>
+
+<div class="box"><span class="big">Méthode « addition » :</span> une instruction = la somme en hexa de la base de l'opcode et des valeurs de chaque champ (tables ci-dessous). Les champs ne se chevauchent jamais, donc il n'y a <b>jamais de retenue</b> d'un champ sur l'autre.<br>
+<span class="m">ADD R1, R2, R3 = 0000 + 200 (rd=R1) + 080 (rs1=R2) + 018 (rs2=R3) + 0 (fn ADD) = <b>0298</b></span></div>
+
+<h2>Valeur à ajouter pour chaque registre</h2>
+<table>
+<tr><th>Registre</th><th class="c">R0</th><th class="c">R1</th><th class="c">R2</th><th class="c">R3</th><th class="c">R4</th><th class="c">R5</th><th class="c">R6 (SP)</th><th class="c">R7 (LR)</th></tr>
+<tr><td class="rd"><b>rd</b> ou <b>cond</b> (bits 11-9) ×200</td><td class="m c">000</td><td class="m c">200</td><td class="m c">400</td><td class="m c">600</td><td class="m c">800</td><td class="m c">A00</td><td class="m c">C00</td><td class="m c">E00</td></tr>
+<tr><td class="r1"><b>rs1</b> (bits 8-6) ×40</td><td class="m c">000</td><td class="m c">040</td><td class="m c">080</td><td class="m c">0C0</td><td class="m c">100</td><td class="m c">140</td><td class="m c">180</td><td class="m c">1C0</td></tr>
+<tr><td class="r2"><b>rs2</b> (bits 5-3) ×8</td><td class="m c">00</td><td class="m c">08</td><td class="m c">10</td><td class="m c">18</td><td class="m c">20</td><td class="m c">28</td><td class="m c">30</td><td class="m c">38</td></tr>
+</table>
+
+<h2>Immédiats négatifs (complément à 2)</h2>
+<div class="cols">
+<div>
+<table>
+<tr><th colspan="8">imm6 : valeur −n → <span class="m">40 − n</span> (en hexa)</th></tr>
+<tr><td class="m">−1 3F</td><td class="m">−2 3E</td><td class="m">−3 3D</td><td class="m">−4 3C</td><td class="m">−5 3B</td><td class="m">−6 3A</td><td class="m">−7 39</td><td class="m">−8 38</td></tr>
+<tr><td class="m">−9 37</td><td class="m">−10 36</td><td class="m">−12 34</td><td class="m">−16 30</td><td class="m">−20 2C</td><td class="m">−24 28</td><td class="m">−31 21</td><td class="m">−32 20</td></tr>
+</table>
+<p class="note">Positifs : 0 à 31 = <span class="m">00</span> à <span class="m">1F</span> (tels quels).</p>
+</div>
+<div>
+<table>
+<tr><th>Champ</th><th>−n devient</th><th>Exemples</th></tr>
+<tr><td>imm9 (Bcc)</td><td class="m">200 − n</td><td class="m">−1→1FF · −2→1FE · −10→1F6 · −256→100</td></tr>
+<tr><td>imm12 (JAL)</td><td class="m">1000 − n</td><td class="m">−1→FFF · −2→FFE · −100→F9C</td></tr>
+</table>
+<p class="note">Astuce binaire : −n = inverser tous les bits de (n − 1).</p>
+</div>
+</div>
+
+<h2>Exemples vérifiés en simulation</h2>
+<table class="ex">
+<tr><th>Instruction</th><th>Calcul</th><th>Hexa</th><th>Instruction</th><th>Calcul</th><th>Hexa</th></tr>
+<tr><td>ADDI R1, R1, −1</td><td>1000+200+040+3F</td><td><b>127F</b></td><td>LW R3, 0(R2)</td><td>2000+600+080+00</td><td><b>2680</b></td></tr>
+<tr><td>SW R1, 0(R2)</td><td>3000+200+080+00</td><td><b>3280</b></td><td>ADDI R3, R3, 1</td><td>1000+600+0C0+01</td><td><b>16C1</b></td></tr>
+<tr><td>LLI R1, 0x48 ('H')</td><td>4000+200+48</td><td><b>4248</b></td><td>LUI R1, 0x0F</td><td>5000+200+0F</td><td><b>520F</b></td></tr>
+<tr><td>CMP R1, R2</td><td>0000+000+040+010+1</td><td><b>0051</b></td><td>BNE −2</td><td>6000+400+1FE</td><td><b>65FE</b></td></tr>
+<tr><td>B −1 (boucle sur place)</td><td>6000+000+1FF</td><td><b>61FF</b></td><td>RET (JALR R0, R7, 0)</td><td>8000+000+1C0+00</td><td><b>81C0</b></td></tr>
+<tr><td>JAL 0x0100 depuis 0x0001</td><td>off = 100−2 = FE → 7000+0FE</td><td><b>70FE</b></td><td>JALR R7, R5, 0</td><td>8000+E00+140+00</td><td><b>8F40</b></td></tr>
+</table>
+
+<div class="cols">
+<div>
+<h2>Pseudo-instructions</h2>
+<table>
+<tr><th>Pseudo</th><th>Vraie instruction</th></tr>
+<tr><td class="m">NOP</td><td class="m">ADD R0,R0,R0 = 0000</td></tr>
+<tr><td class="m">MOV rd, rs</td><td class="m">ADD rd, rs, R0</td></tr>
+<tr><td class="m">CMP ra, rb</td><td class="m">SUB R0, ra, rb</td></tr>
+<tr><td class="m">TST ra</td><td class="m">OR R0, ra, R0</td></tr>
+<tr><td class="m">NEG rd, rs</td><td class="m">SUB rd, R0, rs</td></tr>
+<tr><td class="m">INC / DEC rd</td><td class="m">ADDI rd, rd, +1 / −1</td></tr>
+<tr><td class="m">LI rd, 0xHHLL</td><td class="m">LLI rd, LL <b>puis</b> LUI rd, HH</td></tr>
+<tr><td class="m">CALL cible</td><td class="m">JAL offset</td></tr>
+<tr><td class="m">RET</td><td class="m">JALR R0, R7, 0 = 81C0</td></tr>
+<tr><td class="m">JR rs</td><td class="m">JALR R0, rs, 0</td></tr>
+<tr><td class="m">PUSH rx</td><td class="m">ADDI R6,R6,−1 ; SW rx,0(R6)</td></tr>
+<tr><td class="m">POP rx</td><td class="m">LW rx,0(R6) ; ADDI R6,R6,1</td></tr>
+</table>
+</div>
+<div>
+<h2>Carte mémoire (adresses de mots)</h2>
+<table>
+<tr><td class="m">0000–0FFF</td><td>moniteur (variables 0F00–0FFF)</td></tr>
+<tr><td class="m">0010–001F</td><td>table de saut : 10 putc · 11 getc · 12 puts · 13 print_hex16 · 14 readline</td></tr>
+<tr><td class="m">1000–7FFF</td><td>RAM utilisateur, pile depuis 7FFF</td></tr>
+<tr><td class="m">8000–895F</td><td>VRAM 80×30 : mot = <span class="m">[fond][texte][car]</span>, ex. 0F48 = 'H' blanc/noir</td></tr>
+<tr><td class="m">F000 / F001</td><td>KBD_STATUS / KBD_DATA</td></tr>
+<tr><td class="m">F010 / F011</td><td>CURSOR_POS / CURSOR_CTRL</td></tr>
+<tr><td class="m">F020</td><td>TIMER_MS</td></tr>
+<tr><td class="m">F030 / F031</td><td>LEDS / BUTTONS</td></tr>
+<tr><td class="m">F040 / F041</td><td>UART_STATUS / UART_DATA</td></tr>
+</table>
+<h2>Erreurs fréquentes</h2>
+<p class="note">☐ offset calculé depuis l'adresse du saut au lieu de <b>adresse + 1</b><br>
+☐ LUI avant LLI (LLI efface l'octet haut)<br>
+☐ JAL dans une routine sans avoir fait PUSH R7<br>
+☐ imm6 hors de −32…+31 · offset Bcc hors de ±256<br>
+☐ SW : le registre <b>écrit en mémoire</b> est dans le champ rd</p>
+</div>
+</div>
+</div>
+</body></html>
