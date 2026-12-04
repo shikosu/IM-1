@@ -1,14 +1,18 @@
 # Fichiers de simulation générés (recréés par iverilog / vvp)
 *.vcd
-sim/sim_*
-!sim/tb_*.v
+archive/sim/sim_*
+!archive/sim/tb_*.v
 
 # Gowin EDA : préférences locales et sorties de synthèse / placement-routage
 *.gprj.user
-1st_part/impl/gwsynthesis/
-1st_part/impl/pnr/
-1st_part/impl/temp/
+archive/1st_part/impl/gwsynthesis/
+archive/1st_part/impl/pnr/
+archive/1st_part/impl/temp/
 
 # macOS / éditeurs
 .DS_Store
 *.swp
+
+# Sorties des tests et caches Python
+build/
+__pycache__/

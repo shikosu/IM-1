@@ -1,0 +1,57 @@
+#!/bin/sh
+# Lance tous les bancs de test de la référence IM-1 (depuis la racine du dépôt).
+# Prérequis : Icarus Verilog (brew install icarus-verilog).
+cd "$(dirname "$0")" || exit 1
+mkdir -p build
+status=0
+run() {   # $1 = module de tête, $2 = fichier du banc
+    printf '%-21s ' "$1"
+    if ! iverilog -g2005 -DIM1_SIM -s "$1" -o "build/$1" "$2" im1_ref.v 2> "build/$1.log"; then
+        echo "ECHEC de compilation (voir build/$1.log)"; status=1; return
+    fi
+    out=$(vvp -n "build/$1" | tee -a "build/$1.log" | grep -E '^(OK|ECHEC)' | tail -1)
+    echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+}
+run tb_cpu_ref    tb_cpu_ref.v
+run tb_tmds_ref   tb_system_ref.v
+run tb_uart_ref   tb_system_ref.v
+run tb_video_ref  tb_system_ref.v
+run tb_usb_ref    tb_system_ref.v
+run tb_top_ref    tb_system_ref.v
+run tb_top_kbd    tb_system_ref.v      # sommet complet + faux clavier USB (LED_MODE 3)
+run tb_top_noise  tb_system_ref.v      # idem avec des parasites sur D+ (filtre de la ligne J)
+run tb_monitor_uart_ref tb_system_ref.v # console UART du moniteur de mise en route
+run tb_sd_ref     tb_system_ref.v      # carte microSD : init, S, L, erreurs
+rm -f build/sd.img; python3 outils/im1sd.py put build/sd.img 3 exemples/hello.asm > /dev/null
+run tb_sd_img_ref tb_system_ref.v      # image fabriquee par l'outil Mac (im1sd.py) -> L -> G
+python3 outils/im1send.py exemples/hello.asm --words-out build/hello_words.hex > /dev/null
+python3 outils/im1send.py exemples/alpha.asm --words-out build/alpha_words.hex > /dev/null
+run tb_send_ref   tb_system_ref.v      # envoi d'un programme par l'UART (comme im1send.py) -> G
+sed 's/^\.equ DELAI,   120/.equ DELAI,   2/' exemples/arcenciel.asm > build/arcenciel_fast.asm
+python3 outils/im1send.py build/arcenciel_fast.asm --words-out build/rainbow_words.hex > /dev/null
+run tb_rainbow_ref tb_rainbow_ref.v    # arcenciel.asm (delai 2 ms) envoye par UART : couleurs defilantes (environ 1 min 30)
+printf '%-21s ' test_im1send
+out=$(python3 outils/test_im1send.py | tail -1); echo "$out"   # im1send.py contre un faux moniteur (pty)
+case "$out" in OK*) ;; *) status=1 ;; esac
+python3 outils/mk_monitor_uart.py > build/mk_monitor.log || { echo "ECHEC : generation du moniteur (build/mk_monitor.log)"; status=1; }
+for sc in flat1 mbr8 far frag full run; do   # systeme de fichiers FAT32 du moniteur (emulateur Python + fsck.fat/mtools)
+    printf '%-21s ' "fat32_$sc"
+    out=$(python3 outils/test_fs_emu.py $sc 2>&1 | grep -c '^ECHEC')
+    [ "$out" = "0" ] && echo "OK" || { echo "ECHEC ($out)"; status=1; }
+done
+printf '%-21s ' test_vi_emu
+out=$(python3 outils/test_vi_emu.py 2>&1 | tail -1); echo "$out"   # editeur vi : commandes, sauvegarde, terminal = HDMI
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+printf '%-21s ' test_im1send_sd
+out=$(python3 outils/test_im1send_sd.py 2>&1 | tail -1); echo "$out"   # im1send.py --sd : ecrit le programme sur la carte FAT32
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+printf '%-21s ' test_cube_emu
+out=$(python3 outils/test_cube_emu.py 2>&1 | tail -1); echo "$out"   # cube.asm : image = modele Python en virgule fixe
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+printf '%-21s ' test_cube_mv_emu
+out=$(python3 outils/test_cube_mv_emu.py 2>&1 | tail -1); echo "$out"   # cube_mv.asm : 3 axes, vitesses, touches UART et USB
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+run tb_system_ref tb_system_ref.v      # le plus long (environ 1 minute)
+[ $status -eq 0 ] && echo "Tous les tests passent." || echo "Au moins un test a echoue."
+exit $status

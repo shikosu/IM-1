@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""Fabrique monitor_uart.asm / monitor_uart.hex à partir de monitor_ref.asm.
+
+Le moniteur « UART » est le moniteur de référence + une console série :
+  - tout ce qui est écrit à l'écran (putc) est AUSSI envoyé sur l'UART (115200 8N1),
+    en UTF-8 (Latin-1 converti), CR → CR LF, retour arrière → BS espace BS ;
+  - getc accepte AUSSI les octets reçus sur l'UART (LF ignoré, DEL 127 → retour arrière).
+On peut donc piloter le système depuis un terminal série du Mac, sans clavier USB
+(et même sans écran). monitor_ref.asm reste la référence fidèle au rapport 06 :
+ce script ne le modifie pas, il fabrique une variante à côté.
+Usage : python3 outils/mk_monitor_uart.py   (depuis la racine du dépôt)
+"""
+import subprocess, sys, re
+sys.path.insert(0, 'outils')
+import asmpp
+
+src = open('monitor_ref.asm', encoding='utf-8').read()
+
+def sub(old, new):
+    global src
+    assert src.count(old) == 1, f'ancre introuvable ou multiple : {old[:50]!r}'
+    src = src.replace(old, new)
+
+sub('IM-1 — MONITEUR DE RÉFÉRENCE v0.1 (rapport 06)',
+    'IM-1 — MONITEUR DE RÉFÉRENCE v0.1 + CONSOLE UART (variante de bring-up)\n'
+    ';  Fichier GÉNÉRÉ par outils/mk_monitor_uart.py : ne pas modifier à la main.')
+
+sub('.equ KBD_STATUS,  0xF000      ; [0] événement en attente',
+    '.equ KBD_STATUS,  0xF000      ; [0] événement en attente\n'
+    '.equ UART_STATUS, 0xF040      ; [0] octet reçu, [1] émetteur libre ; +1 = UART_DATA')
+
+# putc : copie sur l'UART avant tout le reste
+sub('''putc:   PUSH R7
+        PUSH R4
+        PUSH R5
+        LI   R2, VARS
+''', '''putc:   PUSH R7
+        PUSH R4
+        PUSH R5
+        CALL utx                ; copie du caractère sur l'UART (détruit R2-R5, garde R1)
+        ADDI R2, R0, 13
+        CMP  R1, R2
+        BNE  pu_nc
+        ADDI R1, R0, 10         ; CR : le terminal reçoit CR puis LF
+        CALL utx
+        ADDI R1, R0, 13
+        J    pu_ok
+pu_nc:  ADDI R2, R0, 8
+        CMP  R1, R2
+        BNE  pu_ok
+        LLI  R1, 32             ; retour arrière : BS, espace, BS (efface sur le terminal)
+        CALL utx
+        ADDI R1, R0, 8
+        CALL utx
+pu_ok:  LI   R2, VARS
+''')
+
+# getc : clavier USB OU UART
+sub('''gc_wt:  LW   R1, 0(R2)
+        ADDI R3, R0, 1
+        AND  R1, R1, R3
+        BEQ  gc_wt              ; rien dans la FIFO
+        LW   R1, 1(R2)          ; KBD_DATA = {modificateurs, code} (retire l'événement)
+''', '''gc_wt:  LW   R1, 0(R2)
+        ADDI R3, R0, 1
+        AND  R1, R1, R3
+        BNE  gc_kb              ; une touche attend dans la FIFO clavier
+        LI   R2, UART_STATUS
+        LW   R1, 0(R2)
+        AND  R1, R1, R3         ; bit 0 : un octet est arrivé sur l'UART
+        BNE  gc_ur
+        LI   R2, KBD_STATUS
+        J    gc_wt
+gc_ur:  LW   R1, 1(R2)          ; UART_DATA : lit l'octet et l'efface
+        ADDI R2, R0, 10
+        CMP  R1, R2
+        BEQ  getc               ; LF ignoré (terminal qui envoie CR LF)
+        LLI  R2, 127
+        CMP  R1, R2
+        BNE  gc_ue
+        ADDI R1, R0, 8          ; DEL du terminal = retour arrière
+gc_ue:  RET
+gc_kb:  LW   R1, 1(R2)          ; KBD_DATA = {modificateurs, code} (retire l'événement)
+''')
+
+# putsp : comme puts, mais la chaîne est COMPACTÉE (2 caractères par mot, octet haut d'abord, 0 final)
+sub('''ps_end: POP  R4
+        POP  R7
+        RET
+''', '''ps_end: POP  R4
+        POP  R7
+        RET
+
+; putsp : R1 = adresse d'une chaîne compactée (2 caractères par mot, octet haut d'abord ; octet 0 = fin)
+putsp:  PUSH R7
+        PUSH R4
+        PUSH R5
+        MOV  R4, R1
+sp_lp:  LW   R5, 0(R4)
+        LLI  R1, 8
+        SRL  R1, R5, R1
+        TST  R1
+        BEQ  sp_end
+        CALL putc
+        LLI  R1, 0xFF
+        AND  R1, R5, R1
+        BEQ  sp_end
+        CALL putc
+        ADDI R4, R4, 1
+        J    sp_lp
+sp_end: POP  R5
+        POP  R4
+        POP  R7
+        RET
+''')
+
+# routines d'émission UART, avant puts
+sub('''; -----------------------------------------------------------------------------
+; puts : R1''', '''; -----------------------------------------------------------------------------
+; utb : envoie l'octet R1 sur l'UART (attend que l'émetteur soit libre).
+;       Détruit R2, R3, R4. Garde R1.
+; utx : idem pour un caractère Latin-1, envoyé en UTF-8 (0x80-0xBF → C2 xx,
+;       0xC0-0xFF → C3 xx-0x40). Détruit R2-R5. Garde R1.
+; -----------------------------------------------------------------------------
+utb:    LI   R2, UART_STATUS
+ub_w:   LW   R3, 0(R2)
+        ADDI R4, R0, 2
+        AND  R3, R3, R4
+        BEQ  ub_w               ; émetteur occupé
+        SW   R1, 1(R2)          ; UART_DATA : lance l'envoi
+        RET
+
+utx:    PUSH R7
+        MOV  R5, R1             ; copie du caractère
+        LLI  R2, 128
+        CMP  R1, R2
+        BLTU ux_1               ; ASCII : un seul octet
+        LLI  R2, 0xC0
+        CMP  R1, R2
+        BGEU ux_hi
+        LLI  R1, 0xC2           ; 0x80-0xBF : C2 puis l'octet tel quel
+        CALL utb
+        MOV  R1, R5
+        J    ux_1
+ux_hi:  LLI  R1, 0xC3           ; 0xC0-0xFF : C3 puis (octet - 0x40)
+        CALL utb
+        LLI  R2, 0x40
+        SUB  R1, R5, R2
+ux_1:   CALL utb
+        MOV  R1, R5
+        POP  R7
+        RET
+
+; -----------------------------------------------------------------------------
+; puts : R1''')
+
+
+# ---------------------------------------------------------------------------
+# Carte microSD : commandes I, S, L (secteurs bruts) — code dans outils/sd_fragment.asm
+# ---------------------------------------------------------------------------
+sd = open('outils/sd_fragment.asm', encoding='utf-8').read()
+fsf = open('outils/fs_fragment.asm', encoding='utf-8').read()
+# le code FAT32 est trop loin du début du moniteur pour des CALL directs : passe par des relais
+fsf = re.sub(r'(CALL\s+)putc\b', r'\1fp_putc', fsf)
+fsf = re.sub(r'(CALL\s+)puts\b', r'\1fp_puts', fsf)
+fsf = re.sub(r'JAL(\s+)main\b', r'JAL\1fp_main', fsf)
+sub("""; -----------------------------------------------------------------------------
+; Messages (1 caractère Latin-1 par mot)""", sd + fsf + """
+; -----------------------------------------------------------------------------
+; Messages (1 caractère Latin-1 par mot)""")
+# entrée 0x15 de la table de saut : API du système de fichiers (LI R5,fs_api ; JALR R0,R5,0)
+sub('''        RET                     ; 0x0015-0x001F réservés : retour immédiat
+        RET
+        RET
+''', '''        LI   R5, fs_api         ; 0x0015 : API fichiers (R1 = opération, R5 détruit)
+        JALR R0, R5, 0
+''')
+# commandes à plusieurs lettres (FS, LS, CAT, …) : testées avant les commandes d'une lettre
+sub("""m_cmd:  TST  R1
+        BEQ  main               ; ligne vide
+""", """m_cmd:  TST  R1
+        BEQ  main               ; ligne vide
+        LI   R5, wc_try         ; FS, LS, CAT… (ne revient ici que si ce n'est pas un mot-commande)
+        JALR R7, R5, 0
+""")
+# distribution des commandes S, L, I (JAL : les gestionnaires sont trop loin pour un Bcc)
+sub("""        BEQ  cmd_k
+err:    LI   R1, msg_err""", """        BEQ  cmd_k
+        LLI  R2, 0x53           ; 'S'
+        CMP  R1, R2
+        BNE  m_nl
+        JAL  cmd_s
+m_nl:   LLI  R2, 0x4C           ; 'L'
+        CMP  R1, R2
+        BNE  m_ni
+        JAL  cmd_l
+m_ni:   LLI  R2, 0x49           ; 'I'
+        CMP  R1, R2
+        BNE  err
+        JAL  cmd_i
+err:    LI   R1, msg_err""")
+# (aide : remplacée plus bas par une version compacte, voir pack_strings)
+
+sub('msg_banner: .string "IM-1 Moniteur v0.1 - référence\\r"',
+    'msg_banner: .string "IM-1 Moniteur v0.2 FAT32\\r"')
+
+
+# ---- chaînes compactées : messages et aide (2 caractères par mot) ----
+sys.path.insert(0, 'outils')
+from im1asm import parse_string
+HELP = ("R a        lire un mot\\rW a v      écrire un mot\\rD a        64 mots\\rE a        saisir des mots (vide = fin)\\r"
+        "G a        exécuter\\rC          effacer l'écran\\rK          codes clavier\\r"
+        "I          init SD\\rS n a [c]  sauver c secteurs bruts\\rL n a [c]  charger c secteurs bruts\\r"
+        "FS         monter la carte FAT32\\rLS         fichiers\\rCAT nom     afficher\\r"
+        "RM nom      supprimer\\rRUN nom [x] lancer un .IMX\\r")
+src = re.sub(r'^msg_help:.*$', lambda m: 'msg_help:   .string "' + HELP + '"', src, flags=re.M)
+PACK = {'msg_help', 'msg_banner', 'msg_sderr', 'msg_dir'} | {f'fs_m{i}' for i in range(1, 9)}
+def pack_line(m):
+    if m.group(1) not in PACK:
+        return m.group(0)
+    chars = parse_string('"' + m.group(2) + '"') + [0]
+    if len(chars) % 2:
+        chars.append(0)
+    words = [(chars[i] << 8) | chars[i + 1] for i in range(0, len(chars), 2)]
+    out = [f'{m.group(1)}:']
+    for k in range(0, len(words), 8):
+        out.append('        .word ' + ', '.join(f'0x{w:04X}' for w in words[k:k + 8]))
+    return '\n'.join(out)
+src = re.sub(r'^(\w+):\s*\.string\s+"(.*)"\s*$', pack_line, src, flags=re.M)
+# les appels qui affichent un de ces messages passent par putsp
+src = re.sub(r'(LI\s+R1,\s*(\w+)[^\n]*\n\s*CALL\s+)(fp_)?puts\b',
+             lambda m: m.group(1) + (m.group(3) or '') + 'putsp' if m.group(2) in PACK else m.group(0), src)
+src = re.sub(r'(LW\s+R1, -1\(R2\)\n\s*CALL\s+)(fp_)?puts\b', lambda m: m.group(1) + (m.group(2) or '') + 'putsp', src)
+src = asmpp.expand(src)
+import os
+if os.environ.get('IM1_SIZE'):
+    src = src.replace('.org 0x0E00', '.org 0x2000').replace('.org 0x0E80', '.org 0x2100')
+open('monitor_uart.asm', 'w', encoding='utf-8').write(src)
+out = subprocess.run([sys.executable, 'outils/im1asm.py', 'monitor_uart.asm', 'monitor_uart.lst',
+                      'monitor_uart.asm : moniteur de reference + console UART'],
+                     capture_output=True, text=True)
+if out.returncode:
+    print(out.stderr); sys.exit(1)
+labels = dict(l.split()[::-1] for l in out.stdout.split('\n') if l)
+subprocess.run([sys.executable, 'outils/densehex.py', 'monitor_uart.lst', 'monitor_uart.hex'], check=True)
+print('monitor_uart.hex genere ; fin du code :', max(int(a, 16) for a in labels.values() if int(a, 16) < 0xE00) if labels else '?')

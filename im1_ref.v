@@ -1,0 +1,1815 @@
+// =============================================================================
+//  IM-1 — IMPLÉMENTATION DE RÉFÉRENCE COMPLÈTE (un seul fichier)
+// =============================================================================
+//  But : avoir un IM-1 qui marche de bout en bout, pour COMPARER avec ta propre
+//  version quand tu l'auras écrite, et pour faire des TESTS.
+//
+//  Contenu (dans l'ordre du fichier) :
+//    1. im1r_alu          ALU 16 bits (rapport 02 §4.1)
+//    2. im1r_cpu          CPU multicycle FETCH/DECODE/EXEC/MEM/WB/HALT (rapport 02)
+//    3. im1r_ram          RAM 32 K mots double port (rapport 03 §2)
+//    4. im1r_vram         VRAM 80×30 double port (CPU / vidéo)
+//    5. im1r_uart         UART 8N1 115 200 bauds (phase P5)
+//   5b. im1r_sdspi        maître SPI pour la carte microSD (secteurs bruts)
+//    6. im1r_tmds_encoder encodeur TMDS 8b/10b (rapport 04 §3)
+//    7. im1r_video        timing 640×480, mode texte 80×30, police, palette, curseur
+//    8. im1r_usb_phy      USB low-speed couche 1 (NRZI, bit stuffing, SYNC, EOP)
+//    9. im1r_usb_xact     USB couches 2-3 (paquets, CRC, transactions SETUP/IN/OUT)
+//   10. im1r_usb_kbd      USB couche 4 (énumération, scrutation, événements touches)
+//   11. im1r_core         tout le système SANS primitive Gowin (simulable tel quel)
+//   12. im1r_top          sommet pour la Tang Nano 20K (rPLL, CLKDIV, OSER10, TLVDS_OBUF)
+//
+//  Tous les modules sont préfixés « im1r_ » (r = référence) : tu peux compiler
+//  ta version et celle-ci dans le même banc de test sans conflit de noms.
+//
+//  Spécification suivie : rapports 00 à 07 du dépôt IM-1 (ISA v1.0 validée),
+//  avec les décisions prises le 03/12/2026 :
+//    - opcode réservé (0xA–0xF) et SYS réservé (0x92xx–0x9Exx) → HALT ;
+//    - R1–R7 et les drapeaux Z N C V remis à 0 au reset ;
+//    - microarchitecture EXACTEMENT celle du rapport 02 (3 cycles, 5 pour LW) ;
+//    - écritures interdites en 0x0000–0x0EFF (code et tables du moniteur),
+//      la zone variables 0x0F00–0x0FFF reste inscriptible ;
+//    - LEDs : paramètre LED_MODE (0 = registre 0xF030, 1 = debug USB + halted, 2 = mise en route) ;
+//    - bouton S1 = reset ; seul S2 reste lisible dans BUTTONS (bit 1).
+//
+//  Langage : Verilog-2001. Simulation : Icarus Verilog avec -DIM1_SIM
+//  (initialise les mémoires à 0 au lieu de X). Fichiers lus par $readmemh :
+//  monitor_ref.hex (RAM) et font_ref.hex (police), voir les paramètres de im1r_top.
+//
+//  Vérifié en simulation (bancs tb_cpu_ref.v et tb_system_ref.v, ./run_tests.sh) ;
+//  PAS encore essayé sur la carte.
+// =============================================================================
+`timescale 1ns/1ps
+
+
+// =============================================================================
+// 1. ALU 16 bits — identique au rapport 02 §4.1
+// =============================================================================
+//  fn : 0 ADD, 1 SUB, 2 AND, 3 OR, 4 XOR, 5 SLL, 6 SRL, 7 SRA
+//  C = retenue (ADD) ou EMPRUNT (SUB, convention 8086) ; C = V = 0 sinon.
+module im1r_alu (
+    input  wire [15:0] a, b,
+    input  wire [2:0]  fn,
+    output reg  [15:0] y,
+    output wire        z, n,
+    output reg         c, v
+);
+    // Calcul sur 17 bits : le bit 16 donne la retenue (ADD) ou l'emprunt (SUB)
+    wire [16:0] sum  = {1'b0, a} + {1'b0, b};
+    wire [16:0] diff = {1'b0, a} - {1'b0, b};
+
+    always @(*) begin
+        c = 1'b0; v = 1'b0;                     // valeurs par défaut : pas de latch
+        case (fn)
+            3'd0: begin y = sum[15:0];  c = sum[16];
+                        v = (a[15] == b[15]) && (y[15] != a[15]); end
+            3'd1: begin y = diff[15:0]; c = diff[16];
+                        v = (a[15] != b[15]) && (y[15] != a[15]); end
+            3'd2: y = a & b;
+            3'd3: y = a | b;
+            3'd4: y = a ^ b;
+            3'd5: y = a << b[3:0];
+            3'd6: y = a >> b[3:0];
+            default: y = $signed(a) >>> b[3:0];   // SRA : recopie du bit 15
+        endcase
+    end
+    assign z = (y == 16'd0);
+    assign n = y[15];
+endmodule
+
+
+// =============================================================================
+// 2. CPU IM-1 — multicycle à contrôle câblé (rapport 02)
+// =============================================================================
+//  Interface à deux ports mémoire (rapport 02 §2) :
+//    port A = instructions (lecture seule), port B = données.
+//  Les deux ports ont une lecture SYNCHRONE : donnée disponible 1 cycle
+//  après l'adresse (comportement des BSRAM).
+//
+//  Machine d'états :
+//    FETCH  : l'adresse PC est présentée au port A
+//    DECODE : IR ← instruction ; PC ← PC + 1
+//    EXEC   : exécution (ALU, branchement, lancement LW/SW, HALT)
+//    MEM    : (LW seulement) la mémoire lit d_addr
+//    WB     : (LW seulement) rd ← d_rdata
+//    HALT   : arrêt jusqu'au reset
+//  Durée : 3 cycles par instruction, 5 pour LW.
+module im1r_cpu (
+    input  wire        clk,
+    input  wire        rst_n,       // reset asynchrone actif bas
+    output wire [15:0] i_addr,      // adresse instruction (= PC)
+    input  wire [15:0] i_data,      // instruction lue (1 cycle après i_addr)
+    output reg  [15:0] d_addr,      // adresse de donnée
+    output reg  [15:0] d_wdata,     // donnée à écrire
+    output reg         d_we,        // impulsion d'écriture (1 cycle)
+    output reg         d_re,        // impulsion de lecture (1 cycle, pour les E/S « destructives »)
+    input  wire [15:0] d_rdata,     // donnée lue (1 cycle après d_addr)
+    output wire        halted       // 1 quand le CPU est en HALT
+);
+    localparam [2:0] S_FETCH = 3'd0, S_DECODE = 3'd1, S_EXEC = 3'd2,
+                     S_MEM   = 3'd3, S_WB     = 3'd4, S_HALT = 3'd5;
+
+    reg  [2:0]  state;
+    reg  [15:0] pc;
+    reg  [15:0] ir;
+    reg         Z, N, C, V;          // drapeaux
+    reg  [15:0] rf [1:7];            // R1..R7 ; R0 n'existe pas (lit 0)
+
+    // ---- Découpage de l'instruction en champs (des fils, aucune logique) ----
+    wire [3:0]  op    = ir[15:12];
+    wire [2:0]  rd    = ir[11:9];    // destination, ou condition (format B)
+    wire [2:0]  rs1   = ir[8:6];
+    wire [2:0]  rs2   = ir[5:3];
+    wire [2:0]  fn    = ir[2:0];
+    wire [15:0] imm6  = {{10{ir[5]}}, ir[5:0]};    // extension de signe
+    wire [15:0] imm9  = {{7{ir[8]}},  ir[8:0]};
+    wire [15:0] imm12 = {{4{ir[11]}}, ir[11:0]};
+    wire [7:0]  imm8  = ir[7:0];                   // (le bit 8 du format L est ignoré)
+
+    // ---- Lecture des registres (asynchrone, 2 ports) ----
+    // SW (0x3) et LUI (0x5) lisent leur 2e source dans le champ [11:9]
+    wire [2:0]  ra = rs1;
+    wire [2:0]  rb = (op == 4'h3 || op == 4'h5) ? rd : rs2;
+    wire [15:0] A  = (ra == 3'd0) ? 16'd0 : rf[ra];
+    wire [15:0] B  = (rb == 3'd0) ? 16'd0 : rf[rb];
+
+    // ---- ALU partagée ----
+    // opcode 0 : B registre, fonction = fn ; sinon : B = imm6, fonction = ADD
+    // (ADDI, calcul d'adresse LW/SW, cible de JALR)
+    wire [15:0] alu_b  = (op == 4'h0) ? B  : imm6;
+    wire [2:0]  alu_fn = (op == 4'h0) ? fn : 3'd0;
+    wire [15:0] alu_y;
+    wire        az, an, ac, av;
+    im1r_alu u_alu (.a(A), .b(alu_b), .fn(alu_fn), .y(alu_y),
+                    .z(az), .n(an), .c(ac), .v(av));
+
+    // ---- Condition de branchement (rapport 01 §5.2) ----
+    reg take;
+    always @(*) begin
+        case (rd)
+            3'd0: take = 1'b1;               // B
+            3'd1: take = Z;                  // BEQ
+            3'd2: take = ~Z;                 // BNE
+            3'd3: take = N ^ V;              // BLT  (signé)
+            3'd4: take = ~(N ^ V);           // BGE  (signé)
+            3'd5: take = C;                  // BLTU (emprunt)
+            3'd6: take = ~C;                 // BGEU
+            default: take = ~Z & ~(N ^ V);   // BGT  (signé)
+        endcase
+    end
+
+    assign i_addr = pc;
+    assign halted = (state == S_HALT);
+
+    // ---- Machine d'états ----
+    integer k;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            state <= S_FETCH; pc <= 16'd0; ir <= 16'd0;
+            Z <= 1'b0; N <= 1'b0; C <= 1'b0; V <= 1'b0;
+            d_addr <= 16'd0; d_wdata <= 16'd0; d_we <= 1'b0; d_re <= 1'b0;
+            for (k = 1; k < 8; k = k + 1) rf[k] <= 16'd0;
+        end else begin
+            d_we <= 1'b0;                     // impulsions d'un seul cycle
+            d_re <= 1'b0;
+            case (state)
+            S_FETCH:  state <= S_DECODE;      // la mémoire capture i_addr = pc
+            S_DECODE: begin
+                ir    <= i_data;
+                pc    <= pc + 16'd1;          // en EXEC, pc = adresse suivante
+                state <= S_EXEC;
+            end
+            S_EXEC: begin
+                state <= S_FETCH;             // par défaut : instruction suivante
+                case (op)
+                4'h0, 4'h1: begin             // ALU (R) et ADDI : écrit rd + flags
+                    if (rd != 3'd0) rf[rd] <= alu_y;
+                    Z <= az; N <= an; C <= ac; V <= av;
+                end
+                4'h2: begin                   // LW : lance la lecture
+                    d_addr <= alu_y; d_re <= 1'b1; state <= S_MEM;
+                end
+                4'h3: begin                   // SW : lance l'écriture de B (= rd)
+                    d_addr <= alu_y; d_wdata <= B; d_we <= 1'b1;
+                end
+                4'h4: if (rd != 3'd0) rf[rd] <= {8'h00, imm8};     // LLI
+                4'h5: if (rd != 3'd0) rf[rd] <= {imm8, B[7:0]};    // LUI
+                4'h6: if (take) pc <= pc + imm9;                   // Bcc
+                4'h7: begin                                        // JAL
+                    rf[7] <= pc;  pc <= pc + imm12;
+                end
+                4'h8: begin                                        // JALR
+                    if (rd != 3'd0) rf[rd] <= pc;
+                    pc <= alu_y;              // A (ancienne valeur) + imm6
+                end
+                default: state <= S_HALT;     // 0x9 SYS (HALT et réservés) + 0xA..0xF
+                endcase
+            end
+            S_MEM: state <= S_WB;             // la mémoire lit d_addr
+            S_WB: begin
+                if (rd != 3'd0) rf[rd] <= d_rdata;
+                state <= S_FETCH;
+            end
+            default: state <= S_HALT;         // S_HALT : bloqué jusqu'au reset
+            endcase
+        end
+    end
+endmodule
+
+
+// =============================================================================
+// 3. RAM principale : 32 K mots × 16 bits, double port (rapport 03 §2)
+// =============================================================================
+//  Port A : lecture seule (instructions). Port B : lecture/écriture (données).
+//  Contenu initial = moniteur (fichier hex lu par $readmemh).
+module im1r_ram #(
+    parameter AW   = 15,
+    parameter INIT = "monitor_ref.hex"
+) (
+    input  wire          clk,
+    input  wire [AW-1:0] a_addr,
+    output reg  [15:0]   a_q,
+    input  wire [AW-1:0] b_addr,
+    input  wire [15:0]   b_wdata,
+    input  wire          b_we,
+    output reg  [15:0]   b_q
+);
+    reg [15:0] mem [0:(1<<AW)-1];
+`ifdef IM1_SIM
+    integer i;
+`endif
+    initial begin
+`ifdef IM1_SIM
+        for (i = 0; i < (1<<AW); i = i + 1) mem[i] = 16'h0000;   // simulation : 0 au lieu de X
+`endif
+        $readmemh(INIT, mem);                                    // puis le moniteur par-dessus
+    end
+
+    always @(posedge clk) a_q <= mem[a_addr];          // lecture synchrone
+    // Port B en mode « normal » (WRITE_MODE = 00) : pendant une écriture, la
+    // sortie b_q garde sa valeur. Le mode « lecture avant écriture » (10), qu'on
+    // obtient en lisant ET en écrivant dans le même cycle, n'est PAS accepté par
+    // les blocs DPB du GW2AR (erreur PA2122). Le CPU ne lit jamais pendant un SW.
+    always @(posedge clk) begin
+        if (b_we) mem[b_addr] <= b_wdata;
+        else      b_q <= mem[b_addr];
+    end
+endmodule
+
+
+// =============================================================================
+// 4. VRAM : 3 072 mots (3 blocs BSRAM) dont 2 400 utilisés (80 × 30)
+// =============================================================================
+//  Port A : CPU (lecture/écriture). Port B : contrôleur vidéo (lecture).
+//  Une case = {fond[15:12], texte[11:8], code caractère[7:0]}.
+module im1r_vram (
+    input  wire        clk,
+    input  wire [11:0] a_addr,
+    input  wire [15:0] a_wdata,
+    input  wire        a_we,
+    output reg  [15:0] a_q,
+    input  wire [11:0] b_addr,
+    output reg  [15:0] b_q
+);
+    reg [15:0] mem [0:3071];
+`ifdef IM1_SIM
+    integer i;
+    initial for (i = 0; i < 3072; i = i + 1) mem[i] = 16'h0000;
+`endif
+    // Adresses 3072..4095 (0x8C00..0x8FFF) : n'existent pas → repliées sur 0, écriture bloquée
+    wire        a_ok = (a_addr < 12'd3072);
+    wire [11:0] a_ix = a_ok ? a_addr : 12'd0;
+    wire [11:0] b_ix = (b_addr < 12'd3072) ? b_addr : 12'd0;
+
+    always @(posedge clk) begin                       // mode « normal », comme la RAM
+        if (a_we && a_ok) mem[a_ix] <= a_wdata;
+        else              a_q <= mem[a_ix];
+    end
+    always @(posedge clk) b_q <= mem[b_ix];
+endmodule
+
+
+// =============================================================================
+// 5. UART 8N1 (débogage, phase P5)
+// =============================================================================
+//  CLKS_PER_BIT = f_clk / débit. À 25,2 MHz et 115 200 bauds : 218,75 → 219
+//  (erreur 0,1 %, largement tolérée).
+//  Réception : tampon d'UN octet (rx_valid), écrasé si un nouvel octet arrive
+//  avant la lecture.
+module im1r_uart #(
+    parameter CLKS_PER_BIT = 219
+) (
+    input  wire       clk,
+    input  wire       rst_n,
+    // émission
+    input  wire [7:0] tx_data,
+    input  wire       tx_start,     // impulsion : envoyer tx_data (ignoré si occupé)
+    output wire       tx_ready,     // 1 = émetteur libre
+    output reg        tx,
+    // réception
+    input  wire       rx,
+    output wire [7:0] rx_data,      // octet en tête de la FIFO de réception
+    output wire       rx_valid,     // 1 = la FIFO contient au moins un octet
+    input  wire       rx_clear      // impulsion : octet lu par le CPU (le retire de la FIFO)
+);
+    // ---------------- Émetteur ----------------
+    reg [9:0]  tx_sh;                 // {stop, data[7:0], start}
+    reg [3:0]  tx_bits;               // bits restant à envoyer
+    reg [15:0] tx_cnt;
+    assign tx_ready = (tx_bits == 4'd0);
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            tx <= 1'b1; tx_sh <= 10'h3FF; tx_bits <= 4'd0; tx_cnt <= 16'd0;
+        end else if (tx_bits == 4'd0) begin
+            tx <= 1'b1;
+            if (tx_start) begin
+                tx_sh   <= {1'b1, tx_data, 1'b0};
+                tx_bits <= 4'd10;
+                tx_cnt  <= 16'd0;
+            end
+        end else begin
+            tx <= tx_sh[0];
+            if (tx_cnt == CLKS_PER_BIT - 1) begin
+                tx_cnt  <= 16'd0;
+                tx_sh   <= {1'b1, tx_sh[9:1]};
+                tx_bits <= tx_bits - 4'd1;
+            end else
+                tx_cnt <= tx_cnt + 16'd1;
+        end
+    end
+
+    // ---------------- Récepteur ----------------
+    reg [1:0]  rx_s;                  // synchroniseur 2 bascules (entrée externe)
+    reg [1:0]  rx_st;                 // 0 attente, 1 bit de start, 2 données, 3 stop
+    reg [15:0] rx_cnt;
+    reg [2:0]  rx_bit;
+    reg [7:0]  rx_sh;
+    localparam R_IDLE = 2'd0, R_START = 2'd1, R_DATA = 2'd2, R_STOP = 2'd3;
+    // FIFO de réception de 16 octets : un terminal qui COLLE du texte envoie les octets
+    // à cadence maximale, plus vite que le moniteur ne les traite (écho écran + UART).
+    reg [7:0]  rf [0:15];
+    reg [3:0]  rf_wr, rf_rd;
+    reg [4:0]  rf_n;
+    assign rx_valid = (rf_n != 5'd0);
+    assign rx_data  = rf[rf_rd];
+    wire       rf_push = (rx_st == R_STOP) && (rx_cnt == CLKS_PER_BIT - 1) && rx_s[1] && (rf_n != 5'd16);
+    wire       rf_pop  = rx_clear && (rf_n != 5'd0);
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            rx_s <= 2'b11; rx_st <= R_IDLE; rx_cnt <= 16'd0; rx_bit <= 3'd0;
+            rx_sh <= 8'd0; rf_wr <= 4'd0; rf_rd <= 4'd0; rf_n <= 5'd0;
+        end else begin
+            rx_s <= {rx_s[0], rx};
+            if (rf_push) begin rf[rf_wr] <= rx_sh; rf_wr <= rf_wr + 4'd1; end
+            if (rf_pop)  rf_rd <= rf_rd + 4'd1;
+            case ({rf_push, rf_pop})
+                2'b10:   rf_n <= rf_n + 5'd1;
+                2'b01:   rf_n <= rf_n - 5'd1;
+                default: ;
+            endcase
+            case (rx_st)
+            R_IDLE: if (!rx_s[1]) begin rx_st <= R_START; rx_cnt <= 16'd0; end
+            R_START:                          // vérifie le start au milieu du bit
+                if (rx_cnt == (CLKS_PER_BIT/2) - 1) begin
+                    rx_cnt <= 16'd0;
+                    if (!rx_s[1]) begin rx_st <= R_DATA; rx_bit <= 3'd0; end
+                    else rx_st <= R_IDLE;     // parasite
+                end else rx_cnt <= rx_cnt + 16'd1;
+            R_DATA:
+                if (rx_cnt == CLKS_PER_BIT - 1) begin
+                    rx_cnt <= 16'd0;
+                    rx_sh  <= {rx_s[1], rx_sh[7:1]};     // LSB en premier
+                    if (rx_bit == 3'd7) rx_st <= R_STOP;
+                    rx_bit <= rx_bit + 3'd1;
+                end else rx_cnt <= rx_cnt + 16'd1;
+            default:                          // R_STOP
+                if (rx_cnt == CLKS_PER_BIT - 1) begin
+                    rx_st <= R_IDLE;
+                end else rx_cnt <= rx_cnt + 16'd1;
+            endcase
+        end
+    end
+endmodule
+
+// =============================================================================
+// 5b. Maître SPI pour la carte microSD (mode 0, octet par octet)
+// =============================================================================
+//  Écrire un octet dans SD_DATA lance un échange de 8 bits : on envoie tx, on reçoit rx.
+//  Pendant ce temps busy = 1. Deux vitesses :
+//    fast = 0 : SCK = clk / 64  (≈ 394 kHz à 25,2 MHz) → obligatoire pendant l'initialisation
+//    fast = 1 : SCK = clk / 4   (≈ 6,3 MHz)            → lecture / écriture des secteurs
+//  SPI mode 0 : SCK repos bas, la carte change MISO après le front descendant, on lit MISO
+//  juste avant le front descendant (fin de la phase haute) : c'est le moment le plus sûr.
+module im1r_sdspi (
+    input  wire       clk,
+    input  wire       rst_n,
+    input  wire       start,        // impulsion : lancer l'échange de tx (ignorée si busy)
+    input  wire [7:0] tx,
+    input  wire       fast,
+    output reg        busy,
+    output reg  [7:0] rx,
+    output reg        sck,
+    output reg        mosi,
+    input  wire       miso
+);
+    reg [5:0] cnt;                  // compte les cycles d'une demi-période
+    reg [3:0] nbit;                 // fronts descendants restants
+    reg [7:0] sh;                   // registre à décalage (émission)
+    reg       miso_q;
+    wire [5:0] half = fast ? 6'd2 : 6'd32;
+    always @(posedge clk) miso_q <= miso;   // 1 bascule : évite un signal asynchrone dans la logique
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            busy <= 1'b0; rx <= 8'hFF; sck <= 1'b0; mosi <= 1'b1;
+            cnt <= 6'd0; nbit <= 4'd0; sh <= 8'hFF;
+        end else if (!busy) begin
+            sck <= 1'b0;
+            if (start) begin
+                busy <= 1'b1; sh <= tx; mosi <= tx[7]; nbit <= 4'd8; cnt <= half - 6'd1;
+            end
+        end else begin
+            if (cnt != 6'd0) cnt <= cnt - 6'd1;
+            else begin
+                cnt <= half - 6'd1;
+                if (!sck) sck <= 1'b1;                      // front montant : la carte lit MOSI
+                else begin                                  // front descendant
+                    sck  <= 1'b0;
+                    rx   <= {rx[6:0], miso_q};              // on lit MISO (fin de phase haute)
+                    sh   <= {sh[6:0], 1'b1};
+                    mosi <= sh[6];                          // bit suivant (sh[7] vient de partir)
+                    nbit <= nbit - 4'd1;
+                    if (nbit == 4'd1) begin busy <= 1'b0; mosi <= 1'b1; end
+                end
+            end
+        end
+    end
+endmodule
+
+
+// =============================================================================
+// 6. Encodeur TMDS — identique au rapport 04 §3 (vérifié contre la norme DVI)
+// =============================================================================
+module im1r_tmds_encoder (
+    input  wire       clk,
+    input  wire       rst_n,
+    input  wire [7:0] d,          // composante couleur
+    input  wire [1:0] c,          // {C1, C0} : {vsync, hsync} sur le canal bleu
+    input  wire       de,         // 1 = pixel visible
+    output reg  [9:0] q           // symbole de 10 bits
+);
+    // Étape 1 : minimisation des transitions (8 → 9 bits)
+    wire [3:0] n1_d = d[0]+d[1]+d[2]+d[3]+d[4]+d[5]+d[6]+d[7];
+    wire use_xnor = (n1_d > 4'd4) || (n1_d == 4'd4 && d[0] == 1'b0);
+    wire [8:0] qm;
+    assign qm[0] = d[0];
+    genvar i;
+    generate for (i = 1; i < 8; i = i + 1) begin : g_qm
+        assign qm[i] = use_xnor ? ~(qm[i-1] ^ d[i]) : (qm[i-1] ^ d[i]);
+    end endgenerate
+    assign qm[8] = ~use_xnor;
+
+    // Étape 2 : équilibrage DC (9 → 10 bits)
+    wire [3:0] n1_qm = qm[0]+qm[1]+qm[2]+qm[3]+qm[4]+qm[5]+qm[6]+qm[7];
+    wire signed [4:0] n1s  = {1'b0, n1_qm};
+    wire signed [4:0] diff = n1s + n1s - 5'sd8;      // N1 - N0
+    reg  signed [4:0] cnt;                           // disparité accumulée
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            cnt <= 5'sd0; q <= 10'd0;
+        end else if (!de) begin
+            cnt <= 5'sd0;
+            case (c)
+                2'b00:   q <= 10'b1101010100;
+                2'b01:   q <= 10'b0010101011;
+                2'b10:   q <= 10'b0101010100;
+                default: q <= 10'b1010101011;
+            endcase
+        end else if (cnt == 0 || diff == 0) begin
+            q   <= {~qm[8], qm[8], qm[8] ? qm[7:0] : ~qm[7:0]};
+            cnt <= qm[8] ? cnt + diff : cnt - diff;
+        end else if ((cnt > 0 && diff > 0) || (cnt < 0 && diff < 0)) begin
+            q   <= {1'b1, qm[8], ~qm[7:0]};
+            cnt <= cnt + (qm[8] ? 5'sd2 : 5'sd0) - diff;
+        end else begin
+            q   <= {1'b0, qm[8], qm[7:0]};
+            cnt <= cnt - (qm[8] ? 5'sd0 : 5'sd2) + diff;
+        end
+    end
+endmodule
+
+
+// =============================================================================
+// 7. Contrôleur vidéo : 640×480 @ 60 Hz, mode texte 80 × 30, 16 couleurs
+// =============================================================================
+//  Timing VGA 640×480 (horloge pixel 25,2 MHz) :
+//    horizontal : 640 visibles + 16 (front porch) + 96 (synchro) + 48 (back porch) = 800
+//    vertical   : 480 visibles + 10 + 2 (synchro) + 33 = 525
+//    synchros actives à l'état BAS.
+//
+//  Pipeline (rapport 04 §6) :
+//    t   : x, y → index de case → adresse VRAM (port B)
+//    t+1 : VRAM rend {attr, car} → adresse police = {car, ligne}
+//    t+2 : police rend 8 bits → pixel → couleur → palette → entrée des encodeurs
+//    t+3 : symboles TMDS en sortie (registre de l'encodeur)
+//  hsync, vsync, de, px, ligne, attr, curseur sont retardés pour rester alignés.
+module im1r_video #(
+    parameter FONT_HEX = "font_ref.hex"
+) (
+    input  wire        clk,             // 25,2 MHz
+    input  wire        rst_n,
+    output wire [11:0] vram_addr,       // vers le port B de la VRAM
+    input  wire [15:0] vram_q,
+    input  wire [11:0] cursor_pos,      // registre CURSOR_POS (0..2399)
+    input  wire [1:0]  cursor_ctrl,     // [0] visible, [1] clignotant
+    output wire [9:0]  tmds_r,          // symboles TMDS (canal 2)
+    output wire [9:0]  tmds_g,          // (canal 1)
+    output wire [9:0]  tmds_b           // (canal 0, porte hsync/vsync)
+);
+    // ---------------- Compteurs de balayage ----------------
+    reg [9:0] x, y;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            x <= 10'd0; y <= 10'd0;
+        end else if (x == 10'd799) begin
+            x <= 10'd0;
+            y <= (y == 10'd524) ? 10'd0 : y + 10'd1;
+        end else
+            x <= x + 10'd1;
+    end
+    wire de0 = (x < 10'd640) && (y < 10'd480);
+    wire hs0 = ~((x >= 10'd656) && (x < 10'd752));     // synchro active basse
+    wire vs0 = ~((y >= 10'd490) && (y < 10'd492));
+
+    // ---------------- Étage t : adresse de case ----------------
+    wire [6:0]  col  = x[9:3];
+    wire [5:0]  row  = y[9:4];
+    wire [3:0]  line = y[3:0];
+    // index = row*80 + col = (row<<6) + (row<<4) + col (pas de multiplieur)
+    wire [11:0] index = {row, 6'b0} + {2'b0, row, 4'b0} + {5'b0, col};
+    assign vram_addr = index;
+
+    // Curseur : comparaison faite au cycle t, puis retardée
+    reg [5:0] frame;                    // compteur d'images (clignotement)
+    reg       vs_prev;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin frame <= 6'd0; vs_prev <= 1'b1; end
+        else begin
+            vs_prev <= vs0;
+            if (vs_prev && !vs0) frame <= frame + 6'd1;    // début de vsync
+        end
+    end
+    wire blink_on = ~cursor_ctrl[1] | frame[5];         // bit 5 : ≈ 0,53 s
+    wire cur0 = (index == cursor_pos) && (line >= 4'd14) && cursor_ctrl[0] && blink_on;
+
+    // ---------------- Étage t+1 ----------------
+    reg [3:0] line_d1;
+    reg [2:0] px_d1;
+    reg       hs_d1, vs_d1, de_d1, cur_d1;
+    always @(posedge clk) begin
+        line_d1 <= line; px_d1 <= x[2:0];
+        hs_d1 <= hs0; vs_d1 <= vs0; de_d1 <= de0; cur_d1 <= cur0;
+    end
+
+    // Police : 256 caractères × 16 lignes × 8 bits, bit 7 = pixel de gauche
+    reg [7:0] font [0:4095];
+`ifdef IM1_SIM
+    integer fi;
+`endif
+    initial begin
+`ifdef IM1_SIM
+        for (fi = 0; fi < 4096; fi = fi + 1) font[fi] = 8'h00;
+`endif
+        $readmemh(FONT_HEX, font);
+    end
+    reg [7:0] font_q;
+    always @(posedge clk) font_q <= font[{vram_q[7:0], line_d1}];
+
+    // ---------------- Étage t+2 ----------------
+    reg [2:0] px_d2;
+    reg [7:0] attr_d2;
+    reg       hs_d2, vs_d2, de_d2, cur_d2;
+    always @(posedge clk) begin
+        px_d2 <= px_d1; attr_d2 <= vram_q[15:8];
+        hs_d2 <= hs_d1; vs_d2 <= vs_d1; de_d2 <= de_d1; cur_d2 <= cur_d1;
+    end
+    wire       pixel_on = font_q[3'd7 - px_d2] | cur_d2;
+    wire [3:0] color    = pixel_on ? attr_d2[3:0] : attr_d2[7:4];   // texte : fond
+
+    // Palette CGA 16 couleurs (rapport 04 §5)
+    reg [23:0] rgb;
+    always @(*) begin
+        case (color)
+            4'h0: rgb = 24'h000000;  4'h1: rgb = 24'h0000AA;
+            4'h2: rgb = 24'h00AA00;  4'h3: rgb = 24'h00AAAA;
+            4'h4: rgb = 24'hAA0000;  4'h5: rgb = 24'hAA00AA;
+            4'h6: rgb = 24'hAA5500;  4'h7: rgb = 24'hAAAAAA;
+            4'h8: rgb = 24'h555555;  4'h9: rgb = 24'h5555FF;
+            4'hA: rgb = 24'h55FF55;  4'hB: rgb = 24'h55FFFF;
+            4'hC: rgb = 24'hFF5555;  4'hD: rgb = 24'hFF55FF;
+            4'hE: rgb = 24'hFFFF55;  default: rgb = 24'hFFFFFF;
+        endcase
+    end
+
+    // ---------------- Encodeurs TMDS ----------------
+    im1r_tmds_encoder u_enc_r (.clk(clk), .rst_n(rst_n), .d(rgb[23:16]), .c(2'b00),
+                               .de(de_d2), .q(tmds_r));
+    im1r_tmds_encoder u_enc_g (.clk(clk), .rst_n(rst_n), .d(rgb[15:8]),  .c(2'b00),
+                               .de(de_d2), .q(tmds_g));
+    im1r_tmds_encoder u_enc_b (.clk(clk), .rst_n(rst_n), .d(rgb[7:0]),   .c({vs_d2, hs_d2}),
+                               .de(de_d2), .q(tmds_b));
+endmodule
+
+
+// =============================================================================
+// 8. USB low-speed, couche 1 : PHY (rapport 05 §5)
+// =============================================================================
+//  Horloge 12 MHz → 8 cycles par bit (1,5 Mbit/s).
+//  États de ligne en low-speed : J = (D+ 0, D- 1), K = (D+ 1, D- 0), SE0 = (0, 0).
+//
+//  Émission : SYNC (0x80, LSB en premier) + octets de tx_byte, NRZI + bit
+//  stuffing, puis EOP (2 bits SE0 + 1 bit J) et relâchement de la ligne.
+//  Keep-alive : EOP seul. Reset bus : SE0 tant que bus_reset = 1.
+//
+//  Réception : synchro 2 bascules, « PLL numérique » (phase remise à 0 à chaque
+//  transition J↔K, échantillon au milieu du bit), décodage NRZI, retrait des
+//  bits de stuffing, vérification du SYNC, fin sur SE0. Les octets (PID compris,
+//  SYNC exclu) sont écrits un par un via rx_we / rx_widx / rx_wbyte.
+module im1r_usb_phy (
+    input  wire       clk,              // 12 MHz
+    input  wire       rst_n,
+    // broches (le 3-états est fait dans le sommet)
+    input  wire       dp_i, dm_i,
+    output reg        dp_o, dm_o,
+    output reg        oe,
+    // émission
+    input  wire       tx_go,            // impulsion : envoyer tx_len octets
+    input  wire [3:0] tx_len,
+    output wire [3:0] tx_idx,           // index de l'octet demandé
+    input  wire [7:0] tx_byte,          // = tampon[tx_idx]
+    input  wire       eop_go,           // impulsion : keep-alive (EOP seul)
+    input  wire       bus_reset,        // niveau : SE0 forcé
+    output wire       tx_busy,
+    // réception
+    output wire       rx_active,
+    output reg        rx_we,
+    output reg  [3:0] rx_widx,
+    output reg  [7:0] rx_wbyte,
+    output reg        rx_done,          // impulsion : paquet terminé
+    output reg  [3:0] rx_len,           // nombre d'octets reçus (PID compris)
+    output reg        rx_err,           // erreur de stuffing / SYNC / longueur
+    // état de la ligne (synchronisé), pour la détection de connexion
+    output wire       line_j,
+    output wire       line_se0
+);
+    // ---------------- Synchronisation des entrées ----------------
+    reg [1:0] dp_s, dm_s;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin dp_s <= 2'b00; dm_s <= 2'b00; end
+        else begin dp_s <= {dp_s[0], dp_i}; dm_s <= {dm_s[0], dm_i}; end
+    end
+    wire is_j   = ~dp_s[1] &  dm_s[1];
+    wire is_k   =  dp_s[1] & ~dm_s[1];
+    wire is_se0 = ~dp_s[1] & ~dm_s[1];
+    assign line_j   = is_j;
+    assign line_se0 = is_se0;
+
+    // ================= ÉMISSION =================
+    localparam [1:0] T_IDLE = 2'd0, T_DATA = 2'd1, T_EOP = 2'd2;
+    reg [1:0] tst;
+    reg [2:0] tph;              // phase dans le bit (0..7)
+    reg       lvl_j;            // niveau NRZI courant : 1 = J, 0 = K
+    reg [7:0] tsh;              // octet en cours d'émission
+    reg [2:0] tbit;             // bit suivant de tsh
+    reg [3:0] tbyte;            // index du prochain octet à charger
+    reg [3:0] tlen;
+    reg       have_bits;        // il reste des bits de données
+    reg [2:0] ones;             // nombre de 1 consécutifs (stuffing)
+    reg [1:0] eop_slot;         // 0, 1 : SE0 ; 2 : J
+    assign tx_busy = (tst != T_IDLE) | bus_reset;
+    assign tx_idx  = tbyte;
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            tst <= T_IDLE; tph <= 3'd0; lvl_j <= 1'b1; tsh <= 8'd0; tbit <= 3'd0;
+            tbyte <= 4'd0; tlen <= 4'd0; have_bits <= 1'b0; ones <= 3'd0; eop_slot <= 2'd0;
+            dp_o <= 1'b0; dm_o <= 1'b1; oe <= 1'b0;
+        end else if (bus_reset) begin
+            tst <= T_IDLE; oe <= 1'b1; dp_o <= 1'b0; dm_o <= 1'b0;      // SE0 continu
+        end else begin
+            case (tst)
+            T_IDLE: begin
+                oe <= 1'b0; dp_o <= 1'b0; dm_o <= 1'b1;
+                if (tx_go) begin
+                    tst <= T_DATA; tph <= 3'd0; lvl_j <= 1'b1;   // la ligne part de J
+                    tsh <= 8'h80; tbit <= 3'd0;                  // SYNC = 00000001 (LSB en 1er)
+                    tbyte <= 4'd0; tlen <= tx_len; have_bits <= 1'b1; ones <= 3'd0;
+                end else if (eop_go) begin
+                    tst <= T_EOP; tph <= 3'd0; eop_slot <= 2'd0;
+                end
+            end
+            T_DATA: begin
+                if (tph == 3'd0) begin
+                    // Début d'un créneau de bit : on choisit le niveau de la ligne
+                    if (ones == 3'd6) begin                    // bit de stuffing (un 0)
+                        oe <= 1'b1; dp_o <= lvl_j; dm_o <= ~lvl_j;   // J→K ou K→J
+                        lvl_j <= ~lvl_j; ones <= 3'd0;
+                    end else if (have_bits) begin
+                        if (tsh[tbit] == 1'b0) begin           // 0 : la ligne change
+                            oe <= 1'b1; dp_o <= lvl_j; dm_o <= ~lvl_j;
+                            lvl_j <= ~lvl_j; ones <= 3'd0;
+                        end else begin                         // 1 : la ligne reste
+                            oe <= 1'b1; dp_o <= ~lvl_j; dm_o <= lvl_j;
+                            ones <= ones + 3'd1;
+                        end
+                        if (tbit == 3'd7) begin                // octet suivant
+                            tbit <= 3'd0;
+                            if (tbyte < tlen) begin tsh <= tx_byte; tbyte <= tbyte + 4'd1; end
+                            else have_bits <= 1'b0;
+                        end else tbit <= tbit + 3'd1;
+                    end else begin                             // plus de bits : EOP
+                        tst <= T_EOP; eop_slot <= 2'd0;
+                        oe <= 1'b1; dp_o <= 1'b0; dm_o <= 1'b0;
+                    end
+                end
+                tph <= tph + 3'd1;
+            end
+            default: begin                                     // T_EOP : SE0, SE0, J
+                oe <= 1'b1;
+                if (eop_slot == 2'd2) begin dp_o <= 1'b0; dm_o <= 1'b1; end
+                else                  begin dp_o <= 1'b0; dm_o <= 1'b0; end
+                if (tph == 3'd7) begin
+                    if (eop_slot == 2'd2) tst <= T_IDLE;       // ligne relâchée ensuite
+                    eop_slot <= eop_slot + 2'd1;
+                end
+                tph <= tph + 3'd1;
+            end
+            endcase
+        end
+    end
+
+    // ================= RÉCEPTION =================
+    localparam [1:0] R_IDLE = 2'd0, R_ACT = 2'd1, R_WAITJ = 2'd2;
+    reg [1:0] rst_r;
+    reg [2:0] rph;
+    reg       last_j;           // dernier état J/K vu (pour détecter les transitions)
+    reg       prev_j;           // niveau au bit précédent (décodage NRZI)
+    reg [2:0] rones;
+    reg [7:0] rsh;
+    reg [2:0] rnb;              // bits dans rsh
+    reg       got_sync;
+    reg [3:0] rcnt;
+    reg       rerr;
+    assign rx_active = (rst_r != R_IDLE);
+
+    wire       rbit  = (is_j == prev_j);            // NRZI : pas de changement = 1
+    wire [7:0] rbyte = {rbit, rsh[7:1]};            // octet complété (LSB en premier)
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            rst_r <= R_IDLE; rph <= 3'd0; last_j <= 1'b1; prev_j <= 1'b1; rones <= 3'd0;
+            rsh <= 8'd0; rnb <= 3'd0; got_sync <= 1'b0; rcnt <= 4'd0; rerr <= 1'b0;
+            rx_we <= 1'b0; rx_widx <= 4'd0; rx_wbyte <= 8'd0; rx_done <= 1'b0;
+            rx_len <= 4'd0; rx_err <= 1'b0;
+        end else begin
+            rx_we <= 1'b0; rx_done <= 1'b0;
+            case (rst_r)
+            R_IDLE:
+                if (!oe && !bus_reset && is_k) begin       // premier K = début du SYNC
+                    rst_r <= R_ACT; rph <= 3'd0; last_j <= 1'b0; prev_j <= 1'b1;
+                    rones <= 3'd0; rnb <= 3'd0; got_sync <= 1'b0; rcnt <= 4'd0; rerr <= 1'b0;
+                end
+            R_ACT: begin
+                // PLL numérique : chaque transition J↔K recale la phase
+                if ((is_j || is_k) && (is_j != last_j)) rph <= 3'd0;
+                else rph <= rph + 3'd1;
+                if (is_j || is_k) last_j <= is_j;
+
+                if (rph == 3'd4) begin                     // milieu du bit
+                    if (is_se0) begin                      // EOP : fin du paquet
+                        rst_r   <= R_WAITJ;
+                        rx_done <= 1'b1;
+                        rx_len  <= rcnt;
+                        rx_err  <= rerr | ~got_sync | (rcnt == 4'd0);
+                    end else begin
+                        prev_j <= is_j;
+                        if (rones == 3'd6) begin           // ce bit doit être un 0 de stuffing
+                            if (rbit) rerr <= 1'b1;        // 7 « 1 » de suite : erreur
+                            rones <= 3'd0;                 // on le jette
+                        end else begin
+                            rones <= rbit ? rones + 3'd1 : 3'd0;
+                            rsh   <= rbyte;
+                            rnb   <= rnb + 3'd1;
+                            if (rnb == 3'd7) begin         // octet complet
+                                if (!got_sync) begin
+                                    if (rbyte == 8'h80) got_sync <= 1'b1;
+                                    else rerr <= 1'b1;
+                                end else if (rcnt == 4'd11) begin
+                                    rerr <= 1'b1;          // paquet trop long
+                                end else begin
+                                    rx_we <= 1'b1; rx_widx <= rcnt; rx_wbyte <= rbyte;
+                                    rcnt  <= rcnt + 4'd1;
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            default:                                       // R_WAITJ : attendre le repos
+                if (is_j || oe) rst_r <= R_IDLE;
+            endcase
+        end
+    end
+endmodule
+
+
+// =============================================================================
+// 9. USB couches 2 et 3 : paquets et transactions (rapport 05 §6-7)
+// =============================================================================
+//  Commandes (x_cmd) :
+//    0 SETUP : jeton SETUP + DATA0 (8 octets x_setup) → attend ACK
+//    1 IN    : jeton IN → reçoit DATA0/DATA1 (CRC vérifié) puis envoie ACK, ou NAK/STALL
+//    2 OUT0  : jeton OUT + DATA1 vide (étape de statut) → attend ACK
+//    3 KEEP  : keep-alive (EOP seul)
+//  Résultats (x_res) : 0 ACK, 1 NAK, 2 STALL, 3 DATA0, 4 DATA1, 5 ERREUR
+module im1r_usb_xact (
+    input  wire        clk,
+    input  wire        rst_n,
+    input  wire        x_go,
+    input  wire [1:0]  x_cmd,
+    input  wire [6:0]  x_addr,
+    input  wire [3:0]  x_ep,
+    input  wire [63:0] x_setup,        // octet 0 dans [7:0]
+    output reg         x_done,
+    output reg  [2:0]  x_res,
+    output reg  [3:0]  x_rlen,         // longueur des données reçues (0..8)
+    input  wire [2:0]  x_rd_idx,
+    output wire [7:0]  x_rd_byte,      // donnée reçue n° x_rd_idx
+    output wire        x_busy,
+    // vers le PHY
+    output reg         tx_go,
+    output reg  [3:0]  tx_len,
+    input  wire [3:0]  tx_idx,
+    output wire [7:0]  tx_byte,
+    output reg         eop_go,
+    input  wire        tx_busy,
+    input  wire        rx_active,
+    input  wire        rx_we,
+    input  wire [3:0]  rx_widx,
+    input  wire [7:0]  rx_wbyte,
+    input  wire        rx_done,
+    input  wire [3:0]  rx_len,
+    input  wire        rx_err
+);
+    localparam [7:0] PID_OUT = 8'hE1, PID_IN = 8'h69, PID_SETUP = 8'h2D,
+                     PID_DATA0 = 8'hC3, PID_DATA1 = 8'h4B,
+                     PID_ACK = 8'hD2, PID_NAK = 8'h5A, PID_STALL = 8'h1E;
+    localparam [2:0] RES_ACK = 3'd0, RES_NAK = 3'd1, RES_STALL = 3'd2,
+                     RES_DATA0 = 3'd3, RES_DATA1 = 3'd4, RES_ERR = 3'd5;
+
+    // ---- CRC5 sur 11 bits (adresse + endpoint), envoyés LSB en premier ----
+    function [4:0] crc5_11;
+        input [10:0] d;
+        integer i; reg [4:0] c; reg fb;
+        begin
+            c = 5'h1F;
+            for (i = 0; i < 11; i = i + 1) begin
+                fb = d[i] ^ c[4];
+                c  = {c[3:0], 1'b0} ^ (fb ? 5'h05 : 5'h00);
+            end
+            crc5_11 = c;
+        end
+    endfunction
+    // ---- CRC16 : un octet de plus (LSB en premier) ----
+    function [15:0] crc16_byte;
+        input [15:0] c_in;
+        input [7:0]  d;
+        integer i; reg [15:0] c; reg fb;
+        begin
+            c = c_in;
+            for (i = 0; i < 8; i = i + 1) begin
+                fb = d[i] ^ c[15];
+                c  = {c[14:0], 1'b0} ^ (fb ? 16'h8005 : 16'h0000);
+            end
+            crc16_byte = c;
+        end
+    endfunction
+    function [7:0] rev8;
+        input [7:0] b;
+        rev8 = {b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]};
+    endfunction
+
+    // ---- Tampons ----
+    reg [7:0] tbuf [0:10];             // paquet à émettre (sans SYNC)
+    reg [7:0] rbuf [0:10];             // paquet reçu (PID compris)
+    assign tx_byte   = tbuf[tx_idx];
+    assign x_rd_byte = rbuf[{1'b0, x_rd_idx} + 4'd1];
+
+    always @(posedge clk) if (rx_we) rbuf[rx_widx] <= rx_wbyte;
+
+    // ---- Machine d'états ----
+    localparam [3:0] X_IDLE = 4'd0, X_TOK = 4'd1, X_TOK_W = 4'd2, X_GAP = 4'd3,
+                     X_DAT_W = 4'd5, X_RESP = 4'd6, X_CRC = 4'd7,
+                     X_ACKGAP = 4'd8, X_ACK_W = 4'd9, X_KEEP_W = 4'd10, X_END = 4'd11,
+                     X_POST = 4'd12;
+    reg [3:0]  xs;
+    reg [1:0]  cmd;
+    reg [10:0] tmr;
+    reg [15:0] rcrc;
+    reg [3:0]  ci;
+    reg [3:0]  rl;
+    reg        sent;                   // tx_go déjà donné, on attend la fin
+    reg [3:0]  post_next;              // état après le délai inter-paquets
+    integer    j;
+    assign x_busy = (xs != X_IDLE);
+
+    wire [10:0] tok_bits = {x_ep, x_addr};
+    wire [4:0]  c5       = crc5_11(tok_bits);
+    // CRC16 des 8 octets de la requête SETUP (calcul combinatoire)
+    function [15:0] crc16_64;
+        input [63:0] d;
+        integer i; reg [15:0] c;
+        begin
+            c = 16'hFFFF;
+            for (i = 0; i < 8; i = i + 1) c = crc16_byte(c, d[8*i +: 8]);
+            crc16_64 = c;
+        end
+    endfunction
+    wire [15:0] scrc = crc16_64(x_setup);
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            xs <= X_IDLE; cmd <= 2'd0; tmr <= 11'd0; post_next <= X_END; rcrc <= 16'hFFFF; ci <= 4'd0; rl <= 4'd0;
+            sent <= 1'b0; x_done <= 1'b0; x_res <= RES_ERR; x_rlen <= 4'd0;
+            tx_go <= 1'b0; tx_len <= 4'd0; eop_go <= 1'b0;
+            for (j = 0; j < 11; j = j + 1) tbuf[j] <= 8'h00;
+        end else begin
+            x_done <= 1'b0; tx_go <= 1'b0; eop_go <= 1'b0;
+            case (xs)
+            X_IDLE: if (x_go) begin
+                cmd <= x_cmd;
+                if (x_cmd == 2'd3) begin
+                    eop_go <= 1'b1; sent <= 1'b1; xs <= X_KEEP_W;
+                end else begin
+                    // Jeton : PID, {ep[0], addr}, {~CRC5 MSB en 1er, ep[3:1]}
+                    tbuf[0] <= (x_cmd == 2'd0) ? PID_SETUP : (x_cmd == 2'd1) ? PID_IN : PID_OUT;
+                    tbuf[1] <= {x_ep[0], x_addr};
+                    tbuf[2] <= {~c5[0], ~c5[1], ~c5[2], ~c5[3], ~c5[4], x_ep[3:1]};
+                    tx_len <= 4'd3; tx_go <= 1'b1; sent <= 1'b1; xs <= X_TOK_W;
+                end
+            end
+            X_TOK_W: begin
+                sent <= 1'b0;
+                if (!sent && !tx_busy) begin
+                    tmr <= 11'd0;
+                    xs  <= (cmd == 2'd1) ? X_RESP : X_GAP;
+                end
+            end
+            X_GAP: begin                        // intervalle entre paquets (4 bits)
+                tmr <= tmr + 11'd1;
+                if (tmr == 11'd31) begin
+                    if (cmd == 2'd0) begin      // DATA0 + 8 octets + CRC16
+                        tbuf[0] <= PID_DATA0;
+                        for (j = 0; j < 8; j = j + 1) tbuf[1+j] <= x_setup[8*j +: 8];
+                        tbuf[9]  <= rev8(~scrc[15:8]);   // ~CRC, bit de poids fort en premier
+                        tbuf[10] <= rev8(~scrc[7:0]);
+                        tx_len <= 4'd11; tx_go <= 1'b1; sent <= 1'b1; xs <= X_DAT_W;
+                    end else begin              // OUT0 : DATA1 vide, CRC16(∅) → 00 00
+                        tbuf[0] <= PID_DATA1; tbuf[1] <= 8'h00; tbuf[2] <= 8'h00;
+                        tx_len <= 4'd3; tx_go <= 1'b1; sent <= 1'b1; xs <= X_DAT_W;
+                    end
+                end
+            end
+            X_DAT_W: begin
+                sent <= 1'b0;
+                if (!sent && !tx_busy) begin tmr <= 11'd0; xs <= X_RESP; end
+            end
+            X_RESP: begin                       // attente de la réponse de l'appareil
+                if (rx_done) begin
+                    rl <= rx_len; tmr <= 11'd0; xs <= X_POST; post_next <= X_END;
+                    if (rx_err || (rbuf[0][3:0] != ~rbuf[0][7:4])) x_res <= RES_ERR;
+                    else if (rbuf[0] == PID_NAK)   x_res <= RES_NAK;
+                    else if (rbuf[0] == PID_STALL) x_res <= RES_STALL;
+                    else if (cmd != 2'd1)          x_res <= (rbuf[0] == PID_ACK) ? RES_ACK : RES_ERR;
+                    else if ((rbuf[0] == PID_DATA0 || rbuf[0] == PID_DATA1) && rx_len >= 4'd3) begin
+                        rcrc <= 16'hFFFF; ci <= 4'd1; post_next <= X_CRC;
+                    end else x_res <= RES_ERR;
+                end else begin
+                    tmr <= tmr + 11'd1;
+                    // pas de début de réponse en 24 bits, ou paquet interminable
+                    if ((!rx_active && tmr >= 11'd192) || tmr == 11'd2047) begin
+                        x_res <= RES_ERR; xs <= X_END;
+                    end
+                end
+            end
+            X_POST: begin                       // délai inter-paquets : ligne au repos + 3 bits
+                if (rx_active) tmr <= 11'd0;
+                else begin
+                    tmr <= tmr + 11'd1;
+                    if (tmr == 11'd23) xs <= post_next;
+                end
+            end
+            X_CRC: begin                        // CRC16 sur données + CRC reçus : résidu 0x800D
+                if (ci < rl) begin
+                    rcrc <= crc16_byte(rcrc, rbuf[ci]);
+                    ci   <= ci + 4'd1;
+                end else if (rcrc == 16'h800D) begin
+                    x_rlen <= rl - 4'd3;
+                    x_res  <= (rbuf[0] == PID_DATA0) ? RES_DATA0 : RES_DATA1;
+                    tmr <= 11'd0; xs <= X_ACKGAP;
+                end else begin
+                    x_res <= RES_ERR; xs <= X_END;   // pas d'ACK : l'appareil renverra
+                end
+            end
+            X_ACKGAP: begin                     // le délai inter-paquets est déjà fait (X_POST)
+                tmr <= tmr + 11'd1;
+                if (tmr == 11'd3) begin
+                    tbuf[0] <= PID_ACK; tx_len <= 4'd1; tx_go <= 1'b1; sent <= 1'b1;
+                    xs <= X_ACK_W;
+                end
+            end
+            X_ACK_W, X_KEEP_W: begin
+                sent <= 1'b0;
+                if (!sent && !tx_busy) xs <= X_END;
+            end
+            default: begin                      // X_END
+                x_done <= 1'b1; xs <= X_IDLE;
+            end
+            endcase
+        end
+    end
+endmodule
+
+
+// =============================================================================
+// 10. USB couche 4 : énumération et scrutation du clavier (rapport 05 §7-8)
+// =============================================================================
+//  Séquenceur matériel (option A du rapport 05). Étapes (sortie « step ») :
+//    0 attente connexion (J stable CONNECT_MS)   5 SET_CONFIGURATION(1)
+//    1 reset bus (SE0 RESET_MS, puis attente)    6 SET_PROTOCOL(boot)
+//    2 GET_DESCRIPTOR(device, 8)                 7 SET_IDLE(0) (STALL toléré)
+//    3 SET_ADDRESS(1) + 2 ms                     8 scrutation IN adresse 1 / EP1
+//    4 GET_DESCRIPTOR(configuration, 9)
+//  Hypothèse v1 du rapport : interface 0, endpoint 1.
+//  Keep-alive (EOP) envoyé à chaque milliseconde où le bus est libre.
+//  3 erreurs de suite sur une transaction → retour à l'étape 1 (reset bus).
+//
+//  Rapport boot (8 octets) : octet 0 = modificateurs, octets 2..7 = touches.
+//  Chaque touche PRÉSENTE maintenant et ABSENTE du rapport précédent produit un
+//  événement {modificateurs, code} envoyé au domaine CPU par poignée de main
+//  « toggle » (rapport 03 §5). Un rapport contenant 0x01 (trop de touches) est ignoré.
+module im1r_usb_kbd #(
+    parameter MS_TICKS      = 12000,   // cycles de 12 MHz par milliseconde
+    parameter CONNECT_MS    = 100,
+    parameter RESET_MS      = 50,
+    parameter RESET_WAIT_MS = 10,
+    parameter ADDR_WAIT_MS  = 2,
+    parameter POLL_MS       = 10
+) (
+    input  wire        clk,
+    input  wire        rst_n,
+    // vers la couche transactions
+    output reg         x_go,
+    output reg  [1:0]  x_cmd,
+    output reg  [6:0]  x_addr,
+    output reg  [3:0]  x_ep,
+    output reg  [63:0] x_setup,
+    input  wire        x_done,
+    input  wire [2:0]  x_res,
+    input  wire [3:0]  x_rlen,
+    output reg  [2:0]  x_rd_idx,
+    input  wire [7:0]  x_rd_byte,       // = donnée n° x_rd_idx (lecture combinatoire)
+    output reg         bus_reset,
+    input  wire        line_j,
+    input  wire        line_se0,
+    // événements vers le domaine CPU (poignée de main toggle)
+    output reg  [15:0] ev_data,
+    output reg         ev_tgl,
+    input  wire        ev_ack_tgl,       // venu du domaine CPU (non synchronisé)
+    // état
+    output reg  [3:0]  step,
+    output wire        enumerated,
+    output reg         err_seen          // au moins une erreur depuis le dernier reset bus
+);
+    localparam [2:0] RES_ACK = 3'd0, RES_NAK = 3'd1, RES_STALL = 3'd2,
+                     RES_DATA0 = 3'd3, RES_DATA1 = 3'd4, RES_ERR = 3'd5;
+    localparam [1:0] C_SETUP = 2'd0, C_IN = 2'd1, C_OUT0 = 2'd2, C_KEEP = 2'd3;
+
+    assign enumerated = (step == 4'd8);
+
+    // ---- Tick d'une milliseconde ----
+    reg [15:0] mscnt;
+    reg        tick;
+    // Filtre anti-parasites sur la ligne J : compteur 0..15 qui monte quand la ligne est à J et descend sinon ;
+    // jf = 1 quand il atteint 8 (ignore les impulsions de moins de 8 cycles de 12 MHz, soit 0,67 us)
+    reg [3:0]  jc;
+    always @(posedge clk or negedge rst_n)
+        if (!rst_n) jc <= 4'd0;
+        else if (line_j) begin if (jc != 4'd15) jc <= jc + 4'd1; end
+        else begin if (jc != 4'd0) jc <= jc - 4'd1; end
+    wire       jf = (jc >= 4'd8);
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin mscnt <= 16'd0; tick <= 1'b0; end
+        else if (mscnt == MS_TICKS - 1) begin mscnt <= 16'd0; tick <= 1'b1; end
+        else begin mscnt <= mscnt + 16'd1; tick <= 1'b0; end
+    end
+
+    // ---- Synchronisation de l'acquittement venu du domaine CPU ----
+    reg [1:0] ack_s;
+    always @(posedge clk or negedge rst_n)
+        if (!rst_n) ack_s <= 2'b00; else ack_s <= {ack_s[0], ev_ack_tgl};
+    wire ev_busy = (ev_tgl != ack_s[1]);
+
+    // ---- Requêtes de contrôle (8 octets, octet 0 dans [7:0]) ----
+    function [63:0] setup_of;
+        input [3:0] s;
+        case (s)
+            4'd2:    setup_of = 64'h0008_0000_0100_0680;   // 80 06 00 01 00 00 08 00
+            4'd3:    setup_of = 64'h0000_0000_0001_0500;   // 00 05 01 00 00 00 00 00
+            4'd4:    setup_of = 64'h0009_0000_0200_0680;   // 80 06 00 02 00 00 09 00
+            4'd5:    setup_of = 64'h0000_0000_0001_0900;   // 00 09 01 00 00 00 00 00
+            4'd6:    setup_of = 64'h0000_0000_0000_0B21;   // 21 0B 00 00 00 00 00 00
+            default: setup_of = 64'h0000_0000_0000_0A21;   // 21 0A 00 00 00 00 00 00
+        endcase
+    endfunction
+    function [3:0] wlen_of;                                // longueur de l'étape données
+        input [3:0] s;
+        wlen_of = (s == 4'd2) ? 4'd8 : (s == 4'd4) ? 4'd9 : 4'd0;
+    endfunction
+
+    // ---- États ----
+    localparam [4:0] M_CONN = 5'd0,  M_RST = 5'd1,  M_RSTW = 5'd2,  M_WAIT = 5'd3,
+                     M_XWAIT = 5'd4, M_SETUP = 5'd5, M_ISS_DIN = 5'd6, M_ISS_SOUT = 5'd7,
+                     M_ISS_SIN = 5'd8, M_CHECK = 5'd9, M_COPY = 5'd10, M_NEXT = 5'd11,
+                     M_DONE = 5'd12, M_POLLW = 5'd13, M_POLL = 5'd14, M_PCOPY = 5'd15,
+                     M_EVT = 5'd16;
+    localparam [1:0] P_SETUP = 2'd0, P_DIN = 2'd1, P_SOUT = 2'd2, P_SIN = 2'd3;
+
+    reg [4:0]  ms;             // état courant
+    reg [4:0]  nxt;            // état à rejoindre quand la transaction est finie
+    reg [4:0]  after;          // état à rejoindre après une attente
+    reg [1:0]  phase;          // étape du transfert de contrôle en cours
+    reg [7:0]  cnt;            // compteur de millisecondes
+    reg [7:0]  wait_ms;
+    reg [1:0]  errc;           // erreurs consécutives
+    reg [7:0]  nakc;           // NAK consécutifs
+    reg        tog;            // DATA0/DATA1 attendu dans l'étape données
+    reg [3:0]  got;            // octets de descripteur reçus
+    reg [7:0]  desc0, desc1;   // 2 premiers octets du descripteur (vérification)
+    reg [7:0]  rep  [0:7];     // rapport reçu
+    reg [7:0]  prev [0:5];     // touches du rapport précédent
+    reg        ptog;           // DATA0/DATA1 attendu sur EP1
+    reg [2:0]  ei;             // index de touche (génération des événements)
+    reg [1:0]  disc;           // millisecondes de SE0 vues (déconnexion)
+    integer    j;
+
+    wire [6:0] dev_addr = (step <= 4'd3) ? 7'd0 : 7'd1;
+
+    // Touche n° ei du rapport : est-elle nouvelle ?
+    wire [7:0] cur_code = rep[{1'b0, ei} + 4'd2];
+    wire in_prev  = (cur_code == prev[0]) | (cur_code == prev[1]) | (cur_code == prev[2]) |
+                    (cur_code == prev[3]) | (cur_code == prev[4]) | (cur_code == prev[5]);
+    wire rollover = (rep[2] == 8'h01) | (rep[3] == 8'h01) | (rep[4] == 8'h01) |
+                    (rep[5] == 8'h01) | (rep[6] == 8'h01) | (rep[7] == 8'h01);
+
+    // Lancer une transaction, puis aller en « ret » quand elle est finie
+    task issue;
+        input [1:0] c; input [6:0] a; input [3:0] e; input [4:0] ret;
+        begin
+            x_cmd <= c; x_addr <= a; x_ep <= e; x_go <= 1'b1; nxt <= ret; ms <= M_XWAIT;
+        end
+    endtask
+    // Attendre n millisecondes (avec keep-alive), puis aller en « st »
+    task wait_then;
+        input [7:0] n; input [4:0] st;
+        begin
+            wait_ms <= n; cnt <= 8'd0; after <= st; ms <= M_WAIT;
+        end
+    endtask
+    // Reset du bus (étape 1)
+    task go_reset;
+        begin
+            step <= 4'd1; cnt <= 8'd0; errc <= 2'd0; nakc <= 8'd0; ms <= M_RST;
+        end
+    endtask
+    // Erreur : on recommence le transfert ; 3 erreurs de suite → reset du bus
+    task fail;
+        begin
+            err_seen <= 1'b1;
+            if (errc == 2'd2) go_reset;
+            else begin errc <= errc + 2'd1; wait_then(8'd1, M_SETUP); end
+        end
+    endtask
+    // NAK : on réessaie à la milliseconde suivante ; 100 NAK → reset du bus
+    task nak_retry;
+        input [4:0] st;
+        begin
+            if (nakc == 8'd100) begin err_seen <= 1'b1; go_reset; end
+            else begin nakc <= nakc + 8'd1; wait_then(8'd1, st); end
+        end
+    endtask
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            ms <= M_CONN; nxt <= M_CONN; after <= M_CONN; phase <= P_SETUP; cnt <= 8'd0;
+            wait_ms <= 8'd1; errc <= 2'd0; nakc <= 8'd0; tog <= 1'b0; got <= 4'd0;
+            desc0 <= 8'd0; desc1 <= 8'd0; ptog <= 1'b0; ei <= 3'd0; disc <= 2'd0;
+            x_go <= 1'b0; x_cmd <= C_KEEP; x_addr <= 7'd0; x_ep <= 4'd0; x_setup <= 64'd0;
+            x_rd_idx <= 3'd0; bus_reset <= 1'b0; ev_data <= 16'd0; ev_tgl <= 1'b0;
+            step <= 4'd0; err_seen <= 1'b0;
+            for (j = 0; j < 8; j = j + 1) rep[j]  <= 8'd0;
+            for (j = 0; j < 6; j = j + 1) prev[j] <= 8'd0;
+        end else begin
+            x_go <= 1'b0;
+            case (ms)
+            // ---------- Étape 0 : attendre un J stable (D- tiré à 3,3 V par le clavier) ----------
+            M_CONN: begin
+                step <= 4'd0; bus_reset <= 1'b0;
+                // J filtré (jf) : une milliseconde « J » compte +1, une non-J retire 4 (tolère jusqu'à 20 % de parasites)
+                if (tick) begin
+                    if (!jf) cnt <= (cnt > 8'd3) ? cnt - 8'd4 : 8'd0;
+                    else if (cnt == CONNECT_MS - 1) go_reset;
+                    else cnt <= cnt + 8'd1;
+                end
+            end
+            // ---------- Étape 1 : reset du bus (SE0) puis attente ----------
+            M_RST: begin
+                bus_reset <= 1'b1;
+                if (tick) begin
+                    if (cnt == RESET_MS - 1) begin bus_reset <= 1'b0; ms <= M_RSTW; end
+                    else cnt <= cnt + 8'd1;
+                end
+            end
+            M_RSTW: begin
+                err_seen <= 1'b0; step <= 4'd2;
+                wait_then(RESET_WAIT_MS, M_SETUP);
+            end
+            // ---------- Attente de wait_ms millisecondes, keep-alive à chaque ms ----------
+            M_WAIT: if (tick) begin
+                if (cnt == wait_ms - 1) issue(C_KEEP, 7'd0, 4'd0, after);
+                else begin cnt <= cnt + 8'd1; issue(C_KEEP, 7'd0, 4'd0, M_WAIT); end
+            end
+            // ---------- Transaction en cours ----------
+            M_XWAIT: if (x_done) ms <= nxt;
+            // ---------- Transfert de contrôle ----------
+            M_SETUP: begin
+                x_setup <= setup_of(step); got <= 4'd0; tog <= 1'b1; phase <= P_SETUP;
+                issue(C_SETUP, dev_addr, 4'd0, M_CHECK);
+            end
+            M_ISS_DIN:  begin phase <= P_DIN;  issue(C_IN,   dev_addr, 4'd0, M_CHECK); end
+            M_ISS_SOUT: begin phase <= P_SOUT; issue(C_OUT0, dev_addr, 4'd0, M_CHECK); end
+            M_ISS_SIN:  begin phase <= P_SIN;  issue(C_IN,   dev_addr, 4'd0, M_CHECK); end
+            M_CHECK: begin
+                case (phase)
+                P_SETUP:
+                    if (x_res == RES_ACK) begin
+                        errc <= 2'd0; nakc <= 8'd0;
+                        ms <= (wlen_of(step) != 4'd0) ? M_ISS_DIN : M_ISS_SIN;
+                    end else fail;
+                P_DIN:
+                    if ((x_res == RES_DATA0 && !tog) || (x_res == RES_DATA1 && tog)) begin
+                        errc <= 2'd0; nakc <= 8'd0; x_rd_idx <= 3'd0; ms <= M_COPY;
+                    end else if (x_res == RES_DATA0 || x_res == RES_DATA1) ms <= M_ISS_DIN;  // doublon
+                    else if (x_res == RES_NAK) nak_retry(M_ISS_DIN);
+                    else fail;
+                P_SOUT:
+                    if (x_res == RES_ACK) begin errc <= 2'd0; nakc <= 8'd0; ms <= M_DONE; end
+                    else if (x_res == RES_NAK) nak_retry(M_ISS_SOUT);
+                    else fail;
+                default: // P_SIN : statut = paquet DATA1 vide
+                    if (x_res == RES_DATA1 && x_rlen == 4'd0) begin errc <= 2'd0; nakc <= 8'd0; ms <= M_DONE; end
+                    else if (x_res == RES_STALL && step == 4'd7) ms <= M_DONE;   // SET_IDLE refusé : toléré
+                    else if (x_res == RES_NAK) nak_retry(M_ISS_SIN);
+                    else fail;
+                endcase
+            end
+            // Copie des 2 premiers octets du descripteur (1er paquet seulement)
+            M_COPY: begin
+                if (got == 4'd0 && x_rd_idx == 3'd0) begin
+                    desc0 <= x_rd_byte; x_rd_idx <= 3'd1;
+                end else begin
+                    if (got == 4'd0) desc1 <= x_rd_byte;
+                    got <= got + x_rlen; tog <= ~tog; ms <= M_NEXT;
+                end
+            end
+            // Paquet court ou longueur atteinte → étape de statut, sinon IN suivant
+            M_NEXT: ms <= (x_rlen < 4'd8 || got >= wlen_of(step)) ? M_ISS_SOUT : M_ISS_DIN;
+            // Transfert réussi : vérifications et étape suivante
+            M_DONE: begin
+                if ((step == 4'd2 && !(desc0 == 8'h12 && desc1 == 8'h01)) ||
+                    (step == 4'd4 && !(desc0 == 8'h09 && desc1 == 8'h02)))
+                    fail;                                       // descripteur incohérent
+                else if (step == 4'd3) begin
+                    step <= 4'd4; wait_then(ADDR_WAIT_MS, M_SETUP);   // l'adresse prend effet
+                end else if (step == 4'd7) begin
+                    step <= 4'd8; ptog <= 1'b0; disc <= 2'd0; cnt <= 8'd0; errc <= 2'd0;
+                    for (j = 0; j < 6; j = j + 1) prev[j] <= 8'd0;
+                    ms <= M_POLLW;
+                end else begin
+                    step <= step + 4'd1; ms <= M_SETUP;
+                end
+            end
+            // ---------- Étape 8 : scrutation toutes les POLL_MS ----------
+            M_POLLW: if (tick) begin
+                if (line_se0) begin                             // D+ et D- à 0 : débranché ?
+                    if (disc == 2'd2) begin step <= 4'd0; cnt <= 8'd0; ms <= M_CONN; end
+                    else disc <= disc + 2'd1;
+                end else begin
+                    disc <= 2'd0;
+                    if (cnt >= POLL_MS - 1) begin
+                        cnt <= 8'd0; issue(C_IN, 7'd1, 4'd1, M_POLL);
+                    end else begin
+                        cnt <= cnt + 8'd1; issue(C_KEEP, 7'd0, 4'd0, M_POLLW);
+                    end
+                end
+            end
+            M_POLL: begin
+                if (x_res == RES_DATA0 || x_res == RES_DATA1) begin
+                    errc <= 2'd0;
+                    if ((x_res == RES_DATA1) == ptog) begin      // bon toggle : nouveau rapport
+                        ptog <= ~ptog; x_rd_idx <= 3'd0; ms <= M_PCOPY;
+                    end else ms <= M_POLLW;                      // doublon ignoré
+                end else if (x_res == RES_ERR) begin
+                    err_seen <= 1'b1;
+                    if (errc == 2'd2) go_reset;
+                    else begin errc <= errc + 2'd1; ms <= M_POLLW; end
+                end else ms <= M_POLLW;                          // NAK (rien de neuf) ou STALL
+            end
+            // Copie du rapport : 8 octets, ceux qui manquent valent 0
+            M_PCOPY: begin
+                rep[x_rd_idx] <= ({1'b0, x_rd_idx} < x_rlen) ? x_rd_byte : 8'h00;
+                x_rd_idx <= x_rd_idx + 3'd1;
+                if (x_rd_idx == 3'd7) begin ei <= 3'd0; ms <= M_EVT; end
+            end
+            // Un événement par touche nouvelle, puis mémorisation du rapport
+            M_EVT: begin
+                if (rollover) ms <= M_POLLW;                     // « trop de touches » : ignoré
+                else if (cur_code >= 8'h04 && !in_prev && ev_busy) begin
+                    // on attend que le domaine CPU ait acquitté l'événement précédent
+                end else begin
+                    if (cur_code >= 8'h04 && !in_prev) begin
+                        ev_data <= {rep[0], cur_code}; ev_tgl <= ~ev_tgl;
+                    end
+                    if (ei == 3'd5) begin
+                        for (j = 0; j < 6; j = j + 1) prev[j] <= rep[j+2];
+                        ms <= M_POLLW;
+                    end
+                    ei <= ei + 3'd1;
+                end
+            end
+            default: ms <= M_CONN;
+            endcase
+        end
+    end
+endmodule
+
+
+// =============================================================================
+// 11. Cœur du système : CPU + mémoires + bus + E/S + vidéo + USB + UART
+// =============================================================================
+//  Aucune primitive Gowin ici : ce module se simule directement avec Icarus.
+//  Deux domaines d'horloge : clk_pix (25,2 MHz : CPU, mémoires, E/S, vidéo)
+//  et clk_usb (12 MHz : hôte USB). Passage USB → CPU par poignée de main toggle.
+//
+//  Carte mémoire (rapport 03) :
+//    0x0000–0x7FFF RAM (écriture interdite en 0x0000–0x0EFF)
+//    0x8000–0x8BFF VRAM (2 400 cases utiles, 0x8960–0x8BFF inutilisé)
+//    0xF000–0xF0FF registres d'E/S (0xF050–0xF052 = carte microSD en SPI) ; tout le reste lit 0
+module im1r_core #(
+    parameter MONITOR_HEX  = "monitor_ref.hex",
+    parameter FONT_HEX     = "font_ref.hex",
+    parameter LED_MODE     = 0,           // 0 : LEDS = registre 0xF030 ; 1 : debug USB ; 2 : mise en route ; 3 : diagnostic clavier USB
+    parameter CLK_HZ       = 25200000,    // horloge CPU (pour TIMER_MS)
+    parameter UART_CPB     = 219,         // cycles par bit UART (25,2 MHz / 115 200)
+    parameter USB_MS_TICKS = 12000,       // cycles 12 MHz par ms (réduit en simulation)
+    parameter USB_POLL_MS  = 10           // période de scrutation du clavier
+) (
+    input  wire       clk_pix,
+    input  wire       rst_pix_n,          // reset CPU/E-S synchronisé sur clk_pix (PLL + S1)
+    input  wire       rst_vid_n,          // reset vidéo synchronisé sur clk_pix (PLL seulement)
+    input  wire       clk_usb,
+    input  wire       rst_usb_n,          // reset synchronisé sur clk_usb
+    input  wire       btn_s2,             // S2, actif haut
+    output wire [5:0] leds,               // 1 = LED allumée (inversion dans le sommet)
+    output wire       uart_tx,
+    input  wire       uart_rx,
+    output wire       sd_sck, sd_mosi, sd_cs,   // carte microSD (sd_cs = 1 : carte sélectionnée)
+    input  wire       sd_miso,
+    input  wire       usb_dp_i, usb_dm_i,
+    output wire       usb_dp_o, usb_dm_o, usb_oe,
+    output wire [9:0] tmds_r, tmds_g, tmds_b,
+    output wire       halted
+);
+    // ======================= CPU =======================
+    wire [15:0] i_addr, i_data, d_addr, d_wdata, d_rdata;
+    wire        d_we, d_re;
+    im1r_cpu u_cpu (
+        .clk(clk_pix), .rst_n(rst_pix_n),
+        .i_addr(i_addr), .i_data(i_data),
+        .d_addr(d_addr), .d_wdata(d_wdata), .d_we(d_we), .d_re(d_re),
+        .d_rdata(d_rdata), .halted(halted)
+    );
+
+    // ======================= Décodeur d'adresses =======================
+    wire sel_ram  = (d_addr[15] == 1'b0);
+    wire sel_vram = (d_addr[15:12] == 4'h8);
+    wire sel_io   = (d_addr[15:8]  == 8'hF0);
+    wire ram_we   = d_we & sel_ram & (d_addr >= 16'h0F00);   // protection 0x0000–0x0EFF
+    wire vram_we  = d_we & sel_vram;
+    wire io_we    = d_we & sel_io;
+    wire io_re    = d_re & sel_io;
+
+    // La donnée revient 1 cycle après l'adresse : on mémorise QUI a été choisi
+    reg [1:0] rsel;                       // 0 RAM, 1 VRAM, 2 E/S, 3 rien (lit 0)
+    always @(posedge clk_pix)
+        rsel <= sel_ram ? 2'd0 : sel_vram ? 2'd1 : sel_io ? 2'd2 : 2'd3;
+
+    wire [15:0] ram_q, vram_q;
+    reg  [15:0] io_q;
+    assign d_rdata = (rsel == 2'd0) ? ram_q  :
+                     (rsel == 2'd1) ? vram_q :
+                     (rsel == 2'd2) ? io_q   : 16'h0000;
+
+    // ======================= Mémoires =======================
+    // Les instructions sont toujours lues dans la RAM (PC replié sur 15 bits)
+    im1r_ram #(.AW(15), .INIT(MONITOR_HEX)) u_ram (
+        .clk(clk_pix),
+        .a_addr(i_addr[14:0]), .a_q(i_data),
+        .b_addr(d_addr[14:0]), .b_wdata(d_wdata), .b_we(ram_we), .b_q(ram_q)
+    );
+
+    wire [11:0] vid_addr;
+    wire [15:0] vid_q;
+    im1r_vram u_vram (
+        .clk(clk_pix),
+        .a_addr(d_addr[11:0]), .a_wdata(d_wdata), .a_we(vram_we), .a_q(vram_q),
+        .b_addr(vid_addr), .b_q(vid_q)
+    );
+
+    // ======================= Clavier : passage USB → CPU =======================
+    wire [15:0] ev_data;
+    wire        ev_tgl;
+    reg         ev_ack;                   // renvoyé au domaine USB
+    reg  [2:0]  ev_s;                     // synchro du toggle + détection de changement
+    wire [3:0]  usb_step;
+    wire        usb_enum, usb_err;
+    wire        line_j, line_se0;         // lignes D+/D- vues par l'hôte USB (utilisées aussi par LED_MODE 3)
+    reg  [1:0]  enum_s;
+    reg  [3:0]  step_s1, step_s2;         // affichage debug seulement
+    reg  [1:0]  err_s;
+
+    // FIFO de 16 événements (domaine CPU)
+    reg  [15:0] fifo [0:15];
+    reg  [3:0]  f_wr, f_rd;
+    reg  [4:0]  f_n;
+    reg         f_ovf;
+    wire        f_empty = (f_n == 5'd0);
+    wire        kbd_pop = io_re & (d_addr[7:0] == 8'h01) & ~f_empty;
+    wire        ev_new  = (ev_s[2] != ev_s[1]);
+
+    always @(posedge clk_pix or negedge rst_pix_n) begin
+        if (!rst_pix_n) begin
+            ev_s <= 3'b000; ev_ack <= 1'b0; f_wr <= 4'd0; f_rd <= 4'd0; f_n <= 5'd0; f_ovf <= 1'b0;
+            enum_s <= 2'b00; step_s1 <= 4'd0; step_s2 <= 4'd0; err_s <= 2'b00;
+        end else begin
+            ev_s    <= {ev_s[1:0], ev_tgl};
+            enum_s  <= {enum_s[0], usb_enum};
+            step_s1 <= usb_step; step_s2 <= step_s1;
+            err_s   <= {err_s[0], usb_err};
+            if (ev_new) begin
+                // ev_data a changé en même temps que le toggle, mais le toggle met
+                // 2 cycles à traverser le synchroniseur : ev_data est stable ici.
+                ev_ack <= ev_s[1];                          // acquitte ce toggle
+                if (f_n == 5'd16) f_ovf <= 1'b1;
+                else begin fifo[f_wr] <= ev_data; f_wr <= f_wr + 4'd1; end
+            end
+            if (kbd_pop) f_rd <= f_rd + 4'd1;
+            case ({ev_new && (f_n != 5'd16), kbd_pop})
+                2'b10: f_n <= f_n + 5'd1;
+                2'b01: f_n <= f_n - 5'd1;
+                default: ;
+            endcase
+            if (io_re && d_addr[7:0] == 8'h00) f_ovf <= 1'b0;   // remis à 0 à la lecture
+        end
+    end
+
+    // ======================= Registres d'E/S =======================
+    reg  [15:0] kbd_leds;
+    reg  [11:0] cursor_pos;
+    reg  [1:0]  cursor_ctrl;
+    reg  [15:0] timer_ms;
+    reg  [31:0] tdiv;
+    reg  [5:0]  leds_reg;
+    reg  [1:0]  s2_s;
+    wire        uart_ready, uart_valid;
+    wire [7:0]  uart_rdata;
+    wire        uart_start = io_we & (d_addr[7:0] == 8'h41);
+    wire        uart_clr   = io_re & (d_addr[7:0] == 8'h41);
+    // carte microSD : 0xF050 SD_CTRL, 0xF051 SD_DATA, 0xF052 SD_STATUS
+    reg         sd_cs_r, sd_fast_r;
+    wire        sd_busy;
+    wire [7:0]  sd_rx;
+    wire        sd_start = io_we & (d_addr[7:0] == 8'h51);
+
+    always @(posedge clk_pix or negedge rst_pix_n) begin
+        if (!rst_pix_n) begin
+            kbd_leds <= 16'd0; cursor_pos <= 12'd0; cursor_ctrl <= 2'b00;
+            timer_ms <= 16'd0; tdiv <= 32'd0; leds_reg <= 6'd0; s2_s <= 2'b00;
+            sd_cs_r <= 1'b0; sd_fast_r <= 1'b0;
+        end else begin
+            s2_s <= {s2_s[0], btn_s2};
+            // compteur de millisecondes
+            if (tdiv == CLK_HZ/1000 - 1) begin tdiv <= 32'd0; timer_ms <= timer_ms + 16'd1; end
+            else tdiv <= tdiv + 32'd1;
+            // écritures
+            if (io_we) begin
+                case (d_addr[7:0])
+                    8'h02: kbd_leds    <= d_wdata;      // mémorisé seulement (SET_REPORT : plus tard)
+                    8'h10: cursor_pos  <= d_wdata[11:0];
+                    8'h11: cursor_ctrl <= d_wdata[1:0];
+                    8'h30: leds_reg    <= d_wdata[5:0];
+                    8'h50: begin sd_cs_r <= d_wdata[0]; sd_fast_r <= d_wdata[1]; end
+                    default: ;
+                endcase
+            end
+        end
+    end
+
+    // Lecture registrée (même latence d'un cycle que les mémoires)
+    always @(posedge clk_pix) begin
+        case (d_addr[7:0])
+            8'h00: io_q <= {13'd0, f_ovf, enum_s[1], ~f_empty};      // KBD_STATUS
+            8'h01: io_q <= f_empty ? 16'h0000 : fifo[f_rd];        // KBD_DATA
+            8'h02: io_q <= kbd_leds;
+            8'h10: io_q <= {4'd0, cursor_pos};
+            8'h11: io_q <= {14'd0, cursor_ctrl};
+            8'h20: io_q <= timer_ms;
+            8'h30: io_q <= {10'd0, leds_reg};
+            8'h31: io_q <= {14'd0, s2_s[1], 1'b0};                 // [0] S1 = reset, lit 0
+            8'h40: io_q <= {14'd0, uart_ready, uart_valid};
+            8'h41: io_q <= {8'd0, uart_rdata};
+            8'h50: io_q <= {14'd0, sd_fast_r, sd_cs_r};             // SD_CTRL
+            8'h51: io_q <= {8'd0, sd_rx};                          // SD_DATA : dernier octet reçu
+            8'h52: io_q <= {15'd0, sd_busy};                       // SD_STATUS
+            default: io_q <= 16'h0000;
+        endcase
+    end
+
+    // LEDs : registre ou debug (étape USB [3:0], erreur USB [4], halted [5])
+    //   LED_MODE 2 (mise en route de la carte) : [0] PLL #1 ok (vidéo), [1] PLL #2 ok (USB),
+    //   [2] CPU sorti de reset, [3] clignote (~0,7 s) = horloge CPU vivante,
+    //   [4] CPU en HALT, [5] le CPU a écrit au moins une fois dans la VRAM (la bannière est partie)
+    //   LED_MODE 3 (diagnostic du clavier USB ; chaque LED reste allumée une fois l'étape atteinte, même brièvement) :
+    //   [0] PLL USB verrouillée (domaine USB hors reset), [1] ligne vue à l'état J (clavier low-speed branché),
+    //   [2] J resté stable 100 ms : le reset du bus commence (étape 1), [3] reset du bus terminé (étape 2),
+    //   [4] clavier énuméré (étape 8), [5] la ligne a QUITTÉ l'état J pendant l'attente de connexion (parasites, mauvais contact)
+    reg [24:0] hb;
+    always @(posedge clk_pix or negedge rst_vid_n)
+        if (!rst_vid_n) hb <= 25'd0; else hb <= hb + 25'd1;
+    reg j_seen;                               // la ligne a été vue à l'état J au moins une fois (LED_MODE 3)
+    always @(posedge clk_pix or negedge rst_pix_n)
+        if (!rst_pix_n) j_seen <= 1'b0; else if (line_j) j_seen <= 1'b1;
+    // LED_MODE 3 : drapeaux « sticky » (restent allumés une fois l'étape atteinte, même brièvement)
+    reg s_conn, s_rst, s_enum, j_glitch;
+    always @(posedge clk_pix or negedge rst_pix_n)
+        if (!rst_pix_n) begin s_conn <= 1'b0; s_rst <= 1'b0; s_enum <= 1'b0; j_glitch <= 1'b0; end
+        else begin
+            if (step_s2 >= 4'd1) s_conn <= 1'b1;
+            if (step_s2 >= 4'd2) s_rst  <= 1'b1;
+            if (step_s2 == 4'd8) s_enum <= 1'b1;
+            if (j_seen && !s_conn && !line_j) j_glitch <= 1'b1;
+        end
+    reg vram_seen;
+    always @(posedge clk_pix or negedge rst_pix_n)
+        if (!rst_pix_n) vram_seen <= 1'b0; else if (vram_we) vram_seen <= 1'b1;
+    assign leds = (LED_MODE == 0) ? leds_reg :
+                  (LED_MODE == 1) ? {halted, err_s[1], step_s2} :
+                  (LED_MODE == 3) ? {j_glitch, s_enum, s_rst, s_conn, j_seen, rst_usb_n} :
+                                    {vram_seen, halted, hb[24], rst_pix_n, rst_usb_n, rst_vid_n};
+
+    // ======================= microSD (SPI) =======================
+    im1r_sdspi u_sd (
+        .clk(clk_pix), .rst_n(rst_pix_n), .start(sd_start), .tx(d_wdata[7:0]), .fast(sd_fast_r),
+        .busy(sd_busy), .rx(sd_rx), .sck(sd_sck), .mosi(sd_mosi), .miso(sd_miso));
+    assign sd_cs = sd_cs_r;
+
+    // ======================= UART =======================
+    im1r_uart #(.CLKS_PER_BIT(UART_CPB)) u_uart (
+        .clk(clk_pix), .rst_n(rst_pix_n),
+        .tx_data(d_wdata[7:0]), .tx_start(uart_start), .tx_ready(uart_ready), .tx(uart_tx),
+        .rx(uart_rx), .rx_data(uart_rdata), .rx_valid(uart_valid), .rx_clear(uart_clr)
+    );
+
+    // ======================= Vidéo =======================
+    im1r_video #(.FONT_HEX(FONT_HEX)) u_video (
+        .clk(clk_pix), .rst_n(rst_vid_n),
+        .vram_addr(vid_addr), .vram_q(vid_q),
+        .cursor_pos(cursor_pos), .cursor_ctrl(cursor_ctrl),
+        .tmds_r(tmds_r), .tmds_g(tmds_g), .tmds_b(tmds_b)
+    );
+
+    // ======================= Hôte USB (domaine 12 MHz) =======================
+    wire        x_go, x_done, x_busy;
+    wire [1:0]  x_cmd;
+    wire [6:0]  x_addr;
+    wire [3:0]  x_ep;
+    wire [63:0] x_setup;
+    wire [2:0]  x_res, x_rd_idx;
+    wire [3:0]  x_rlen;
+    wire [7:0]  x_rd_byte;
+    wire        tx_go, eop_go, tx_busy, bus_reset;
+    wire [3:0]  tx_len, tx_idx;
+    wire [7:0]  tx_byte;
+    wire        rx_active, rx_we, rx_done, rx_err;
+    wire [3:0]  rx_widx, rx_len;
+    wire [7:0]  rx_wbyte;
+
+    im1r_usb_phy u_usb_phy (
+        .clk(clk_usb), .rst_n(rst_usb_n),
+        .dp_i(usb_dp_i), .dm_i(usb_dm_i), .dp_o(usb_dp_o), .dm_o(usb_dm_o), .oe(usb_oe),
+        .tx_go(tx_go), .tx_len(tx_len), .tx_idx(tx_idx), .tx_byte(tx_byte),
+        .eop_go(eop_go), .bus_reset(bus_reset), .tx_busy(tx_busy),
+        .rx_active(rx_active), .rx_we(rx_we), .rx_widx(rx_widx), .rx_wbyte(rx_wbyte),
+        .rx_done(rx_done), .rx_len(rx_len), .rx_err(rx_err),
+        .line_j(line_j), .line_se0(line_se0)
+    );
+
+    im1r_usb_xact u_usb_xact (
+        .clk(clk_usb), .rst_n(rst_usb_n),
+        .x_go(x_go), .x_cmd(x_cmd), .x_addr(x_addr), .x_ep(x_ep), .x_setup(x_setup),
+        .x_done(x_done), .x_res(x_res), .x_rlen(x_rlen), .x_rd_idx(x_rd_idx), .x_rd_byte(x_rd_byte),
+        .x_busy(x_busy),
+        .tx_go(tx_go), .tx_len(tx_len), .tx_idx(tx_idx), .tx_byte(tx_byte), .eop_go(eop_go),
+        .tx_busy(tx_busy), .rx_active(rx_active), .rx_we(rx_we), .rx_widx(rx_widx),
+        .rx_wbyte(rx_wbyte), .rx_done(rx_done), .rx_len(rx_len), .rx_err(rx_err)
+    );
+
+    im1r_usb_kbd #(.MS_TICKS(USB_MS_TICKS), .POLL_MS(USB_POLL_MS)) u_usb_kbd (
+        .clk(clk_usb), .rst_n(rst_usb_n),
+        .x_go(x_go), .x_cmd(x_cmd), .x_addr(x_addr), .x_ep(x_ep), .x_setup(x_setup),
+        .x_done(x_done), .x_res(x_res), .x_rlen(x_rlen), .x_rd_idx(x_rd_idx), .x_rd_byte(x_rd_byte),
+        .bus_reset(bus_reset), .line_j(line_j), .line_se0(line_se0),
+        .ev_data(ev_data), .ev_tgl(ev_tgl), .ev_ack_tgl(ev_ack),
+        .step(usb_step), .enumerated(usb_enum), .err_seen(usb_err)
+    );
+endmodule
+
+
+// =============================================================================
+// 12. Sommet pour la Tang Nano 20K (GW2AR-LV18QN88C8/I7)
+// =============================================================================
+//  Horloges :
+//    27 MHz → rPLL #1 → 126 MHz (série TMDS) → CLKDIV ÷5 → 25,2 MHz (pixel + CPU)
+//    27 MHz → rPLL #2 → 12 MHz (USB low-speed)
+//  Les paramètres des rPLL suivent le calcul de Gowin :
+//    f_out = 27 × (FBDIV_SEL+1) / (IDIV_SEL+1) ; VCO = f_out × ODIV_SEL
+//    #1 : 27 × 14 / 3 = 126 MHz, VCO = 504 MHz
+//    #2 : 27 × 4 / 9  = 12 MHz,  VCO = 768 MHz (PFD 3 MHz)
+//  → À REVÉRIFIER avec l'IP Core Generator de ta version de Gowin EDA.
+//
+//  Reset : CPU/vidéo = PLL #1 verrouillée ET S1 relâché ; domaine USB = PLL #2 verrouillée ET S1 relâché.
+//  (le CPU n'attend plus la PLL USB : voir « Resets synchronisés »)
+//  La vidéo et le CLKDIV ne dépendent que des PLLs : l'image reste stable
+//  pendant un appui sur S1.
+module im1r_top #(
+    parameter MONITOR_HEX = "monitor_ref.hex",
+    parameter FONT_HEX    = "font_ref.hex",
+    parameter LED_MODE    = 0
+) (
+    input  wire       clk27,            // quartz 27 MHz (broche 4)
+    input  wire       s1,               // bouton S1 = reset (actif haut)
+    input  wire       s2,               // bouton S2 (actif haut)
+    output wire [5:0] led_n,            // LEDs actives à l'état bas
+    output wire       uart_tx,          // vers le BL616 (USB-C de la carte)
+    input  wire       uart_rx,
+    output wire       sd_clk,           // microSD : horloge SPI (broche 83)
+    output wire       sd_cmd,           //          MOSI (broche 82)
+    input  wire       sd_dat0,          //          MISO (broche 84)
+    output wire       sd_dat3,          //          CS, actif bas (broche 81)
+    inout  wire       usb_dp,           // connecteur USB-A soudé (2 × 15 kΩ vers GND)
+    inout  wire       usb_dm,
+    output wire       tmds_clk_p, tmds_clk_n,
+    output wire [2:0] tmds_d_p, tmds_d_n   // [0] bleu, [1] vert, [2] rouge
+);
+    // ---------------- PLL #1 : 126 MHz ----------------
+    wire clk_ser, lock1;
+    rPLL pll_tmds (
+        .CLKOUT(clk_ser), .LOCK(lock1), .CLKOUTP(), .CLKOUTD(), .CLKOUTD3(),
+        .RESET(1'b0), .RESET_P(1'b0), .CLKIN(clk27), .CLKFB(1'b0),
+        .FBDSEL(6'd0), .IDSEL(6'd0), .ODSEL(6'd0), .PSDA(4'd0), .DUTYDA(4'd0), .FDLY(4'd0)
+    );
+    defparam pll_tmds.FCLKIN = "27";
+    defparam pll_tmds.DYN_IDIV_SEL = "false";
+    defparam pll_tmds.IDIV_SEL = 2;
+    defparam pll_tmds.DYN_FBDIV_SEL = "false";
+    defparam pll_tmds.FBDIV_SEL = 13;
+    defparam pll_tmds.DYN_ODIV_SEL = "false";
+    defparam pll_tmds.ODIV_SEL = 4;
+    defparam pll_tmds.PSDA_SEL = "0000";
+    defparam pll_tmds.DYN_DA_EN = "true";
+    defparam pll_tmds.DUTYDA_SEL = "1000";
+    defparam pll_tmds.CLKOUT_FT_DIR = 1'b1;
+    defparam pll_tmds.CLKOUTP_FT_DIR = 1'b1;
+    defparam pll_tmds.CLKOUT_DLY_STEP = 0;
+    defparam pll_tmds.CLKOUTP_DLY_STEP = 0;
+    defparam pll_tmds.CLKFB_SEL = "internal";
+    defparam pll_tmds.CLKOUT_BYPASS = "false";
+    defparam pll_tmds.CLKOUTP_BYPASS = "false";
+    defparam pll_tmds.CLKOUTD_BYPASS = "false";
+    defparam pll_tmds.DYN_SDIV_SEL = 2;
+    defparam pll_tmds.CLKOUTD_SRC = "CLKOUT";
+    defparam pll_tmds.CLKOUTD3_SRC = "CLKOUT";
+    defparam pll_tmds.DEVICE = "GW2AR-18C";
+
+    // ---------------- 126 MHz ÷ 5 = 25,2 MHz ----------------
+    wire clk_pix;
+    CLKDIV u_clkdiv (.RESETN(lock1), .HCLKIN(clk_ser), .CLKOUT(clk_pix), .CALIB(1'b1));
+    defparam u_clkdiv.DIV_MODE = "5";
+    defparam u_clkdiv.GSREN = "false";
+
+    // ---------------- PLL #2 : 12 MHz ----------------
+    wire clk_usb, lock2;
+    rPLL pll_usb (
+        .CLKOUT(clk_usb), .LOCK(lock2), .CLKOUTP(), .CLKOUTD(), .CLKOUTD3(),
+        .RESET(1'b0), .RESET_P(1'b0), .CLKIN(clk27), .CLKFB(1'b0),
+        .FBDSEL(6'd0), .IDSEL(6'd0), .ODSEL(6'd0), .PSDA(4'd0), .DUTYDA(4'd0), .FDLY(4'd0)
+    );
+    defparam pll_usb.FCLKIN = "27";
+    defparam pll_usb.DYN_IDIV_SEL = "false";
+    defparam pll_usb.IDIV_SEL = 8;   // ÷9 : 27/9 = 3 MHz (PFD)
+    defparam pll_usb.DYN_FBDIV_SEL = "false";
+    defparam pll_usb.FBDIV_SEL = 3;  // ×4 : 12 MHz en sortie
+    defparam pll_usb.DYN_ODIV_SEL = "false";
+    defparam pll_usb.ODIV_SEL = 64;  // VCO = 12 x 64 = 768 MHz
+    defparam pll_usb.PSDA_SEL = "0000";
+    defparam pll_usb.DYN_DA_EN = "true";
+    defparam pll_usb.DUTYDA_SEL = "1000";
+    defparam pll_usb.CLKOUT_FT_DIR = 1'b1;
+    defparam pll_usb.CLKOUTP_FT_DIR = 1'b1;
+    defparam pll_usb.CLKOUT_DLY_STEP = 0;
+    defparam pll_usb.CLKOUTP_DLY_STEP = 0;
+    defparam pll_usb.CLKFB_SEL = "internal";
+    defparam pll_usb.CLKOUT_BYPASS = "false";
+    defparam pll_usb.CLKOUTP_BYPASS = "false";
+    defparam pll_usb.CLKOUTD_BYPASS = "false";
+    defparam pll_usb.DYN_SDIV_SEL = 2;
+    defparam pll_usb.CLKOUTD_SRC = "CLKOUT";
+    defparam pll_usb.CLKOUTD3_SRC = "CLKOUT";
+    defparam pll_usb.DEVICE = "GW2AR-18C";
+
+    // ---------------- Resets synchronisés (assertion asynchrone, relâchement synchrone) ----------------
+    // Le CPU (domaine clk_pix) ne dépend QUE de la PLL #1 : si la PLL USB n'accroche pas, le
+    // moniteur démarre quand même (écran, UART, LEDs) ; seul le clavier USB est absent.
+    wire cpu_ok = lock1 & ~s1;
+    wire usb_ok = lock2 & ~s1;
+    reg [1:0] rp_vid, rp_sys, ru;
+    always @(posedge clk_pix or negedge lock1)
+        if (!lock1) rp_vid <= 2'b00; else rp_vid <= {rp_vid[0], 1'b1};
+    always @(posedge clk_pix or negedge cpu_ok)
+        if (!cpu_ok) rp_sys <= 2'b00; else rp_sys <= {rp_sys[0], 1'b1};
+    always @(posedge clk_usb or negedge usb_ok)
+        if (!usb_ok) ru <= 2'b00; else ru <= {ru[0], 1'b1};
+    wire rst_vid_n = rp_vid[1];
+    wire rst_pix_n = rp_sys[1];
+    wire rst_usb_n = ru[1];
+
+    // ---------------- Cœur ----------------
+    wire [5:0] leds;
+    wire       sd_cs;
+    wire [9:0] q_r, q_g, q_b;
+    wire       dp_o, dm_o, usb_oe;
+    im1r_core #(.MONITOR_HEX(MONITOR_HEX), .FONT_HEX(FONT_HEX), .LED_MODE(LED_MODE)) u_core (
+        .clk_pix(clk_pix), .rst_pix_n(rst_pix_n), .rst_vid_n(rst_vid_n),
+        .clk_usb(clk_usb), .rst_usb_n(rst_usb_n),
+        .btn_s2(s2), .leds(leds), .uart_tx(uart_tx), .uart_rx(uart_rx),
+        .sd_sck(sd_clk), .sd_mosi(sd_cmd), .sd_cs(sd_cs), .sd_miso(sd_dat0),
+        .usb_dp_i(usb_dp), .usb_dm_i(usb_dm), .usb_dp_o(dp_o), .usb_dm_o(dm_o), .usb_oe(usb_oe),
+        .tmds_r(q_r), .tmds_g(q_g), .tmds_b(q_b), .halted()
+    );
+    assign led_n  = ~leds;
+    assign sd_dat3 = ~sd_cs;                 // CS actif bas ; repos = 1 (carte non sélectionnée)
+    assign usb_dp = usb_oe ? dp_o : 1'bz;    // l'hôte parle, ou relâche la ligne
+    assign usb_dm = usb_oe ? dm_o : 1'bz;
+
+    // ---------------- Sérialisation TMDS + sorties différentielles ----------------
+    // OSER10 envoie D0 en premier : le TMDS part bit de poids faible en tête.
+    wire [39:0] syms = {10'b1111100000, q_r, q_g, q_b};   // [3] horloge, [2] rouge, [1] vert, [0] bleu
+    wire [3:0]  ser;
+    genvar gi;
+    generate for (gi = 0; gi < 4; gi = gi + 1) begin : g_lane
+        OSER10 #(.GSREN("false"), .LSREN("true")) u_ser (
+            .Q(ser[gi]),
+            .D0(syms[gi*10+0]), .D1(syms[gi*10+1]), .D2(syms[gi*10+2]), .D3(syms[gi*10+3]),
+            .D4(syms[gi*10+4]), .D5(syms[gi*10+5]), .D6(syms[gi*10+6]), .D7(syms[gi*10+7]),
+            .D8(syms[gi*10+8]), .D9(syms[gi*10+9]),
+            .PCLK(clk_pix), .FCLK(clk_ser), .RESET(~rst_vid_n)
+        );
+    end endgenerate
+    TLVDS_OBUF u_obuf_d0  (.I(ser[0]), .O(tmds_d_p[0]), .OB(tmds_d_n[0]));
+    TLVDS_OBUF u_obuf_d1  (.I(ser[1]), .O(tmds_d_p[1]), .OB(tmds_d_n[1]));
+    TLVDS_OBUF u_obuf_d2  (.I(ser[2]), .O(tmds_d_p[2]), .OB(tmds_d_n[2]));
+    TLVDS_OBUF u_obuf_clk (.I(ser[3]), .O(tmds_clk_p),  .OB(tmds_clk_n));
+endmodule

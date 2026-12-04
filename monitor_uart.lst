@@ -1,0 +1,1676 @@
+// monitor_uart.asm : moniteur de reference + console UART
+// Genere par outils/im1asm.py (format $readmemh). Fichier 100 % ASCII.
+// Chaque ligne : mot hexa // adresse : source assembleur (accents retires)
+
+@0000
+7173    // 0000 : JAL  init
+@0010
+600F    // 0010 : J    putc               ; 0x0010
+605A    // 0011 : J    getc               ; 0x0011
+60A6    // 0012 : J    puts               ; 0x0012
+60B5    // 0013 : J    print_hex16        ; 0x0013
+60D0    // 0014 : J    readline           ; 0x0014
+81C0    // 0015 : RET                     ; 0x0015-0x001F reserves : retour immediat
+81C0    // 0016 : RET
+81C0    // 0017 : RET
+81C0    // 0018 : RET
+81C0    // 0019 : RET
+81C0    // 001A : RET
+81C0    // 001B : RET
+81C0    // 001C : RET
+81C0    // 001D : RET
+81C0    // 001E : RET
+81C0    // 001F : RET
+1DBF    // 0020 : putc:   PUSH R7
+3F80    // 0021 :   (suite)
+1DBF    // 0022 : PUSH R4
+3980    // 0023 :   (suite)
+1DBF    // 0024 : PUSH R5
+3B80    // 0025 :   (suite)
+707C    // 0026 : CALL utx                ; copie du caractere sur l'UART (detruit R2-R5, garde R1)
+140D    // 0027 : ADDI R2, R0, 13
+0051    // 0028 : CMP  R1, R2
+6404    // 0029 : BNE  pu_nc
+120A    // 002A : ADDI R1, R0, 10         ; CR : le terminal recoit CR puis LF
+7077    // 002B : CALL utx
+120D    // 002C : ADDI R1, R0, 13
+6007    // 002D : J    pu_ok
+1408    // 002E : pu_nc:  ADDI R2, R0, 8
+0051    // 002F : CMP  R1, R2
+6404    // 0030 : BNE  pu_ok
+4220    // 0031 : LLI  R1, 32             ; retour arriere : BS, espace, BS (efface sur le terminal)
+7070    // 0032 : CALL utx
+1208    // 0033 : ADDI R1, R0, 8
+706E    // 0034 : CALL utx
+4400    // 0035 : pu_ok:  LI   R2, VARS
+540F    // 0036 :   (suite)
+2683    // 0037 : LW   R3, 3(R2)          ; R3 = colonne
+2882    // 0038 : LW   R4, 2(R2)          ; R4 = ligne
+1A0D    // 0039 : ADDI R5, R0, 13
+0069    // 003A : CMP  R1, R5
+620A    // 003B : BEQ  pc_cr
+1A08    // 003C : ADDI R5, R0, 8
+0069    // 003D : CMP  R1, R5
+6210    // 003E : BEQ  pc_bs
+70D2    // 003F : CALL vaddr              ; R2 = adresse VRAM de la case
+520F    // 0040 : LUI  R1, 0x0F           ; attribut 0x0F, le caractere reste dans l'octet bas
+3280    // 0041 : SW   R1, 0(R2)
+16C1    // 0042 : ADDI R3, R3, 1          ; colonne + 1
+4A50    // 0043 : LLI  R5, 80
+00E9    // 0044 : CMP  R3, R5
+6614    // 0045 : BLT  pc_store           ; pas en bout de ligne
+0600    // 0046 : pc_cr:  MOV  R3, R0             ; colonne 0
+1901    // 0047 : ADDI R4, R4, 1          ; ligne suivante
+4A1E    // 0048 : LLI  R5, 30
+0129    // 0049 : CMP  R4, R5
+660F    // 004A : BLT  pc_store
+70D0    // 004B : CALL scroll             ; depassement : on remonte tout d'une ligne
+181D    // 004C : ADDI R4, R0, 29         ; derniere ligne
+0600    // 004D : MOV  R3, R0             ; colonne 0 (scroll a modifie R3)
+600B    // 004E : J    pc_store
+00C3    // 004F : pc_bs:  TST  R3
+6404    // 0050 : BNE  pc_bs1
+0103    // 0051 : TST  R4
+6207    // 0052 : BEQ  pc_store           ; deja en haut a gauche : rien a faire
+193F    // 0053 : ADDI R4, R4, -1         ; fin de la ligne precedente
+4650    // 0054 : LLI  R3, 80
+16FF    // 0055 : pc_bs1: ADDI R3, R3, -1
+70BB    // 0056 : CALL vaddr
+4220    // 0057 : LI   R1, 0x0F20         ; espace
+520F    // 0058 :   (suite)
+3280    // 0059 : SW   R1, 0(R2)
+4400    // 005A : LI   R2, VARS
+540F    // 005B :   (suite)
+3683    // 005C : SW   R3, 3(R2)
+3882    // 005D : SW   R4, 2(R2)
+70B3    // 005E : CALL vaddr              ; R5 = index de la case
+4400    // 005F : LI   R2, VARS
+540F    // 0060 :   (suite)
+3A80    // 0061 : SW   R5, 0(R2)          ; CURSEUR
+4410    // 0062 : LI   R2, CURSOR_POS
+54F0    // 0063 :   (suite)
+3A80    // 0064 : SW   R5, 0(R2)          ; curseur materiel
+2B80    // 0065 : POP  R5
+1D81    // 0066 :   (suite)
+2980    // 0067 : POP  R4
+1D81    // 0068 :   (suite)
+2F80    // 0069 : POP  R7
+1D81    // 006A :   (suite)
+81C0    // 006B : RET
+4400    // 006C : getc:   LI   R2, KBD_STATUS
+54F0    // 006D :   (suite)
+2280    // 006E : gc_wt:  LW   R1, 0(R2)
+1601    // 006F : ADDI R3, R0, 1
+025A    // 0070 : AND  R1, R1, R3
+6411    // 0071 : BNE  gc_kb              ; une touche attend dans la FIFO clavier
+4440    // 0072 : LI   R2, UART_STATUS
+54F0    // 0073 :   (suite)
+2280    // 0074 : LW   R1, 0(R2)
+025A    // 0075 : AND  R1, R1, R3         ; bit 0 : un octet est arrive sur l'UART
+6403    // 0076 : BNE  gc_ur
+4400    // 0077 : LI   R2, KBD_STATUS
+54F0    // 0078 :   (suite)
+61F4    // 0079 : J    gc_wt
+2281    // 007A : gc_ur:  LW   R1, 1(R2)          ; UART_DATA : lit l'octet et l'efface
+140A    // 007B : ADDI R2, R0, 10
+0051    // 007C : CMP  R1, R2
+63EE    // 007D : BEQ  getc               ; LF ignore (terminal qui envoie CR LF)
+447F    // 007E : LLI  R2, 127
+0051    // 007F : CMP  R1, R2
+6401    // 0080 : BNE  gc_ue
+1208    // 0081 : ADDI R1, R0, 8          ; DEL du terminal = retour arriere
+81C0    // 0082 : gc_ue:  RET
+2281    // 0083 : gc_kb:  LW   R1, 1(R2)          ; KBD_DATA = {modificateurs, code} (retire l'evenement)
+46FF    // 0084 : LLI  R3, 0xFF
+065A    // 0085 : AND  R3, R1, R3         ; R3 = code HID
+4400    // 0086 : LI   R2, 0x4000         ; AltGr (modificateur bit 6)
+5440    // 0087 :   (suite)
+0452    // 0088 : AND  R2, R1, R2
+65E2    // 0089 : BNE  getc
+4480    // 008A : LLI  R2, 128
+00D1    // 008B : CMP  R3, R2
+6DDF    // 008C : BGEU getc               ; code hors des tables
+4400    // 008D : LI   R2, 0x2200         ; Maj gauche (bit 1) ou Maj droite (bit 5)
+5422    // 008E :   (suite)
+0452    // 008F : AND  R2, R1, R2
+6203    // 0090 : BEQ  gc_n
+4480    // 0091 : LI   R2, TAB_S
+540E    // 0092 :   (suite)
+6002    // 0093 : J    gc_lk
+4400    // 0094 : gc_n:   LI   R2, TAB_N
+540E    // 0095 :   (suite)
+0498    // 0096 : gc_lk:  ADD  R2, R2, R3
+2280    // 0097 : LW   R1, 0(R2)
+0043    // 0098 : TST  R1
+63D2    // 0099 : BEQ  getc               ; 0 = pas de caractere
+81C0    // 009A : RET
+4440    // 009B : utb:    LI   R2, UART_STATUS
+54F0    // 009C :   (suite)
+2680    // 009D : ub_w:   LW   R3, 0(R2)
+1802    // 009E : ADDI R4, R0, 2
+06E2    // 009F : AND  R3, R3, R4
+63FC    // 00A0 : BEQ  ub_w               ; emetteur occupe
+3281    // 00A1 : SW   R1, 1(R2)          ; UART_DATA : lance l'envoi
+81C0    // 00A2 : RET
+1DBF    // 00A3 : utx:    PUSH R7
+3F80    // 00A4 :   (suite)
+0A40    // 00A5 : MOV  R5, R1             ; copie du caractere
+4480    // 00A6 : LLI  R2, 128
+0051    // 00A7 : CMP  R1, R2
+6A0B    // 00A8 : BLTU ux_1               ; ASCII : un seul octet
+44C0    // 00A9 : LLI  R2, 0xC0
+0051    // 00AA : CMP  R1, R2
+6C04    // 00AB : BGEU ux_hi
+42C2    // 00AC : LLI  R1, 0xC2           ; 0x80-0xBF : C2 puis l'octet tel quel
+7FED    // 00AD : CALL utb
+0340    // 00AE : MOV  R1, R5
+6004    // 00AF : J    ux_1
+42C3    // 00B0 : ux_hi:  LLI  R1, 0xC3           ; 0xC0-0xFF : C3 puis (octet - 0x40)
+7FE9    // 00B1 : CALL utb
+4440    // 00B2 : LLI  R2, 0x40
+0351    // 00B3 : SUB  R1, R5, R2
+7FE6    // 00B4 : ux_1:   CALL utb
+0340    // 00B5 : MOV  R1, R5
+2F80    // 00B6 : POP  R7
+1D81    // 00B7 :   (suite)
+81C0    // 00B8 : RET
+1DBF    // 00B9 : puts:   PUSH R7
+3F80    // 00BA :   (suite)
+1DBF    // 00BB : PUSH R4
+3980    // 00BC :   (suite)
+0840    // 00BD : MOV  R4, R1
+2300    // 00BE : ps_lp:  LW   R1, 0(R4)
+0043    // 00BF : TST  R1
+6203    // 00C0 : BEQ  ps_end
+7F5E    // 00C1 : CALL putc
+1901    // 00C2 : ADDI R4, R4, 1
+61FA    // 00C3 : J    ps_lp
+2980    // 00C4 : ps_end: POP  R4
+1D81    // 00C5 :   (suite)
+2F80    // 00C6 : POP  R7
+1D81    // 00C7 :   (suite)
+81C0    // 00C8 : RET
+1DBF    // 00C9 : PUSH R7
+3F80    // 00CA :   (suite)
+1DBF    // 00CB : PUSH R4
+3980    // 00CC :   (suite)
+1DBF    // 00CD : PUSH R5
+3B80    // 00CE :   (suite)
+0840    // 00CF : MOV  R4, R1
+1A04    // 00D0 : ADDI R5, R0, 4          ; 4 chiffres
+120C    // 00D1 : ph_lp:  ADDI R1, R0, 12
+030E    // 00D2 : SRL  R1, R4, R1         ; quartet de poids fort
+140A    // 00D3 : ADDI R2, R0, 10
+0051    // 00D4 : CMP  R1, R2
+6A01    // 00D5 : BLTU ph_dig
+1247    // 00D6 : ADDI R1, R1, 7          ; 10..15  'A'..'F'
+4430    // 00D7 : ph_dig: LLI  R2, 0x30
+0250    // 00D8 : ADD  R1, R1, R2         ; + '0'
+7F46    // 00D9 : CALL putc
+1204    // 00DA : ADDI R1, R0, 4
+090D    // 00DB : SLL  R4, R4, R1         ; quartet suivant
+1B7F    // 00DC : ADDI R5, R5, -1
+65F3    // 00DD : BNE  ph_lp
+2B80    // 00DE : POP  R5
+1D81    // 00DF :   (suite)
+2980    // 00E0 : POP  R4
+1D81    // 00E1 :   (suite)
+2F80    // 00E2 : POP  R7
+1D81    // 00E3 :   (suite)
+81C0    // 00E4 : RET
+1DBF    // 00E5 : PUSH R7
+3F80    // 00E6 :   (suite)
+1DBF    // 00E7 : PUSH R4
+3980    // 00E8 :   (suite)
+0800    // 00E9 : MOV  R4, R0             ; R4 = longueur
+7F81    // 00EA : rl_lp:  CALL getc
+140D    // 00EB : ADDI R2, R0, 13
+0051    // 00EC : CMP  R1, R2
+6215    // 00ED : BEQ  rl_end
+1408    // 00EE : ADDI R2, R0, 8
+0051    // 00EF : CMP  R1, R2
+620D    // 00F0 : BEQ  rl_bs
+4420    // 00F1 : LLI  R2, 0x20
+0051    // 00F2 : CMP  R1, R2
+6BF6    // 00F3 : BLTU rl_lp              ; autres codes de controle ignores
+444F    // 00F4 : LLI  R2, 79
+0111    // 00F5 : CMP  R4, R2
+6DF3    // 00F6 : BGEU rl_lp              ; tampon plein
+4410    // 00F7 : LI   R2, BUF
+540F    // 00F8 :   (suite)
+04A0    // 00F9 : ADD  R2, R2, R4
+3280    // 00FA : SW   R1, 0(R2)
+1901    // 00FB : ADDI R4, R4, 1
+7F23    // 00FC : CALL putc               ; echo
+61EC    // 00FD : J    rl_lp
+0103    // 00FE : rl_bs:  TST  R4
+63EA    // 00FF : BEQ  rl_lp              ; rien a effacer
+193F    // 0100 : ADDI R4, R4, -1
+7F1E    // 0101 : CALL putc               ; R1 = 8 : recule et efface
+61E7    // 0102 : J    rl_lp
+4410    // 0103 : rl_end: LI   R2, BUF
+540F    // 0104 :   (suite)
+04A0    // 0105 : ADD  R2, R2, R4
+3080    // 0106 : SW   R0, 0(R2)          ; 0 final
+4400    // 0107 : LI   R2, VARS
+540F    // 0108 :   (suite)
+3881    // 0109 : SW   R4, 1(R2)          ; LONGUEUR
+120D    // 010A : ADDI R1, R0, 13
+7F14    // 010B : CALL putc
+0300    // 010C : MOV  R1, R4
+2980    // 010D : POP  R4
+1D81    // 010E :   (suite)
+2F80    // 010F : POP  R7
+1D81    // 0110 :   (suite)
+81C0    // 0111 : RET
+1A04    // 0112 : vaddr:  ADDI R5, R0, 4
+0B2D    // 0113 : SLL  R5, R4, R5         ; ligne*16
+0568    // 0114 : ADD  R2, R5, R5         ; ligne*32
+0490    // 0115 : ADD  R2, R2, R2         ; ligne*64
+0B50    // 0116 : ADD  R5, R5, R2         ; ligne*80
+0B58    // 0117 : ADD  R5, R5, R3         ; + colonne
+4400    // 0118 : LI   R2, VRAM
+5480    // 0119 :   (suite)
+04A8    // 011A : ADD  R2, R2, R5
+81C0    // 011B : RET
+1DBF    // 011C : scroll: PUSH R4
+3980    // 011D :   (suite)
+4400    // 011E : LI   R2, VRAM           ; destination
+5480    // 011F :   (suite)
+4850    // 0120 : LI   R4, VRAM+80        ; source
+5880    // 0121 :   (suite)
+4610    // 0122 : LI   R3, VRAM_LAST
+5689    // 0123 :   (suite)
+2300    // 0124 : sc_cp:  LW   R1, 0(R4)
+3280    // 0125 : SW   R1, 0(R2)
+1481    // 0126 : ADDI R2, R2, 1
+1901    // 0127 : ADDI R4, R4, 1
+0099    // 0128 : CMP  R2, R3
+65FA    // 0129 : BNE  sc_cp
+4220    // 012A : LI   R1, 0x0F20
+520F    // 012B :   (suite)
+4660    // 012C : LI   R3, VRAM_END
+5689    // 012D :   (suite)
+3280    // 012E : sc_clr: SW   R1, 0(R2)
+1481    // 012F : ADDI R2, R2, 1
+0099    // 0130 : CMP  R2, R3
+65FC    // 0131 : BNE  sc_clr
+2980    // 0132 : POP  R4
+1D81    // 0133 :   (suite)
+81C0    // 0134 : RET
+4400    // 0135 : cls:    LI   R2, VRAM
+5480    // 0136 :   (suite)
+4660    // 0137 : LI   R3, VRAM_END
+5689    // 0138 :   (suite)
+4220    // 0139 : LI   R1, 0x0F20
+520F    // 013A :   (suite)
+3280    // 013B : cl_lp:  SW   R1, 0(R2)
+1481    // 013C : ADDI R2, R2, 1
+0099    // 013D : CMP  R2, R3
+65FC    // 013E : BNE  cl_lp
+4400    // 013F : LI   R2, VARS
+540F    // 0140 :   (suite)
+3080    // 0141 : SW   R0, 0(R2)
+3082    // 0142 : SW   R0, 2(R2)
+3083    // 0143 : SW   R0, 3(R2)
+4410    // 0144 : LI   R2, CURSOR_POS
+54F0    // 0145 :   (suite)
+3080    // 0146 : SW   R0, 0(R2)
+81C0    // 0147 : RET
+1DBF    // 0148 : PUSH R4
+3980    // 0149 :   (suite)
+1DBF    // 014A : PUSH R5
+3B80    // 014B :   (suite)
+0440    // 014C : MOV  R2, R1
+2680    // 014D : px_sp:  LW   R3, 0(R2)
+4820    // 014E : LLI  R4, 0x20
+00E1    // 014F : CMP  R3, R4
+6402    // 0150 : BNE  px_go
+1481    // 0151 : ADDI R2, R2, 1
+61FA    // 0152 : J    px_sp
+0200    // 0153 : px_go:  MOV  R1, R0             ; valeur
+0A00    // 0154 : MOV  R5, R0             ; nombre de chiffres
+2680    // 0155 : px_dig: LW   R3, 0(R2)
+4830    // 0156 : LLI  R4, 0x30
+06E1    // 0157 : SUB  R3, R3, R4         ; c - '0'
+180A    // 0158 : ADDI R4, R0, 10
+00E1    // 0159 : CMP  R3, R4
+6A09    // 015A : BLTU px_ok              ; '0'..'9'
+16EF    // 015B : ADDI R3, R3, -17        ; 'A'  0
+1806    // 015C : ADDI R4, R0, 6
+00E1    // 015D : CMP  R3, R4
+6A04    // 015E : BLTU px_let             ; 'A'..'F'
+16E0    // 015F : ADDI R3, R3, -32        ; 'a'  0
+00E1    // 0160 : CMP  R3, R4
+6A01    // 0161 : BLTU px_let             ; 'a'..'f'
+6008    // 0162 : J    px_end             ; pas un chiffre : fin du nombre
+16CA    // 0163 : px_let: ADDI R3, R3, 10
+1804    // 0164 : px_ok:  ADDI R4, R0, 4
+0265    // 0165 : SLL  R1, R1, R4
+025B    // 0166 : OR   R1, R1, R3         ; valeur = valeur*16 + chiffre
+1481    // 0167 : ADDI R2, R2, 1
+1B41    // 0168 : ADDI R5, R5, 1
+0161    // 0169 : CMP  R5, R4             ; 4 chiffres au plus
+65EA    // 016A : BNE  px_dig
+1601    // 016B : px_end: ADDI R3, R0, 1
+0143    // 016C : TST  R5
+6201    // 016D : BEQ  px_ret             ; aucun chiffre : R3 = 1
+0600    // 016E : MOV  R3, R0
+2B80    // 016F : px_ret: POP  R5
+1D81    // 0170 :   (suite)
+2980    // 0171 : POP  R4
+1D81    // 0172 :   (suite)
+81C0    // 0173 : RET
+4C00    // 0174 : init:   LI   R6, 0x8000         ; pile : le 1er PUSH ecrit en 0x7FFF
+5C80    // 0175 :   (suite)
+4411    // 0176 : LI   R2, CURSOR_CTRL
+54F0    // 0177 :   (suite)
+1203    // 0178 : ADDI R1, R0, 3          ; curseur visible et clignotant
+3280    // 0179 : SW   R1, 0(R2)
+7FBA    // 017A : CALL cls
+42D0    // 017B : LI   R1, msg_banner
+5203    // 017C :   (suite)
+7F3B    // 017D : CALL puts
+4C00    // 017E : main:   LI   R6, 0x8000         ; pile remise a neuf (un programme G a pu la deranger)
+5C80    // 017F :   (suite)
+42FC    // 0180 : LI   R1, msg_prompt
+5203    // 0181 :   (suite)
+7F36    // 0182 : CALL puts
+7F61    // 0183 : CALL readline
+4810    // 0184 : LI   R4, BUF
+580F    // 0185 :   (suite)
+2300    // 0186 : m_sp:   LW   R1, 0(R4)          ; saute les espaces de tete
+4420    // 0187 : LLI  R2, 0x20
+0051    // 0188 : CMP  R1, R2
+6402    // 0189 : BNE  m_cmd
+1901    // 018A : ADDI R4, R4, 1
+61FA    // 018B : J    m_sp
+0043    // 018C : m_cmd:  TST  R1
+63F0    // 018D : BEQ  main               ; ligne vide
+4461    // 018E : LLI  R2, 0x61           ; 'a'
+0051    // 018F : CMP  R1, R2
+6A04    // 0190 : BLTU m_up
+447B    // 0191 : LLI  R2, 0x7B           ; 'z' + 1
+0051    // 0192 : CMP  R1, R2
+6C01    // 0193 : BGEU m_up
+1260    // 0194 : ADDI R1, R1, -32        ; minuscule  majuscule
+1901    // 0195 : m_up:   ADDI R4, R4, 1          ; R4 = reste de la ligne
+4448    // 0196 : LLI  R2, 0x48           ; 'H'
+0051    // 0197 : CMP  R1, R2
+6225    // 0198 : BEQ  cmd_h
+4443    // 0199 : LLI  R2, 0x43           ; 'C'
+0051    // 019A : CMP  R1, R2
+6226    // 019B : BEQ  cmd_c
+4452    // 019C : LLI  R2, 0x52           ; 'R'
+0051    // 019D : CMP  R1, R2
+6225    // 019E : BEQ  cmd_r
+4457    // 019F : LLI  R2, 0x57           ; 'W'
+0051    // 01A0 : CMP  R1, R2
+6230    // 01A1 : BEQ  cmd_w
+4444    // 01A2 : LLI  R2, 0x44           ; 'D'
+0051    // 01A3 : CMP  R1, R2
+6238    // 01A4 : BEQ  cmd_d
+4445    // 01A5 : LLI  R2, 0x45           ; 'E'
+0051    // 01A6 : CMP  R1, R2
+624D    // 01A7 : BEQ  cmd_e
+4447    // 01A8 : LLI  R2, 0x47           ; 'G'
+0051    // 01A9 : CMP  R1, R2
+6264    // 01AA : BEQ  cmd_g
+444B    // 01AB : LLI  R2, 0x4B           ; 'K'
+0051    // 01AC : CMP  R1, R2
+6267    // 01AD : BEQ  cmd_k
+4453    // 01AE : LLI  R2, 0x53           ; 'S'
+0051    // 01AF : CMP  R1, R2
+6401    // 01B0 : BNE  m_nl
+71BA    // 01B1 : JAL  cmd_s
+444C    // 01B2 : m_nl:   LLI  R2, 0x4C           ; 'L'
+0051    // 01B3 : CMP  R1, R2
+6401    // 01B4 : BNE  m_ni
+71B8    // 01B5 : JAL  cmd_l
+4449    // 01B6 : m_ni:   LLI  R2, 0x49           ; 'I'
+0051    // 01B7 : CMP  R1, R2
+6401    // 01B8 : BNE  err
+71AD    // 01B9 : JAL  cmd_i
+4202    // 01BA : err:    LI   R1, msg_err        ; commande inconnue ou nombre invalide
+5204    // 01BB :   (suite)
+7EFC    // 01BC : CALL puts
+61C0    // 01BD : J    main
+4205    // 01BE : cmd_h:  LI   R1, msg_help
+5204    // 01BF :   (suite)
+7EF8    // 01C0 : CALL puts
+61BC    // 01C1 : J    main
+7F72    // 01C2 : cmd_c:  CALL cls
+61BA    // 01C3 : J    main
+0300    // 01C4 : cmd_r:  MOV  R1, R4
+7F82    // 01C5 : CALL parse_hex
+00C3    // 01C6 : TST  R3
+65F2    // 01C7 : BNE  err
+0840    // 01C8 : MOV  R4, R1
+7EFF    // 01C9 : CALL print_hex16
+42FF    // 01CA : LI   R1, msg_colon
+5203    // 01CB :   (suite)
+7EEC    // 01CC : CALL puts
+2300    // 01CD : LW   R1, 0(R4)
+7EFA    // 01CE : CALL print_hex16
+120D    // 01CF : ADDI R1, R0, 13
+7E4F    // 01D0 : CALL putc
+61AC    // 01D1 : J    main
+0300    // 01D2 : cmd_w:  MOV  R1, R4
+7F74    // 01D3 : CALL parse_hex
+00C3    // 01D4 : TST  R3
+65E4    // 01D5 : BNE  err
+0A40    // 01D6 : MOV  R5, R1             ; adresse
+0280    // 01D7 : MOV  R1, R2             ; suite de la ligne
+7F6F    // 01D8 : CALL parse_hex
+00C3    // 01D9 : TST  R3
+65DF    // 01DA : BNE  err
+3340    // 01DB : SW   R1, 0(R5)
+61A1    // 01DC : J    main
+0300    // 01DD : cmd_d:  MOV  R1, R4
+7F69    // 01DE : CALL parse_hex
+00C3    // 01DF : TST  R3
+65D9    // 01E0 : BNE  err
+0840    // 01E1 : MOV  R4, R1             ; adresse courante
+4A40    // 01E2 : LLI  R5, 64             ; mots restants
+0300    // 01E3 : d_line: MOV  R1, R4
+7EE4    // 01E4 : CALL print_hex16
+423A    // 01E5 : LLI  R1, 0x3A           ; ':'
+7E39    // 01E6 : CALL putc
+4220    // 01E7 : d_word: LLI  R1, 0x20
+7E37    // 01E8 : CALL putc
+2300    // 01E9 : LW   R1, 0(R4)
+7EDE    // 01EA : CALL print_hex16
+1901    // 01EB : ADDI R4, R4, 1
+1B7F    // 01EC : ADDI R5, R5, -1
+1207    // 01ED : ADDI R1, R0, 7
+034A    // 01EE : AND  R1, R5, R1
+65F7    // 01EF : BNE  d_word             ; 8 mots par ligne
+120D    // 01F0 : ADDI R1, R0, 13
+7E2E    // 01F1 : CALL putc
+0143    // 01F2 : TST  R5
+65EF    // 01F3 : BNE  d_line
+6189    // 01F4 : J    main
+0300    // 01F5 : cmd_e:  MOV  R1, R4
+7F51    // 01F6 : CALL parse_hex
+00C3    // 01F7 : TST  R3
+65C1    // 01F8 : BNE  err
+0840    // 01F9 : MOV  R4, R1
+0300    // 01FA : e_lp:   MOV  R1, R4
+7ECD    // 01FB : CALL print_hex16
+42FF    // 01FC : LI   R1, msg_colon
+5203    // 01FD :   (suite)
+7EBA    // 01FE : CALL puts
+7EE5    // 01FF : CALL readline
+0043    // 0200 : TST  R1
+620C    // 0201 : BEQ  e_end              ; ligne vide : fin
+4210    // 0202 : LI   R1, BUF
+520F    // 0203 :   (suite)
+7F43    // 0204 : CALL parse_hex
+00C3    // 0205 : TST  R3
+6403    // 0206 : BNE  e_bad
+3300    // 0207 : SW   R1, 0(R4)
+1901    // 0208 : ADDI R4, R4, 1
+61F0    // 0209 : J    e_lp
+4202    // 020A : e_bad:  LI   R1, msg_err
+5204    // 020B :   (suite)
+7EAC    // 020C : CALL puts
+61EC    // 020D : J    e_lp
+616F    // 020E : e_end:  J    main
+0300    // 020F : cmd_g:  MOV  R1, R4
+7F37    // 0210 : CALL parse_hex
+00C3    // 0211 : TST  R3
+65A7    // 0212 : BNE  err
+8E40    // 0213 : JALR R7, R1, 0
+6169    // 0214 : J    main
+4400    // 0215 : cmd_k:  LI   R2, KBD_STATUS
+54F0    // 0216 :   (suite)
+2280    // 0217 : k_wt:   LW   R1, 0(R2)
+1601    // 0218 : ADDI R3, R0, 1
+025A    // 0219 : AND  R1, R1, R3
+63FC    // 021A : BEQ  k_wt
+2A81    // 021B : LW   R5, 1(R2)
+0340    // 021C : MOV  R1, R5
+7EAB    // 021D : CALL print_hex16
+4220    // 021E : LLI  R1, 0x20
+7E00    // 021F : CALL putc
+42FF    // 0220 : LLI  R1, 0xFF
+034A    // 0221 : AND  R1, R5, R1
+4429    // 0222 : LLI  R2, 0x29           ; code HID d'Echap
+0051    // 0223 : CMP  R1, R2
+65F0    // 0224 : BNE  cmd_k
+120D    // 0225 : ADDI R1, R0, 13
+7DF9    // 0226 : CALL putc
+6156    // 0227 : J    main
+4451    // 0228 : LI   R2, SD_DATA
+54F0    // 0229 :   (suite)
+3280    // 022A : SW   R1, 0(R2)          ; lance l'echange de 8 bits
+4452    // 022B : sx_w:   LI   R2, SD_STAT
+54F0    // 022C :   (suite)
+2480    // 022D : LW   R2, 0(R2)
+0083    // 022E : TST  R2
+65FB    // 022F : BNE  sx_w               ; echange en cours
+4451    // 0230 : LI   R2, SD_DATA
+54F0    // 0231 :   (suite)
+2280    // 0232 : LW   R1, 0(R2)
+81C0    // 0233 : RET
+4450    // 0234 : sd_ctl: LI   R2, SD_CTRL
+54F0    // 0235 :   (suite)
+3280    // 0236 : SW   R1, 0(R2)
+81C0    // 0237 : RET
+1DBF    // 0238 : PUSH R7
+3F80    // 0239 :   (suite)
+1202    // 023A : ADDI R1, R0, 2
+7FF8    // 023B : CALL sd_ctl
+42FF    // 023C : LLI  R1, 0xFF
+7FEA    // 023D : CALL sd_xfer
+2F80    // 023E : POP  R7
+1D81    // 023F :   (suite)
+81C0    // 0240 : RET
+1DBF    // 0241 : sd_cmd: PUSH R7
+3F80    // 0242 :   (suite)
+1DBF    // 0243 : PUSH R4
+3980    // 0244 :   (suite)
+1DBF    // 0245 : PUSH R5
+3B80    // 0246 :   (suite)
+0880    // 0247 : MOV  R4, R2
+0AC0    // 0248 : MOV  R5, R3
+1DBF    // 0249 : PUSH R1                 ; n de commande (relu pour choisir le CRC)
+3380    // 024A :   (suite)
+4450    // 024B : LI   R2, SD_CTRL        ; chaque commande commence CS relache puis repris, avec 8 coups
+54F0    // 024C :   (suite)
+2280    // 024D : LW   R1, 0(R2)          ; d'horloge entre les deux : certaines cartes l'exigent
+44FE    // 024E : LLI  R2, 0xFE
+0252    // 024F : AND  R1, R1, R2
+7FE3    // 0250 : CALL sd_ctl             ; CS relache (la vitesse est conservee)
+42FF    // 0251 : LLI  R1, 0xFF
+7FD5    // 0252 : CALL sd_xfer
+4450    // 0253 : LI   R2, SD_CTRL
+54F0    // 0254 :   (suite)
+2280    // 0255 : LW   R1, 0(R2)
+4401    // 0256 : LLI  R2, 1
+0253    // 0257 : OR   R1, R1, R2
+7FDB    // 0258 : CALL sd_ctl             ; CS repris
+2380    // 0259 : LW   R1, 0(R6)          ; n de commande
+4440    // 025A : LLI  R2, 0x40
+0253    // 025B : OR   R1, R1, R2
+7FCB    // 025C : CALL sd_xfer
+4408    // 025D : LLI  R2, 8
+0316    // 025E : SRL  R1, R4, R2
+7FC8    // 025F : CALL sd_xfer            ; argument [31:24]
+42FF    // 0260 : LLI  R1, 0xFF
+030A    // 0261 : AND  R1, R4, R1
+7FC5    // 0262 : CALL sd_xfer            ; argument [23:16]
+4408    // 0263 : LLI  R2, 8
+0356    // 0264 : SRL  R1, R5, R2
+7FC2    // 0265 : CALL sd_xfer            ; argument [15:8]
+42FF    // 0266 : LLI  R1, 0xFF
+034A    // 0267 : AND  R1, R5, R1
+7FBF    // 0268 : CALL sd_xfer            ; argument [7:0]
+2380    // 0269 : LW   R1, 0(R6)          ; n de commande
+4AFF    // 026A : LLI  R5, 0xFF           ; CRC par defaut
+0043    // 026B : TST  R1
+6401    // 026C : BNE  sc_c8
+4A95    // 026D : LLI  R5, 0x95           ; CMD0
+1408    // 026E : sc_c8:  ADDI R2, R0, 8
+0051    // 026F : CMP  R1, R2
+6401    // 0270 : BNE  sc_crc
+4A87    // 0271 : LLI  R5, 0x87           ; CMD8
+0340    // 0272 : sc_crc: MOV  R1, R5
+7FB4    // 0273 : CALL sd_xfer
+180A    // 0274 : ADDI R4, R0, 10         ; la reponse arrive dans les 8 octets suivants au plus
+42FF    // 0275 : sc_rsp: LLI  R1, 0xFF
+7FB1    // 0276 : CALL sd_xfer
+4480    // 0277 : LLI  R2, 0x80
+0452    // 0278 : AND  R2, R1, R2
+6202    // 0279 : BEQ  sc_ok              ; bit 7 = 0 : c'est la reponse
+193F    // 027A : ADDI R4, R4, -1
+65F9    // 027B : BNE  sc_rsp
+1D81    // 027C : sc_ok:  ADDI R6, R6, 1          ; depile le n de commande
+2B80    // 027D : POP  R5
+1D81    // 027E :   (suite)
+2980    // 027F : POP  R4
+1D81    // 0280 :   (suite)
+2F80    // 0281 : POP  R7
+1D81    // 0282 :   (suite)
+81C0    // 0283 : RET
+1DBF    // 0284 : PUSH R7
+3F80    // 0285 :   (suite)
+1DBF    // 0286 : PUSH R4
+3980    // 0287 :   (suite)
+1DBF    // 0288 : PUSH R5
+3B80    // 0289 :   (suite)
+0200    // 028A : MOV  R1, R0
+7FA8    // 028B : CALL sd_ctl             ; CS relache, vitesse lente ( 394 kHz, obligatoire au debut)
+180A    // 028C : ADDI R4, R0, 10
+42FF    // 028D : si_clk: LLI  R1, 0xFF
+7F99    // 028E : CALL sd_xfer            ; 80 coups d'horloge CS haut : la carte se reveille
+193F    // 028F : ADDI R4, R4, -1
+65FC    // 0290 : BNE  si_clk
+1201    // 0291 : ADDI R1, R0, 1
+7FA1    // 0292 : CALL sd_ctl             ; CS bas, vitesse lente
+0200    // 0293 : MOV  R1, R0             ; CMD0 : GO_IDLE_STATE (passe en mode SPI), reponse 0x01
+0400    // 0294 : MOV  R2, R0
+0600    // 0295 : MOV  R3, R0
+7FAA    // 0296 : CALL sd_cmd
+1401    // 0297 : ADDI R2, R0, 1
+0051    // 0298 : CMP  R1, R2
+6202    // 0299 : BEQ  si_8
+1A01    // 029A : ADDI R5, R0, 1
+603E    // 029B : J    si_fail
+4208    // 029C : si_8:   LLI  R1, 8             ; CMD8 : SEND_IF_COND, argument 0x000001AA (2,7-3,6 V + motif)
+0400    // 029D : MOV  R2, R0
+46AA    // 029E : LI   R3, 0x01AA
+5601    // 029F :   (suite)
+7FA0    // 02A0 : CALL sd_cmd
+1401    // 02A1 : ADDI R2, R0, 1
+0051    // 02A2 : CMP  R1, R2
+6408    // 02A3 : BNE  si_e2              ; pas 0x01 : carte SD v1 (non geree)
+1804    // 02A4 : ADDI R4, R0, 4          ; reste de la reponse R7 : 4 octets, le dernier doit valoir 0xAA
+42FF    // 02A5 : si_r7:  LLI  R1, 0xFF
+7F81    // 02A6 : CALL sd_xfer
+193F    // 02A7 : ADDI R4, R4, -1
+65FC    // 02A8 : BNE  si_r7
+44AA    // 02A9 : LLI  R2, 0xAA
+0051    // 02AA : CMP  R1, R2
+6202    // 02AB : BEQ  si_ac0
+1A02    // 02AC : si_e2:  ADDI R5, R0, 2
+602C    // 02AD : J    si_fail
+4840    // 02AE : si_ac0: LI   R4, 8000           ; au plus 8000 essais d'ACMD41 ( 3 s ; la carte a normalement jusqu'a 1 s)
+581F    // 02AF :   (suite)
+4237    // 02B0 : si_ac:  LLI  R1, 55             ; CMD55 :  la commande suivante est applicative 
+0400    // 02B1 : MOV  R2, R0
+0600    // 02B2 : MOV  R3, R0
+7F8D    // 02B3 : CALL sd_cmd
+4229    // 02B4 : LLI  R1, 41             ; ACMD41 avec HCS (bit 30) :  je sais gerer les cartes SDHC 
+4400    // 02B5 : LI   R2, 0x4000
+5440    // 02B6 :   (suite)
+0600    // 02B7 : MOV  R3, R0
+7F88    // 02B8 : CALL sd_cmd
+0043    // 02B9 : TST  R1
+6204    // 02BA : BEQ  si_58              ; 0x00 : carte prete
+193F    // 02BB : ADDI R4, R4, -1
+65F3    // 02BC : BNE  si_ac
+1A03    // 02BD : ADDI R5, R0, 3
+601B    // 02BE : J    si_fail
+423A    // 02BF : si_58:  LLI  R1, 58             ; CMD58 : READ_OCR  le bit 30 (CCS) dit  adressage par secteur 
+0400    // 02C0 : MOV  R2, R0
+0600    // 02C1 : MOV  R3, R0
+7F7E    // 02C2 : CALL sd_cmd
+0043    // 02C3 : TST  R1
+640C    // 02C4 : BNE  si_e4
+42FF    // 02C5 : LLI  R1, 0xFF
+7F61    // 02C6 : CALL sd_xfer            ; OCR[31:24] : bit 6 = CCS
+0840    // 02C7 : MOV  R4, R1
+1A03    // 02C8 : ADDI R5, R0, 3
+42FF    // 02C9 : si_oc:  LLI  R1, 0xFF
+7F5D    // 02CA : CALL sd_xfer            ; 3 octets d'OCR restants (ignores)
+1B7F    // 02CB : ADDI R5, R5, -1
+65FC    // 02CC : BNE  si_oc
+4440    // 02CD : LLI  R2, 0x40
+0512    // 02CE : AND  R2, R4, R2
+6403    // 02CF : BNE  si_up
+0300    // 02D0 : MOV  R1, R4             ; CCS = 0 : on affiche l'octet OCR[31:24] recu
+1A04    // 02D1 : si_e4:  ADDI R5, R0, 4
+6007    // 02D2 : J    si_fail
+7F64    // 02D3 : si_up:  CALL sd_desel           ; CS relache, vitesse rapide pour la suite
+4404    // 02D4 : LI   R2, SD_OK
+540F    // 02D5 :   (suite)
+1201    // 02D6 : ADDI R1, R0, 1
+3280    // 02D7 : SW   R1, 0(R2)
+0200    // 02D8 : MOV  R1, R0             ; 0 = OK
+6007    // 02D9 : J    si_end
+44FF    // 02DA : LLI  R2, 0xFF
+0252    // 02DB : AND  R1, R1, R2         ; derniere reponse de la carte (FF = elle ne repond pas)
+4408    // 02DC : LLI  R2, 8
+0B55    // 02DD : SLL  R5, R5, R2
+086B    // 02DE : OR   R4, R1, R5         ; code = n d'erreur (octet haut) + derniere reponse (octet bas)
+7F58    // 02DF : CALL sd_desel
+0300    // 02E0 : MOV  R1, R4
+2B80    // 02E1 : si_end: POP  R5
+1D81    // 02E2 :   (suite)
+2980    // 02E3 : POP  R4
+1D81    // 02E4 :   (suite)
+2F80    // 02E5 : POP  R7
+1D81    // 02E6 :   (suite)
+81C0    // 02E7 : RET
+4404    // 02E8 : sd_ens: LI   R2, SD_OK
+540F    // 02E9 :   (suite)
+2280    // 02EA : LW   R1, 0(R2)
+0043    // 02EB : TST  R1
+6397    // 02EC : BEQ  sd_init
+0200    // 02ED : MOV  R1, R0
+81C0    // 02EE : RET
+1DBF    // 02EF : sd_rd:  PUSH R7
+3F80    // 02F0 :   (suite)
+1DBF    // 02F1 : PUSH R4
+3980    // 02F2 :   (suite)
+1DBF    // 02F3 : PUSH R5
+3B80    // 02F4 :   (suite)
+0880    // 02F5 : MOV  R4, R2
+0640    // 02F6 : MOV  R3, R1
+1203    // 02F7 : ADDI R1, R0, 3
+7F3B    // 02F8 : CALL sd_ctl             ; CS bas, vitesse rapide (R3 preserve)
+4211    // 02F9 : LLI  R1, 17             ; CMD17 : READ_SINGLE_BLOCK, argument = n de secteur
+0400    // 02FA : MOV  R2, R0
+7F45    // 02FB : CALL sd_cmd
+0043    // 02FC : TST  R1
+6202    // 02FD : BEQ  rd_tok
+1205    // 02FE : ADDI R1, R0, 5
+601D    // 02FF : J    sd_end
+4A40    // 0300 : rd_tok: LI   R5, 40000          ; attend le jeton 0xFE ( 120 ms au plus)
+5A9C    // 0301 :   (suite)
+42FF    // 0302 : rd_wt:  LLI  R1, 0xFF
+7F24    // 0303 : CALL sd_xfer
+44FE    // 0304 : LLI  R2, 0xFE
+0051    // 0305 : CMP  R1, R2
+6204    // 0306 : BEQ  rd_dat
+1B7F    // 0307 : ADDI R5, R5, -1
+65F9    // 0308 : BNE  rd_wt
+1206    // 0309 : ADDI R1, R0, 6
+6012    // 030A : J    sd_end
+4A00    // 030B : rd_dat: LI   R5, 256            ; 256 mots
+5A01    // 030C :   (suite)
+42FF    // 030D : rd_lp:  LLI  R1, 0xFF
+7F19    // 030E : CALL sd_xfer
+4408    // 030F : LLI  R2, 8
+0655    // 0310 : SLL  R3, R1, R2         ; octet haut
+42FF    // 0311 : LLI  R1, 0xFF
+7F15    // 0312 : CALL sd_xfer
+06CB    // 0313 : OR   R3, R3, R1         ; + octet bas
+3700    // 0314 : SW   R3, 0(R4)
+1901    // 0315 : ADDI R4, R4, 1
+1B7F    // 0316 : ADDI R5, R5, -1
+65F5    // 0317 : BNE  rd_lp
+42FF    // 0318 : LLI  R1, 0xFF
+7F0E    // 0319 : CALL sd_xfer            ; 2 octets de CRC, ignores
+42FF    // 031A : LLI  R1, 0xFF
+7F0C    // 031B : CALL sd_xfer
+0200    // 031C : MOV  R1, R0             ; OK
+0840    // 031D : sd_end: MOV  R4, R1             ; fin commune de sd_rd / sd_wr : relache CS, garde le code
+7F19    // 031E : CALL sd_desel
+0300    // 031F : MOV  R1, R4
+2B80    // 0320 : POP  R5
+1D81    // 0321 :   (suite)
+2980    // 0322 : POP  R4
+1D81    // 0323 :   (suite)
+2F80    // 0324 : POP  R7
+1D81    // 0325 :   (suite)
+81C0    // 0326 : RET
+1DBF    // 0327 : sd_wr:  PUSH R7
+3F80    // 0328 :   (suite)
+1DBF    // 0329 : PUSH R4
+3980    // 032A :   (suite)
+1DBF    // 032B : PUSH R5
+3B80    // 032C :   (suite)
+0880    // 032D : MOV  R4, R2
+0640    // 032E : MOV  R3, R1
+1203    // 032F : ADDI R1, R0, 3
+7F03    // 0330 : CALL sd_ctl
+4218    // 0331 : LLI  R1, 24             ; CMD24 : WRITE_BLOCK
+0400    // 0332 : MOV  R2, R0
+7F0D    // 0333 : CALL sd_cmd
+0043    // 0334 : TST  R1
+6202    // 0335 : BEQ  wr_go
+1207    // 0336 : ADDI R1, R0, 7
+61E5    // 0337 : J    sd_end
+42FF    // 0338 : wr_go:  LLI  R1, 0xFF
+7EEE    // 0339 : CALL sd_xfer            ; 1 octet d'espacement
+42FE    // 033A : LLI  R1, 0xFE
+7EEC    // 033B : CALL sd_xfer            ; jeton  debut de donnees 
+4A00    // 033C : LI   R5, 256
+5A01    // 033D :   (suite)
+2700    // 033E : wr_lp:  LW   R3, 0(R4)
+4408    // 033F : LLI  R2, 8
+02D6    // 0340 : SRL  R1, R3, R2
+7EE6    // 0341 : CALL sd_xfer            ; octet haut
+42FF    // 0342 : LLI  R1, 0xFF
+02CA    // 0343 : AND  R1, R3, R1
+7EE3    // 0344 : CALL sd_xfer            ; octet bas
+1901    // 0345 : ADDI R4, R4, 1
+1B7F    // 0346 : ADDI R5, R5, -1
+65F6    // 0347 : BNE  wr_lp
+42FF    // 0348 : LLI  R1, 0xFF
+7EDE    // 0349 : CALL sd_xfer            ; 2 octets de CRC (ignores en mode SPI)
+42FF    // 034A : LLI  R1, 0xFF
+7EDC    // 034B : CALL sd_xfer
+42FF    // 034C : LLI  R1, 0xFF
+7EDA    // 034D : CALL sd_xfer            ; reponse : xxx00101 = donnees acceptees
+441F    // 034E : LLI  R2, 0x1F
+0252    // 034F : AND  R1, R1, R2
+1405    // 0350 : ADDI R2, R0, 5
+0051    // 0351 : CMP  R1, R2
+6202    // 0352 : BEQ  wr_bz0
+1208    // 0353 : ADDI R1, R0, 8
+61C8    // 0354 : J    sd_end
+48FF    // 0355 : wr_bz0: LI   R4, 0xFFFF
+58FF    // 0356 :   (suite)
+1A04    // 0357 : ADDI R5, R0, 4          ; 4 tours de  230 ms : la carte tient MISO a 0 pendant l'ecriture
+42FF    // 0358 : wr_bz:  LLI  R1, 0xFF
+7ECE    // 0359 : CALL sd_xfer
+44FF    // 035A : LLI  R2, 0xFF
+0051    // 035B : CMP  R1, R2
+6208    // 035C : BEQ  wr_ok
+193F    // 035D : ADDI R4, R4, -1
+65F9    // 035E : BNE  wr_bz
+48FF    // 035F : LI   R4, 0xFFFF
+58FF    // 0360 :   (suite)
+1B7F    // 0361 : ADDI R5, R5, -1
+65F5    // 0362 : BNE  wr_bz
+1209    // 0363 : ADDI R1, R0, 9
+61B8    // 0364 : J    sd_end
+0200    // 0365 : wr_ok:  MOV  R1, R0
+61B6    // 0366 : J    sd_end
+4404    // 0367 : cmd_i:  LI   R2, SD_OK
+540F    // 0368 :   (suite)
+3080    // 0369 : SW   R0, 0(R2)          ; force une nouvelle initialisation
+7F19    // 036A : CALL sd_init
+6046    // 036B : J    sd_rep
+1A01    // 036C : cmd_s:  ADDI R5, R0, 1          ; 1 = ecriture
+6001    // 036D : J    sl_go
+0A00    // 036E : cmd_l:  MOV  R5, R0             ; 0 = lecture
+4408    // 036F : sl_go:  LI   R2, SD_RW
+540F    // 0370 :   (suite)
+3A80    // 0371 : SW   R5, 0(R2)
+0300    // 0372 : MOV  R1, R4
+7DD4    // 0373 : CALL parse_hex
+00C3    // 0374 : TST  R3
+643B    // 0375 : BNE  sl_err
+4605    // 0376 : LI   R3, SD_SEC
+560F    // 0377 :   (suite)
+32C0    // 0378 : SW   R1, 0(R3)
+0280    // 0379 : MOV  R1, R2
+7DCD    // 037A : CALL parse_hex
+00C3    // 037B : TST  R3
+6434    // 037C : BNE  sl_err
+4606    // 037D : LI   R3, SD_ADR
+560F    // 037E :   (suite)
+32C0    // 037F : SW   R1, 0(R3)
+0280    // 0380 : MOV  R1, R2
+7DC6    // 0381 : CALL parse_hex          ; nombre de secteurs, facultatif
+00C3    // 0382 : TST  R3
+6201    // 0383 : BEQ  sl_n
+1201    // 0384 : ADDI R1, R0, 1          ; absent : 1 secteur
+0043    // 0385 : sl_n:   TST  R1
+622A    // 0386 : BEQ  sl_err             ; 0 secteur : erreur de syntaxe
+4607    // 0387 : LI   R3, SD_CNT
+560F    // 0388 :   (suite)
+32C0    // 0389 : SW   R1, 0(R3)
+7F5D    // 038A : CALL sd_ens
+0043    // 038B : TST  R1
+6425    // 038C : BNE  sd_rep
+4408    // 038D : sl_lp:  LI   R2, SD_RW
+540F    // 038E :   (suite)
+2680    // 038F : LW   R3, 0(R2)
+4405    // 0390 : LI   R2, SD_SEC
+540F    // 0391 :   (suite)
+2280    // 0392 : LW   R1, 0(R2)
+4406    // 0393 : LI   R2, SD_ADR
+540F    // 0394 :   (suite)
+2480    // 0395 : LW   R2, 0(R2)
+00C3    // 0396 : TST  R3
+6202    // 0397 : BEQ  sl_rd
+7F8E    // 0398 : CALL sd_wr
+6001    // 0399 : J    sl_nx
+7F54    // 039A : sl_rd:  CALL sd_rd
+0043    // 039B : sl_nx:  TST  R1
+6415    // 039C : BNE  sd_rep             ; erreur : on l'affiche et on s'arrete
+4405    // 039D : LI   R2, SD_SEC
+540F    // 039E :   (suite)
+2280    // 039F : LW   R1, 0(R2)
+1241    // 03A0 : ADDI R1, R1, 1
+3280    // 03A1 : SW   R1, 0(R2)          ; secteur suivant
+4406    // 03A2 : LI   R2, SD_ADR
+540F    // 03A3 :   (suite)
+2280    // 03A4 : LW   R1, 0(R2)
+4600    // 03A5 : LI   R3, 256
+5601    // 03A6 :   (suite)
+0258    // 03A7 : ADD  R1, R1, R3
+3280    // 03A8 : SW   R1, 0(R2)          ; adresse + 256
+4407    // 03A9 : LI   R2, SD_CNT
+540F    // 03AA :   (suite)
+2280    // 03AB : LW   R1, 0(R2)
+127F    // 03AC : ADDI R1, R1, -1
+3280    // 03AD : SW   R1, 0(R2)
+65DE    // 03AE : BNE  sl_lp
+0200    // 03AF : MOV  R1, R0
+6001    // 03B0 : J    sd_rep
+7E08    // 03B1 : sl_err: JAL  err
+0043    // 03B2 : sd_rep: TST  R1
+6404    // 03B3 : BNE  sr_e
+42C1    // 03B4 : LI   R1, msg_ok
+5203    // 03B5 :   (suite)
+7D02    // 03B6 : CALL puts
+7DC6    // 03B7 : JAL  main
+0840    // 03B8 : sr_e:   MOV  R4, R1
+42C5    // 03B9 : LI   R1, msg_sderr
+5203    // 03BA :   (suite)
+7CFD    // 03BB : CALL puts
+0300    // 03BC : MOV  R1, R4
+7D0B    // 03BD : CALL print_hex16
+120D    // 03BE : ADDI R1, R0, 13
+7C60    // 03BF : CALL putc
+7DBD    // 03C0 : JAL  main
+004F    // 03C1 : msg_ok:    .string "OK\r"
+004B    // 03C2 :   (suite)
+000D    // 03C3 :   (suite)
+0000    // 03C4 :   (suite)
+0053    // 03C5 : msg_sderr: .string "SD erreur "
+0044    // 03C6 :   (suite)
+0020    // 03C7 :   (suite)
+0065    // 03C8 :   (suite)
+0072    // 03C9 :   (suite)
+0072    // 03CA :   (suite)
+0065    // 03CB :   (suite)
+0075    // 03CC :   (suite)
+0072    // 03CD :   (suite)
+0020    // 03CE :   (suite)
+0000    // 03CF :   (suite)
+0049    // 03D0 : msg_banner: .string "IM-1 Moniteur v0.1 + UART + SD - reference\r"
+004D    // 03D1 :   (suite)
+002D    // 03D2 :   (suite)
+0031    // 03D3 :   (suite)
+0020    // 03D4 :   (suite)
+004D    // 03D5 :   (suite)
+006F    // 03D6 :   (suite)
+006E    // 03D7 :   (suite)
+0069    // 03D8 :   (suite)
+0074    // 03D9 :   (suite)
+0065    // 03DA :   (suite)
+0075    // 03DB :   (suite)
+0072    // 03DC :   (suite)
+0020    // 03DD :   (suite)
+0076    // 03DE :   (suite)
+0030    // 03DF :   (suite)
+002E    // 03E0 :   (suite)
+0031    // 03E1 :   (suite)
+0020    // 03E2 :   (suite)
+002B    // 03E3 :   (suite)
+0020    // 03E4 :   (suite)
+0055    // 03E5 :   (suite)
+0041    // 03E6 :   (suite)
+0052    // 03E7 :   (suite)
+0054    // 03E8 :   (suite)
+0020    // 03E9 :   (suite)
+002B    // 03EA :   (suite)
+0020    // 03EB :   (suite)
+0053    // 03EC :   (suite)
+0044    // 03ED :   (suite)
+0020    // 03EE :   (suite)
+002D    // 03EF :   (suite)
+0020    // 03F0 :   (suite)
+0072    // 03F1 :   (suite)
+00E9    // 03F2 :   (suite)
+0066    // 03F3 :   (suite)
+00E9    // 03F4 :   (suite)
+0072    // 03F5 :   (suite)
+0065    // 03F6 :   (suite)
+006E    // 03F7 :   (suite)
+0063    // 03F8 :   (suite)
+0065    // 03F9 :   (suite)
+000D    // 03FA :   (suite)
+0000    // 03FB :   (suite)
+003E    // 03FC : msg_prompt: .string "> "
+0020    // 03FD :   (suite)
+0000    // 03FE :   (suite)
+003A    // 03FF : msg_colon:  .string ": "
+0020    // 0400 :   (suite)
+0000    // 0401 :   (suite)
+003F    // 0402 : msg_err:    .string "?\r"
+000D    // 0403 :   (suite)
+0000    // 0404 :   (suite)
+0052    // 0405 : msg_help:   .string "R aaaa       lire un mot\rW aaaa vvvv  ecrire un mot\rD aaaa       afficher 64 mots\rE aaaa       saisir des mots (ligne vide = fin)\rG aaaa       executer (retour par RET)\rC            effacer l'ecran\rK            codes clavier bruts (Echap = fin)\rS n aaaa [c] sauver c secteurs sur la carte SD\rL n aaaa [c] charger c secteurs depuis la carte SD\rI            initialiser la carte SD\rH            aide\r"
+0020    // 0406 :   (suite)
+0061    // 0407 :   (suite)
+0061    // 0408 :   (suite)
+0061    // 0409 :   (suite)
+0061    // 040A :   (suite)
+0020    // 040B :   (suite)
+0020    // 040C :   (suite)
+0020    // 040D :   (suite)
+0020    // 040E :   (suite)
+0020    // 040F :   (suite)
+0020    // 0410 :   (suite)
+0020    // 0411 :   (suite)
+006C    // 0412 :   (suite)
+0069    // 0413 :   (suite)
+0072    // 0414 :   (suite)
+0065    // 0415 :   (suite)
+0020    // 0416 :   (suite)
+0075    // 0417 :   (suite)
+006E    // 0418 :   (suite)
+0020    // 0419 :   (suite)
+006D    // 041A :   (suite)
+006F    // 041B :   (suite)
+0074    // 041C :   (suite)
+000D    // 041D :   (suite)
+0057    // 041E :   (suite)
+0020    // 041F :   (suite)
+0061    // 0420 :   (suite)
+0061    // 0421 :   (suite)
+0061    // 0422 :   (suite)
+0061    // 0423 :   (suite)
+0020    // 0424 :   (suite)
+0076    // 0425 :   (suite)
+0076    // 0426 :   (suite)
+0076    // 0427 :   (suite)
+0076    // 0428 :   (suite)
+0020    // 0429 :   (suite)
+0020    // 042A :   (suite)
+00E9    // 042B :   (suite)
+0063    // 042C :   (suite)
+0072    // 042D :   (suite)
+0069    // 042E :   (suite)
+0072    // 042F :   (suite)
+0065    // 0430 :   (suite)
+0020    // 0431 :   (suite)
+0075    // 0432 :   (suite)
+006E    // 0433 :   (suite)
+0020    // 0434 :   (suite)
+006D    // 0435 :   (suite)
+006F    // 0436 :   (suite)
+0074    // 0437 :   (suite)
+000D    // 0438 :   (suite)
+0044    // 0439 :   (suite)
+0020    // 043A :   (suite)
+0061    // 043B :   (suite)
+0061    // 043C :   (suite)
+0061    // 043D :   (suite)
+0061    // 043E :   (suite)
+0020    // 043F :   (suite)
+0020    // 0440 :   (suite)
+0020    // 0441 :   (suite)
+0020    // 0442 :   (suite)
+0020    // 0443 :   (suite)
+0020    // 0444 :   (suite)
+0020    // 0445 :   (suite)
+0061    // 0446 :   (suite)
+0066    // 0447 :   (suite)
+0066    // 0448 :   (suite)
+0069    // 0449 :   (suite)
+0063    // 044A :   (suite)
+0068    // 044B :   (suite)
+0065    // 044C :   (suite)
+0072    // 044D :   (suite)
+0020    // 044E :   (suite)
+0036    // 044F :   (suite)
+0034    // 0450 :   (suite)
+0020    // 0451 :   (suite)
+006D    // 0452 :   (suite)
+006F    // 0453 :   (suite)
+0074    // 0454 :   (suite)
+0073    // 0455 :   (suite)
+000D    // 0456 :   (suite)
+0045    // 0457 :   (suite)
+0020    // 0458 :   (suite)
+0061    // 0459 :   (suite)
+0061    // 045A :   (suite)
+0061    // 045B :   (suite)
+0061    // 045C :   (suite)
+0020    // 045D :   (suite)
+0020    // 045E :   (suite)
+0020    // 045F :   (suite)
+0020    // 0460 :   (suite)
+0020    // 0461 :   (suite)
+0020    // 0462 :   (suite)
+0020    // 0463 :   (suite)
+0073    // 0464 :   (suite)
+0061    // 0465 :   (suite)
+0069    // 0466 :   (suite)
+0073    // 0467 :   (suite)
+0069    // 0468 :   (suite)
+0072    // 0469 :   (suite)
+0020    // 046A :   (suite)
+0064    // 046B :   (suite)
+0065    // 046C :   (suite)
+0073    // 046D :   (suite)
+0020    // 046E :   (suite)
+006D    // 046F :   (suite)
+006F    // 0470 :   (suite)
+0074    // 0471 :   (suite)
+0073    // 0472 :   (suite)
+0020    // 0473 :   (suite)
+0028    // 0474 :   (suite)
+006C    // 0475 :   (suite)
+0069    // 0476 :   (suite)
+0067    // 0477 :   (suite)
+006E    // 0478 :   (suite)
+0065    // 0479 :   (suite)
+0020    // 047A :   (suite)
+0076    // 047B :   (suite)
+0069    // 047C :   (suite)
+0064    // 047D :   (suite)
+0065    // 047E :   (suite)
+0020    // 047F :   (suite)
+003D    // 0480 :   (suite)
+0020    // 0481 :   (suite)
+0066    // 0482 :   (suite)
+0069    // 0483 :   (suite)
+006E    // 0484 :   (suite)
+0029    // 0485 :   (suite)
+000D    // 0486 :   (suite)
+0047    // 0487 :   (suite)
+0020    // 0488 :   (suite)
+0061    // 0489 :   (suite)
+0061    // 048A :   (suite)
+0061    // 048B :   (suite)
+0061    // 048C :   (suite)
+0020    // 048D :   (suite)
+0020    // 048E :   (suite)
+0020    // 048F :   (suite)
+0020    // 0490 :   (suite)
+0020    // 0491 :   (suite)
+0020    // 0492 :   (suite)
+0020    // 0493 :   (suite)
+0065    // 0494 :   (suite)
+0078    // 0495 :   (suite)
+00E9    // 0496 :   (suite)
+0063    // 0497 :   (suite)
+0075    // 0498 :   (suite)
+0074    // 0499 :   (suite)
+0065    // 049A :   (suite)
+0072    // 049B :   (suite)
+0020    // 049C :   (suite)
+0028    // 049D :   (suite)
+0072    // 049E :   (suite)
+0065    // 049F :   (suite)
+0074    // 04A0 :   (suite)
+006F    // 04A1 :   (suite)
+0075    // 04A2 :   (suite)
+0072    // 04A3 :   (suite)
+0020    // 04A4 :   (suite)
+0070    // 04A5 :   (suite)
+0061    // 04A6 :   (suite)
+0072    // 04A7 :   (suite)
+0020    // 04A8 :   (suite)
+0052    // 04A9 :   (suite)
+0045    // 04AA :   (suite)
+0054    // 04AB :   (suite)
+0029    // 04AC :   (suite)
+000D    // 04AD :   (suite)
+0043    // 04AE :   (suite)
+0020    // 04AF :   (suite)
+0020    // 04B0 :   (suite)
+0020    // 04B1 :   (suite)
+0020    // 04B2 :   (suite)
+0020    // 04B3 :   (suite)
+0020    // 04B4 :   (suite)
+0020    // 04B5 :   (suite)
+0020    // 04B6 :   (suite)
+0020    // 04B7 :   (suite)
+0020    // 04B8 :   (suite)
+0020    // 04B9 :   (suite)
+0020    // 04BA :   (suite)
+0065    // 04BB :   (suite)
+0066    // 04BC :   (suite)
+0066    // 04BD :   (suite)
+0061    // 04BE :   (suite)
+0063    // 04BF :   (suite)
+0065    // 04C0 :   (suite)
+0072    // 04C1 :   (suite)
+0020    // 04C2 :   (suite)
+006C    // 04C3 :   (suite)
+0027    // 04C4 :   (suite)
+00E9    // 04C5 :   (suite)
+0063    // 04C6 :   (suite)
+0072    // 04C7 :   (suite)
+0061    // 04C8 :   (suite)
+006E    // 04C9 :   (suite)
+000D    // 04CA :   (suite)
+004B    // 04CB :   (suite)
+0020    // 04CC :   (suite)
+0020    // 04CD :   (suite)
+0020    // 04CE :   (suite)
+0020    // 04CF :   (suite)
+0020    // 04D0 :   (suite)
+0020    // 04D1 :   (suite)
+0020    // 04D2 :   (suite)
+0020    // 04D3 :   (suite)
+0020    // 04D4 :   (suite)
+0020    // 04D5 :   (suite)
+0020    // 04D6 :   (suite)
+0020    // 04D7 :   (suite)
+0063    // 04D8 :   (suite)
+006F    // 04D9 :   (suite)
+0064    // 04DA :   (suite)
+0065    // 04DB :   (suite)
+0073    // 04DC :   (suite)
+0020    // 04DD :   (suite)
+0063    // 04DE :   (suite)
+006C    // 04DF :   (suite)
+0061    // 04E0 :   (suite)
+0076    // 04E1 :   (suite)
+0069    // 04E2 :   (suite)
+0065    // 04E3 :   (suite)
+0072    // 04E4 :   (suite)
+0020    // 04E5 :   (suite)
+0062    // 04E6 :   (suite)
+0072    // 04E7 :   (suite)
+0075    // 04E8 :   (suite)
+0074    // 04E9 :   (suite)
+0073    // 04EA :   (suite)
+0020    // 04EB :   (suite)
+0028    // 04EC :   (suite)
+00C9    // 04ED :   (suite)
+0063    // 04EE :   (suite)
+0068    // 04EF :   (suite)
+0061    // 04F0 :   (suite)
+0070    // 04F1 :   (suite)
+0020    // 04F2 :   (suite)
+003D    // 04F3 :   (suite)
+0020    // 04F4 :   (suite)
+0066    // 04F5 :   (suite)
+0069    // 04F6 :   (suite)
+006E    // 04F7 :   (suite)
+0029    // 04F8 :   (suite)
+000D    // 04F9 :   (suite)
+0053    // 04FA :   (suite)
+0020    // 04FB :   (suite)
+006E    // 04FC :   (suite)
+0020    // 04FD :   (suite)
+0061    // 04FE :   (suite)
+0061    // 04FF :   (suite)
+0061    // 0500 :   (suite)
+0061    // 0501 :   (suite)
+0020    // 0502 :   (suite)
+005B    // 0503 :   (suite)
+0063    // 0504 :   (suite)
+005D    // 0505 :   (suite)
+0020    // 0506 :   (suite)
+0073    // 0507 :   (suite)
+0061    // 0508 :   (suite)
+0075    // 0509 :   (suite)
+0076    // 050A :   (suite)
+0065    // 050B :   (suite)
+0072    // 050C :   (suite)
+0020    // 050D :   (suite)
+0063    // 050E :   (suite)
+0020    // 050F :   (suite)
+0073    // 0510 :   (suite)
+0065    // 0511 :   (suite)
+0063    // 0512 :   (suite)
+0074    // 0513 :   (suite)
+0065    // 0514 :   (suite)
+0075    // 0515 :   (suite)
+0072    // 0516 :   (suite)
+0073    // 0517 :   (suite)
+0020    // 0518 :   (suite)
+0073    // 0519 :   (suite)
+0075    // 051A :   (suite)
+0072    // 051B :   (suite)
+0020    // 051C :   (suite)
+006C    // 051D :   (suite)
+0061    // 051E :   (suite)
+0020    // 051F :   (suite)
+0063    // 0520 :   (suite)
+0061    // 0521 :   (suite)
+0072    // 0522 :   (suite)
+0074    // 0523 :   (suite)
+0065    // 0524 :   (suite)
+0020    // 0525 :   (suite)
+0053    // 0526 :   (suite)
+0044    // 0527 :   (suite)
+000D    // 0528 :   (suite)
+004C    // 0529 :   (suite)
+0020    // 052A :   (suite)
+006E    // 052B :   (suite)
+0020    // 052C :   (suite)
+0061    // 052D :   (suite)
+0061    // 052E :   (suite)
+0061    // 052F :   (suite)
+0061    // 0530 :   (suite)
+0020    // 0531 :   (suite)
+005B    // 0532 :   (suite)
+0063    // 0533 :   (suite)
+005D    // 0534 :   (suite)
+0020    // 0535 :   (suite)
+0063    // 0536 :   (suite)
+0068    // 0537 :   (suite)
+0061    // 0538 :   (suite)
+0072    // 0539 :   (suite)
+0067    // 053A :   (suite)
+0065    // 053B :   (suite)
+0072    // 053C :   (suite)
+0020    // 053D :   (suite)
+0063    // 053E :   (suite)
+0020    // 053F :   (suite)
+0073    // 0540 :   (suite)
+0065    // 0541 :   (suite)
+0063    // 0542 :   (suite)
+0074    // 0543 :   (suite)
+0065    // 0544 :   (suite)
+0075    // 0545 :   (suite)
+0072    // 0546 :   (suite)
+0073    // 0547 :   (suite)
+0020    // 0548 :   (suite)
+0064    // 0549 :   (suite)
+0065    // 054A :   (suite)
+0070    // 054B :   (suite)
+0075    // 054C :   (suite)
+0069    // 054D :   (suite)
+0073    // 054E :   (suite)
+0020    // 054F :   (suite)
+006C    // 0550 :   (suite)
+0061    // 0551 :   (suite)
+0020    // 0552 :   (suite)
+0063    // 0553 :   (suite)
+0061    // 0554 :   (suite)
+0072    // 0555 :   (suite)
+0074    // 0556 :   (suite)
+0065    // 0557 :   (suite)
+0020    // 0558 :   (suite)
+0053    // 0559 :   (suite)
+0044    // 055A :   (suite)
+000D    // 055B :   (suite)
+0049    // 055C :   (suite)
+0020    // 055D :   (suite)
+0020    // 055E :   (suite)
+0020    // 055F :   (suite)
+0020    // 0560 :   (suite)
+0020    // 0561 :   (suite)
+0020    // 0562 :   (suite)
+0020    // 0563 :   (suite)
+0020    // 0564 :   (suite)
+0020    // 0565 :   (suite)
+0020    // 0566 :   (suite)
+0020    // 0567 :   (suite)
+0020    // 0568 :   (suite)
+0069    // 0569 :   (suite)
+006E    // 056A :   (suite)
+0069    // 056B :   (suite)
+0074    // 056C :   (suite)
+0069    // 056D :   (suite)
+0061    // 056E :   (suite)
+006C    // 056F :   (suite)
+0069    // 0570 :   (suite)
+0073    // 0571 :   (suite)
+0065    // 0572 :   (suite)
+0072    // 0573 :   (suite)
+0020    // 0574 :   (suite)
+006C    // 0575 :   (suite)
+0061    // 0576 :   (suite)
+0020    // 0577 :   (suite)
+0063    // 0578 :   (suite)
+0061    // 0579 :   (suite)
+0072    // 057A :   (suite)
+0074    // 057B :   (suite)
+0065    // 057C :   (suite)
+0020    // 057D :   (suite)
+0053    // 057E :   (suite)
+0044    // 057F :   (suite)
+000D    // 0580 :   (suite)
+0048    // 0581 :   (suite)
+0020    // 0582 :   (suite)
+0020    // 0583 :   (suite)
+0020    // 0584 :   (suite)
+0020    // 0585 :   (suite)
+0020    // 0586 :   (suite)
+0020    // 0587 :   (suite)
+0020    // 0588 :   (suite)
+0020    // 0589 :   (suite)
+0020    // 058A :   (suite)
+0020    // 058B :   (suite)
+0020    // 058C :   (suite)
+0020    // 058D :   (suite)
+0061    // 058E :   (suite)
+0069    // 058F :   (suite)
+0064    // 0590 :   (suite)
+0065    // 0591 :   (suite)
+000D    // 0592 :   (suite)
+0000    // 0593 :   (suite)
+@0E00
+0000    // 0E00 : .word 0x00          ; HID 0x00  -
+0000    // 0E01 : .word 0x00          ; HID 0x01  -
+0000    // 0E02 : .word 0x00          ; HID 0x02  -
+0000    // 0E03 : .word 0x00          ; HID 0x03  -
+0071    // 0E04 : .word 0x71          ; HID 0x04  'q'
+0062    // 0E05 : .word 0x62          ; HID 0x05  'b'
+0063    // 0E06 : .word 0x63          ; HID 0x06  'c'
+0064    // 0E07 : .word 0x64          ; HID 0x07  'd'
+0065    // 0E08 : .word 0x65          ; HID 0x08  'e'
+0066    // 0E09 : .word 0x66          ; HID 0x09  'f'
+0067    // 0E0A : .word 0x67          ; HID 0x0A  'g'
+0068    // 0E0B : .word 0x68          ; HID 0x0B  'h'
+0069    // 0E0C : .word 0x69          ; HID 0x0C  'i'
+006A    // 0E0D : .word 0x6A          ; HID 0x0D  'j'
+006B    // 0E0E : .word 0x6B          ; HID 0x0E  'k'
+006C    // 0E0F : .word 0x6C          ; HID 0x0F  'l'
+002C    // 0E10 : .word 0x2C          ; HID 0x10  ','
+006E    // 0E11 : .word 0x6E          ; HID 0x11  'n'
+006F    // 0E12 : .word 0x6F          ; HID 0x12  'o'
+0070    // 0E13 : .word 0x70          ; HID 0x13  'p'
+0061    // 0E14 : .word 0x61          ; HID 0x14  'a'
+0072    // 0E15 : .word 0x72          ; HID 0x15  'r'
+0073    // 0E16 : .word 0x73          ; HID 0x16  's'
+0074    // 0E17 : .word 0x74          ; HID 0x17  't'
+0075    // 0E18 : .word 0x75          ; HID 0x18  'u'
+0076    // 0E19 : .word 0x76          ; HID 0x19  'v'
+007A    // 0E1A : .word 0x7A          ; HID 0x1A  'z'
+0078    // 0E1B : .word 0x78          ; HID 0x1B  'x'
+0079    // 0E1C : .word 0x79          ; HID 0x1C  'y'
+0077    // 0E1D : .word 0x77          ; HID 0x1D  'w'
+0026    // 0E1E : .word 0x26          ; HID 0x1E  '&'
+00E9    // 0E1F : .word 0xE9          ; HID 0x1F  'e'
+0022    // 0E20 : .word 0x22          ; HID 0x20  '"'
+0027    // 0E21 : .word 0x27          ; HID 0x21  '''
+0028    // 0E22 : .word 0x28          ; HID 0x22  '('
+002D    // 0E23 : .word 0x2D          ; HID 0x23  '-'
+00E8    // 0E24 : .word 0xE8          ; HID 0x24  'e'
+005F    // 0E25 : .word 0x5F          ; HID 0x25  '_'
+00E7    // 0E26 : .word 0xE7          ; HID 0x26  'c'
+00E0    // 0E27 : .word 0xE0          ; HID 0x27  'a'
+000D    // 0E28 : .word 0x0D          ; HID 0x28  Entree
+001B    // 0E29 : .word 0x1B          ; HID 0x29  Echap
+0008    // 0E2A : .word 0x08          ; HID 0x2A  Retour arriere
+0009    // 0E2B : .word 0x09          ; HID 0x2B  Tab
+0020    // 0E2C : .word 0x20          ; HID 0x2C  Espace
+0029    // 0E2D : .word 0x29          ; HID 0x2D  ')'
+003D    // 0E2E : .word 0x3D          ; HID 0x2E  '='
+005E    // 0E2F : .word 0x5E          ; HID 0x2F  '^'
+0024    // 0E30 : .word 0x24          ; HID 0x30  '$'
+002A    // 0E31 : .word 0x2A          ; HID 0x31  '*'
+002A    // 0E32 : .word 0x2A          ; HID 0x32  '*'
+006D    // 0E33 : .word 0x6D          ; HID 0x33  'm'
+00F9    // 0E34 : .word 0xF9          ; HID 0x34  'u'
+00B2    // 0E35 : .word 0xB2          ; HID 0x35  '2'
+003B    // 0E36 : .word 0x3B          ; HID 0x36  ';'
+003A    // 0E37 : .word 0x3A          ; HID 0x37  ':'
+0021    // 0E38 : .word 0x21          ; HID 0x38  '!'
+0000    // 0E39 : .word 0x00          ; HID 0x39  -
+0000    // 0E3A : .word 0x00          ; HID 0x3A  -
+0000    // 0E3B : .word 0x00          ; HID 0x3B  -
+0000    // 0E3C : .word 0x00          ; HID 0x3C  -
+0000    // 0E3D : .word 0x00          ; HID 0x3D  -
+0000    // 0E3E : .word 0x00          ; HID 0x3E  -
+0000    // 0E3F : .word 0x00          ; HID 0x3F  -
+0000    // 0E40 : .word 0x00          ; HID 0x40  -
+0000    // 0E41 : .word 0x00          ; HID 0x41  -
+0000    // 0E42 : .word 0x00          ; HID 0x42  -
+0000    // 0E43 : .word 0x00          ; HID 0x43  -
+0000    // 0E44 : .word 0x00          ; HID 0x44  -
+0000    // 0E45 : .word 0x00          ; HID 0x45  -
+0000    // 0E46 : .word 0x00          ; HID 0x46  -
+0000    // 0E47 : .word 0x00          ; HID 0x47  -
+0000    // 0E48 : .word 0x00          ; HID 0x48  -
+0000    // 0E49 : .word 0x00          ; HID 0x49  -
+0000    // 0E4A : .word 0x00          ; HID 0x4A  -
+0000    // 0E4B : .word 0x00          ; HID 0x4B  -
+0000    // 0E4C : .word 0x00          ; HID 0x4C  -
+0000    // 0E4D : .word 0x00          ; HID 0x4D  -
+0000    // 0E4E : .word 0x00          ; HID 0x4E  -
+0000    // 0E4F : .word 0x00          ; HID 0x4F  -
+0000    // 0E50 : .word 0x00          ; HID 0x50  -
+0000    // 0E51 : .word 0x00          ; HID 0x51  -
+0000    // 0E52 : .word 0x00          ; HID 0x52  -
+0000    // 0E53 : .word 0x00          ; HID 0x53  -
+002F    // 0E54 : .word 0x2F          ; HID 0x54  '/'
+002A    // 0E55 : .word 0x2A          ; HID 0x55  '*'
+002D    // 0E56 : .word 0x2D          ; HID 0x56  '-'
+002B    // 0E57 : .word 0x2B          ; HID 0x57  '+'
+000D    // 0E58 : .word 0x0D          ; HID 0x58  Entree
+0031    // 0E59 : .word 0x31          ; HID 0x59  '1'
+0032    // 0E5A : .word 0x32          ; HID 0x5A  '2'
+0033    // 0E5B : .word 0x33          ; HID 0x5B  '3'
+0034    // 0E5C : .word 0x34          ; HID 0x5C  '4'
+0035    // 0E5D : .word 0x35          ; HID 0x5D  '5'
+0036    // 0E5E : .word 0x36          ; HID 0x5E  '6'
+0037    // 0E5F : .word 0x37          ; HID 0x5F  '7'
+0038    // 0E60 : .word 0x38          ; HID 0x60  '8'
+0039    // 0E61 : .word 0x39          ; HID 0x61  '9'
+0030    // 0E62 : .word 0x30          ; HID 0x62  '0'
+002E    // 0E63 : .word 0x2E          ; HID 0x63  '.'
+003C    // 0E64 : .word 0x3C          ; HID 0x64  '<'
+0000    // 0E65 : .word 0x00          ; HID 0x65  -
+0000    // 0E66 : .word 0x00          ; HID 0x66  -
+0000    // 0E67 : .word 0x00          ; HID 0x67  -
+0000    // 0E68 : .word 0x00          ; HID 0x68  -
+0000    // 0E69 : .word 0x00          ; HID 0x69  -
+0000    // 0E6A : .word 0x00          ; HID 0x6A  -
+0000    // 0E6B : .word 0x00          ; HID 0x6B  -
+0000    // 0E6C : .word 0x00          ; HID 0x6C  -
+0000    // 0E6D : .word 0x00          ; HID 0x6D  -
+0000    // 0E6E : .word 0x00          ; HID 0x6E  -
+0000    // 0E6F : .word 0x00          ; HID 0x6F  -
+0000    // 0E70 : .word 0x00          ; HID 0x70  -
+0000    // 0E71 : .word 0x00          ; HID 0x71  -
+0000    // 0E72 : .word 0x00          ; HID 0x72  -
+0000    // 0E73 : .word 0x00          ; HID 0x73  -
+0000    // 0E74 : .word 0x00          ; HID 0x74  -
+0000    // 0E75 : .word 0x00          ; HID 0x75  -
+0000    // 0E76 : .word 0x00          ; HID 0x76  -
+0000    // 0E77 : .word 0x00          ; HID 0x77  -
+0000    // 0E78 : .word 0x00          ; HID 0x78  -
+0000    // 0E79 : .word 0x00          ; HID 0x79  -
+0000    // 0E7A : .word 0x00          ; HID 0x7A  -
+0000    // 0E7B : .word 0x00          ; HID 0x7B  -
+0000    // 0E7C : .word 0x00          ; HID 0x7C  -
+0000    // 0E7D : .word 0x00          ; HID 0x7D  -
+0000    // 0E7E : .word 0x00          ; HID 0x7E  -
+0000    // 0E7F : .word 0x00          ; HID 0x7F  -
+0000    // 0E80 : .word 0x00          ; HID 0x00  -
+0000    // 0E81 : .word 0x00          ; HID 0x01  -
+0000    // 0E82 : .word 0x00          ; HID 0x02  -
+0000    // 0E83 : .word 0x00          ; HID 0x03  -
+0051    // 0E84 : .word 0x51          ; HID 0x04  'Q'
+0042    // 0E85 : .word 0x42          ; HID 0x05  'B'
+0043    // 0E86 : .word 0x43          ; HID 0x06  'C'
+0044    // 0E87 : .word 0x44          ; HID 0x07  'D'
+0045    // 0E88 : .word 0x45          ; HID 0x08  'E'
+0046    // 0E89 : .word 0x46          ; HID 0x09  'F'
+0047    // 0E8A : .word 0x47          ; HID 0x0A  'G'
+0048    // 0E8B : .word 0x48          ; HID 0x0B  'H'
+0049    // 0E8C : .word 0x49          ; HID 0x0C  'I'
+004A    // 0E8D : .word 0x4A          ; HID 0x0D  'J'
+004B    // 0E8E : .word 0x4B          ; HID 0x0E  'K'
+004C    // 0E8F : .word 0x4C          ; HID 0x0F  'L'
+003F    // 0E90 : .word 0x3F          ; HID 0x10  '?'
+004E    // 0E91 : .word 0x4E          ; HID 0x11  'N'
+004F    // 0E92 : .word 0x4F          ; HID 0x12  'O'
+0050    // 0E93 : .word 0x50          ; HID 0x13  'P'
+0041    // 0E94 : .word 0x41          ; HID 0x14  'A'
+0052    // 0E95 : .word 0x52          ; HID 0x15  'R'
+0053    // 0E96 : .word 0x53          ; HID 0x16  'S'
+0054    // 0E97 : .word 0x54          ; HID 0x17  'T'
+0055    // 0E98 : .word 0x55          ; HID 0x18  'U'
+0056    // 0E99 : .word 0x56          ; HID 0x19  'V'
+005A    // 0E9A : .word 0x5A          ; HID 0x1A  'Z'
+0058    // 0E9B : .word 0x58          ; HID 0x1B  'X'
+0059    // 0E9C : .word 0x59          ; HID 0x1C  'Y'
+0057    // 0E9D : .word 0x57          ; HID 0x1D  'W'
+0031    // 0E9E : .word 0x31          ; HID 0x1E  '1'
+0032    // 0E9F : .word 0x32          ; HID 0x1F  '2'
+0033    // 0EA0 : .word 0x33          ; HID 0x20  '3'
+0034    // 0EA1 : .word 0x34          ; HID 0x21  '4'
+0035    // 0EA2 : .word 0x35          ; HID 0x22  '5'
+0036    // 0EA3 : .word 0x36          ; HID 0x23  '6'
+0037    // 0EA4 : .word 0x37          ; HID 0x24  '7'
+0038    // 0EA5 : .word 0x38          ; HID 0x25  '8'
+0039    // 0EA6 : .word 0x39          ; HID 0x26  '9'
+0030    // 0EA7 : .word 0x30          ; HID 0x27  '0'
+000D    // 0EA8 : .word 0x0D          ; HID 0x28  Entree
+001B    // 0EA9 : .word 0x1B          ; HID 0x29  Echap
+0008    // 0EAA : .word 0x08          ; HID 0x2A  Retour arriere
+0009    // 0EAB : .word 0x09          ; HID 0x2B  Tab
+0020    // 0EAC : .word 0x20          ; HID 0x2C  Espace
+00B0    // 0EAD : .word 0xB0          ; HID 0x2D  ''
+002B    // 0EAE : .word 0x2B          ; HID 0x2E  '+'
+00A8    // 0EAF : .word 0xA8          ; HID 0x2F  ' '
+00A3    // 0EB0 : .word 0xA3          ; HID 0x30  ''
+00B5    // 0EB1 : .word 0xB5          ; HID 0x31  ''
+00B5    // 0EB2 : .word 0xB5          ; HID 0x32  ''
+004D    // 0EB3 : .word 0x4D          ; HID 0x33  'M'
+0025    // 0EB4 : .word 0x25          ; HID 0x34  '%'
+0000    // 0EB5 : .word 0x00          ; HID 0x35  -
+002E    // 0EB6 : .word 0x2E          ; HID 0x36  '.'
+002F    // 0EB7 : .word 0x2F          ; HID 0x37  '/'
+00A7    // 0EB8 : .word 0xA7          ; HID 0x38  ''
+0000    // 0EB9 : .word 0x00          ; HID 0x39  -
+0000    // 0EBA : .word 0x00          ; HID 0x3A  -
+0000    // 0EBB : .word 0x00          ; HID 0x3B  -
+0000    // 0EBC : .word 0x00          ; HID 0x3C  -
+0000    // 0EBD : .word 0x00          ; HID 0x3D  -
+0000    // 0EBE : .word 0x00          ; HID 0x3E  -
+0000    // 0EBF : .word 0x00          ; HID 0x3F  -
+0000    // 0EC0 : .word 0x00          ; HID 0x40  -
+0000    // 0EC1 : .word 0x00          ; HID 0x41  -
+0000    // 0EC2 : .word 0x00          ; HID 0x42  -
+0000    // 0EC3 : .word 0x00          ; HID 0x43  -
+0000    // 0EC4 : .word 0x00          ; HID 0x44  -
+0000    // 0EC5 : .word 0x00          ; HID 0x45  -
+0000    // 0EC6 : .word 0x00          ; HID 0x46  -
+0000    // 0EC7 : .word 0x00          ; HID 0x47  -
+0000    // 0EC8 : .word 0x00          ; HID 0x48  -
+0000    // 0EC9 : .word 0x00          ; HID 0x49  -
+0000    // 0ECA : .word 0x00          ; HID 0x4A  -
+0000    // 0ECB : .word 0x00          ; HID 0x4B  -
+0000    // 0ECC : .word 0x00          ; HID 0x4C  -
+0000    // 0ECD : .word 0x00          ; HID 0x4D  -
+0000    // 0ECE : .word 0x00          ; HID 0x4E  -
+0000    // 0ECF : .word 0x00          ; HID 0x4F  -
+0000    // 0ED0 : .word 0x00          ; HID 0x50  -
+0000    // 0ED1 : .word 0x00          ; HID 0x51  -
+0000    // 0ED2 : .word 0x00          ; HID 0x52  -
+0000    // 0ED3 : .word 0x00          ; HID 0x53  -
+002F    // 0ED4 : .word 0x2F          ; HID 0x54  '/'
+002A    // 0ED5 : .word 0x2A          ; HID 0x55  '*'
+002D    // 0ED6 : .word 0x2D          ; HID 0x56  '-'
+002B    // 0ED7 : .word 0x2B          ; HID 0x57  '+'
+000D    // 0ED8 : .word 0x0D          ; HID 0x58  Entree
+0031    // 0ED9 : .word 0x31          ; HID 0x59  '1'
+0032    // 0EDA : .word 0x32          ; HID 0x5A  '2'
+0033    // 0EDB : .word 0x33          ; HID 0x5B  '3'
+0034    // 0EDC : .word 0x34          ; HID 0x5C  '4'
+0035    // 0EDD : .word 0x35          ; HID 0x5D  '5'
+0036    // 0EDE : .word 0x36          ; HID 0x5E  '6'
+0037    // 0EDF : .word 0x37          ; HID 0x5F  '7'
+0038    // 0EE0 : .word 0x38          ; HID 0x60  '8'
+0039    // 0EE1 : .word 0x39          ; HID 0x61  '9'
+0030    // 0EE2 : .word 0x30          ; HID 0x62  '0'
+002E    // 0EE3 : .word 0x2E          ; HID 0x63  '.'
+003E    // 0EE4 : .word 0x3E          ; HID 0x64  '>'
+0000    // 0EE5 : .word 0x00          ; HID 0x65  -
+0000    // 0EE6 : .word 0x00          ; HID 0x66  -
+0000    // 0EE7 : .word 0x00          ; HID 0x67  -
+0000    // 0EE8 : .word 0x00          ; HID 0x68  -
+0000    // 0EE9 : .word 0x00          ; HID 0x69  -
+0000    // 0EEA : .word 0x00          ; HID 0x6A  -
+0000    // 0EEB : .word 0x00          ; HID 0x6B  -
+0000    // 0EEC : .word 0x00          ; HID 0x6C  -
+0000    // 0EED : .word 0x00          ; HID 0x6D  -
+0000    // 0EEE : .word 0x00          ; HID 0x6E  -
+0000    // 0EEF : .word 0x00          ; HID 0x6F  -
+0000    // 0EF0 : .word 0x00          ; HID 0x70  -
+0000    // 0EF1 : .word 0x00          ; HID 0x71  -
+0000    // 0EF2 : .word 0x00          ; HID 0x72  -
+0000    // 0EF3 : .word 0x00          ; HID 0x73  -
+0000    // 0EF4 : .word 0x00          ; HID 0x74  -
+0000    // 0EF5 : .word 0x00          ; HID 0x75  -
+0000    // 0EF6 : .word 0x00          ; HID 0x76  -
+0000    // 0EF7 : .word 0x00          ; HID 0x77  -
+0000    // 0EF8 : .word 0x00          ; HID 0x78  -
+0000    // 0EF9 : .word 0x00          ; HID 0x79  -
+0000    // 0EFA : .word 0x00          ; HID 0x7A  -
+0000    // 0EFB : .word 0x00          ; HID 0x7B  -
+0000    // 0EFC : .word 0x00          ; HID 0x7C  -
+0000    // 0EFD : .word 0x00          ; HID 0x7D  -
+0000    // 0EFE : .word 0x00          ; HID 0x7E  -
+0000    // 0EFF : .word 0x00          ; HID 0x7F  -
