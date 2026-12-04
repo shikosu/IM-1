@@ -15,57 +15,57 @@
 .equ SECBUF,  0x7C00
 .equ FATBUF,  0x7D00
 
-; ---- variables du système de fichiers (0x0F60-0x0FB5) ----
-.equ FS_OK,    0x0F60         ; 1 = monté
-.equ FS_SH,    0x0F61         ; log2 (secteurs par cluster)
-.equ FS_SPC,   0x0F62         ; secteurs par cluster
-.equ FS_FAT,   0x0F63         ; (2) 1er secteur de la FAT 1
-.equ FS_FSZ,   0x0F65         ; (2) secteurs par FAT
-.equ FS_DAT,   0x0F67         ; (2) 1er secteur de la zone de données (cluster 2)
-.equ FS_ROOT,  0x0F69         ; (2) 1er cluster du répertoire racine
-.equ FS_NFAT,  0x0F6B         ; nombre de FAT
-.equ FS_MAXCL, 0x0F6C         ; (2) 1er numéro de cluster qui n'existe pas
-.equ FS_FSI,   0x0F6E         ; (2) secteur FSInfo (0 = aucun)
-.equ FS_DIRTY, 0x0F70         ; 1 = FSInfo déjà invalidé depuis le montage
-.equ FS_HINT,  0x0F71         ; (2) où chercher un cluster libre
-.equ FC_LBA,   0x0F73         ; (2) secteur de FAT présent dans FATBUF (FFFFFFFF = aucun)
-.equ LBA,      0x0F75         ; (2) numéro de secteur de travail
-.equ CLU,      0x0F77         ; (2) cluster de travail
-.equ NXT,      0x0F79         ; (2) résultat de fat_get / argument de fat_set
-.equ T1,       0x0F7B         ; (2) temporaires
-.equ T2,       0x0F7D         ; (2)
-.equ DCLU,     0x0F7F         ; (2) cluster du répertoire en cours de lecture
-.equ DSEC,     0x0F81         ; numéro de secteur dans le cluster (FFFF = pas commencé)
-.equ DIDX,     0x0F82         ; entrée courante 0..15
-.equ DOFF,     0x0F83         ; décalage (en mots) de l'entrée dans SECBUF
-.equ DLBA,     0x0F84         ; (2) secteur contenant l'entrée courante
-.equ FS_SIZE,  0x0F86         ; (2) taille du fichier trouvé
-.equ FS_CL,    0x0F88         ; (2) 1er cluster du fichier trouvé
-.equ FS_ATTR,  0x0F8A         ; attributs du fichier trouvé
-.equ FS_N,     0x0F8B         ; (6) nom 8.3 compacté, 2 octets par mot
-.equ W_DLBA,   0x0F91         ; (2) entrée choisie pour l'écriture
-.equ W_DOFF,   0x0F93
-.equ W_OCL,    0x0F94         ; (2) ancien 1er cluster
-.equ W_FC,     0x0F96         ; (2) nouveau 1er cluster
-.equ FS_LEN,   0x0F98         ; (2) entrée de fs_wr : nombre d'octets à écrire
-.equ FS_LIMIT, 0x0F9A         ; entrée de fs_rd : adresse haute exclusive de la destination (0 = pas de limite)
-.equ FS_SRC,   0x0F9B         ; adresse RAM source / destination
-.equ FS_MODE,  0x0F9C         ; 0 = 2 octets par mot, 1 = 1 octet par mot, 2 = console
-.equ REM,      0x0F9D         ; (2) octets restants
-.equ PREV,     0x0F9F         ; (2) cluster précédent de la chaîne
-.equ SECI,     0x0FA1         ; secteur dans le cluster
-.equ FS_HDR,   0x0FA2         ; 1 = le 1er mot du fichier est l'adresse de chargement (.IMX)
-.equ FS_ENTRY, 0x0FA3         ; adresse de chargement lue dans l'en-tête
-.equ NB,       0x0FA4         ; (12) nom 8.3 avant compactage, 1 caractère par mot
-.equ ODD,      0x0FB6         ; lecture : 1 = un octet haut est en attente dans HOLD
-.equ HOLD,     0x0FB7
-.equ FS_CNT,   0x0FB8         ; mots écrits dans la destination
-.equ LASTCH,   0x0FB9         ; dernier caractère affiché par CAT
-.equ AWRAP,    0x0FBA         ; alloc_one : 1 = déjà reparti du début de la FAT
-.equ W_NEW,    0x0FBB         ; 1 = nouvelle entrée de répertoire
-.equ PART,     0x0FB0         ; (2) 1er secteur de la partition
-.equ TOT,      0x0FB2         ; (2) nombre total de secteurs de la partition
-.equ DATREL,   0x0FB4         ; (2) secteurs avant la zone de données (relatif à la partition)
+; ---- variables du système de fichiers : RAM haute 0x7EA0-0x7EFB (la page 0x0F60-0x0FFF du moniteur sert de code) ----
+.equ FS_OK,    0x7EA0         ; 1 = monté
+.equ FS_SH,    0x7EA1         ; log2 (secteurs par cluster)
+.equ FS_SPC,   0x7EA2         ; secteurs par cluster
+.equ FS_FAT,   0x7EA3         ; (2) 1er secteur de la FAT 1
+.equ FS_FSZ,   0x7EA5         ; (2) secteurs par FAT
+.equ FS_DAT,   0x7EA7         ; (2) 1er secteur de la zone de données (cluster 2)
+.equ FS_ROOT,  0x7EA9         ; (2) 1er cluster du répertoire racine
+.equ FS_NFAT,  0x7EAB         ; nombre de FAT
+.equ FS_MAXCL, 0x7EAC         ; (2) 1er numéro de cluster qui n'existe pas
+.equ FS_FSI,   0x7EAE         ; (2) secteur FSInfo (0 = aucun)
+.equ FS_DIRTY, 0x7EB0         ; 1 = FSInfo déjà invalidé depuis le montage
+.equ FS_HINT,  0x7EB1         ; (2) où chercher un cluster libre
+.equ FC_LBA,   0x7EB3         ; (2) secteur de FAT présent dans FATBUF (FFFFFFFF = aucun)
+.equ LBA,      0x7EB5         ; (2) numéro de secteur de travail
+.equ CLU,      0x7EB7         ; (2) cluster de travail
+.equ NXT,      0x7EB9         ; (2) résultat de fat_get / argument de fat_set
+.equ T1,       0x7EBB         ; (2) temporaires
+.equ T2,       0x7EBD         ; (2)
+.equ DCLU,     0x7EBF         ; (2) cluster du répertoire en cours de lecture
+.equ DSEC,     0x7EC1         ; numéro de secteur dans le cluster (FFFF = pas commencé)
+.equ DIDX,     0x7EC2         ; entrée courante 0..15
+.equ DOFF,     0x7EC3         ; décalage (en mots) de l'entrée dans SECBUF
+.equ DLBA,     0x7EC4         ; (2) secteur contenant l'entrée courante
+.equ FS_SIZE,  0x7EC6         ; (2) taille du fichier trouvé
+.equ FS_CL,    0x7EC8         ; (2) 1er cluster du fichier trouvé
+.equ FS_ATTR,  0x7ECA         ; attributs du fichier trouvé
+.equ FS_N,     0x7ECB         ; (6) nom 8.3 compacté, 2 octets par mot
+.equ W_DLBA,   0x7ED1         ; (2) entrée choisie pour l'écriture
+.equ W_DOFF,   0x7ED3
+.equ W_OCL,    0x7ED4         ; (2) ancien 1er cluster
+.equ W_FC,     0x7ED6         ; (2) nouveau 1er cluster
+.equ FS_LEN,   0x7ED8         ; (2) entrée de fs_wr : nombre d'octets à écrire
+.equ FS_LIMIT, 0x7EDA         ; entrée de fs_rd : adresse haute exclusive de la destination (0 = pas de limite)
+.equ FS_SRC,   0x7EDB         ; adresse RAM source / destination
+.equ FS_MODE,  0x7EDC         ; 0 = 2 octets par mot, 1 = 1 octet par mot, 2 = console
+.equ REM,      0x7EDD         ; (2) octets restants
+.equ PREV,     0x7EDF         ; (2) cluster précédent de la chaîne
+.equ SECI,     0x7EE1         ; secteur dans le cluster
+.equ FS_HDR,   0x7EE2         ; 1 = le 1er mot du fichier est l'adresse de chargement (.IMX)
+.equ FS_ENTRY, 0x7EE3         ; adresse de chargement lue dans l'en-tête
+.equ NB,       0x7EE4         ; (12) nom 8.3 avant compactage, 1 caractère par mot
+.equ ODD,      0x7EF6         ; lecture : 1 = un octet haut est en attente dans HOLD
+.equ HOLD,     0x7EF7
+.equ FS_CNT,   0x7EF8         ; mots écrits dans la destination
+.equ LASTCH,   0x7EF9         ; dernier caractère affiché par CAT
+.equ AWRAP,    0x7EFA         ; alloc_one : 1 = déjà reparti du début de la FAT
+.equ W_NEW,    0x7EFB         ; 1 = nouvelle entrée de répertoire
+.equ PART,     0x7EF0         ; (2) 1er secteur de la partition
+.equ TOT,      0x7EF2         ; (2) nombre total de secteurs de la partition
+.equ DATREL,   0x7EF4         ; (2) secteurs avant la zone de données (relatif à la partition)
 
 ; ---- codes d'erreur du système de fichiers (les erreurs de carte restent < 0x1000) ----
 .equ E_NOFAT,  0x1001
@@ -1816,6 +1816,8 @@ wc_tab: .string "FS"
 fp_putc: LLI R2, 0x10           ; table de saut : putc
         JALR R0, R2, 0
 fp_puts: LLI R2, 0x12
+        JALR R0, R2, 0
+fp_getc: LLI R2, 0x11           ; table de saut : getc
         JALR R0, R2, 0
 fp_putsp: LI  R2, putsp
         JALR R0, R2, 0

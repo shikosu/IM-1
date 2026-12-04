@@ -45,6 +45,16 @@ def t_basic():
     check('flèches', e.vram()[29].rstrip().endswith('1,6'), e.vram()[29])
     term_vs_vram(e, 'basic2')
 
+def t_usb_arrows():
+    # flèches du clavier USB (codes HID 0x4F → 0x50 ← 0x51 ↓ 0x52 ↑) : le moniteur les renvoie en 6/2/14/16, vi les comprend
+    e = Ed({'T.TXT': b'abc def\nsecond\n'})
+    e.cpu.kbd.extend([0x4F, 0x4F, 0x51])
+    e.settle()
+    check('USB → → ↓', e.vram()[29].rstrip().endswith('2,3'), e.vram()[29])
+    e.cpu.kbd.extend([0x50, 0x52])
+    e.settle()
+    check('USB ← ↑', e.vram()[29].rstrip().endswith('1,2'), e.vram()[29])
+
 def t_edit():
     e = Ed({'T.TXT': b'abc def\nsecond\nthird\n'})
     e.key('x'); check('x', e.mem_text() == 'bc def\nsecond\nthird\n', repr(e.mem_text()))

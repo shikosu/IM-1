@@ -1,5 +1,5 @@
 #!/bin/sh
-# Lance tous les bancs de test de la référence IM-1 (depuis la racine du dépôt).
+# Lance tous les bancs de test de la référence IM-1 (depuis le dossier ref/).
 # Prérequis : Icarus Verilog (brew install icarus-verilog).
 cd "$(dirname "$0")" || exit 1
 mkdir -p build
@@ -40,6 +40,9 @@ for sc in flat1 mbr8 far frag full run; do   # systeme de fichiers FAT32 du moni
     out=$(python3 outils/test_fs_emu.py $sc 2>&1 | grep -c '^ECHEC')
     [ "$out" = "0" ] && echo "OK" || { echo "ECHEC ($out)"; status=1; }
 done
+printf '%-21s ' test_readline_emu
+out=$(python3 outils/test_readline_emu.py 2>&1 | tail -1); echo "$out"   # edition de la ligne de commande : curseur, insertion, historique, flèches USB et terminal
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_vi_emu
 out=$(python3 outils/test_vi_emu.py 2>&1 | tail -1); echo "$out"   # editeur vi : commandes, sauvegarde, terminal = HDMI
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac

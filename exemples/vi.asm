@@ -1650,7 +1650,19 @@ pu_nx:  LI   R2, TIMER
 getkey: PUSH R7
         LLI  R2, 0x11
         JALR R7, R2, 0        ; getc du moniteur : clavier USB ou UART
-        BNEI R1, 27, R2, gk_dn
+        BNEI R1, 16, R2, gk_c1        ; flèches du clavier USB : le moniteur renvoie 16 ↑, 14 ↓, 6 →, 2 ←
+        LI   R1, 0x141
+        J    gk_dn
+gk_c1:  BNEI R1, 14, R2, gk_c2
+        LI   R1, 0x142
+        J    gk_dn
+gk_c2:  BNEI R1, 6, R2, gk_c3
+        LI   R1, 0x143
+        J    gk_dn
+gk_c3:  BNEI R1, 2, R2, gk_c4
+        LI   R1, 0x144
+        J    gk_dn
+gk_c4:  BNEI R1, 27, R2, gk_dn
         CALL pollu            ; Échap seul, ou début de séquence ESC [ A ?
         BEQI R1, 0xFFFF, R2, gk_esc
         BEQI R1, 0x5B, R2, gk_seq

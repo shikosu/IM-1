@@ -1,20 +1,10 @@
-# IM-1
+# IM-1 — implémentation de référence
 
-> Un ordinateur complet conçu **de zéro** sur FPGA : processeur 16 bits à architecture maison, sortie HDMI en mode texte, clavier USB, moniteur, carte microSD FAT32 et éditeur de texte.
-> Cible : carte **Sipeed Tang Nano 20K** (FPGA Gowin GW2AR-18). Tout le matériel est dans **un seul fichier Verilog** : `im1_ref.v`.
+Un IM-1 **complet et testé**, pour comparer avec ta version quand tu l'auras écrite et pour faire des tests. Tout le matériel est dans **un seul fichier** : `im1_ref.v`.
 
-**IM-1 est le projet de référence : il sert d'exemple pour IM-2.** Les fichiers de l'ancienne implémentation « ref » sont maintenant les fichiers principaux du dépôt. La spécification (ISA, architecture, bus, vidéo, USB, moniteur) est dans [`rapports/`](rapports/) ; le premier squelette du projet (arborescence, compteur de test, README de conception) est conservé dans [`archive/`](archive/).
+> ⚠️ Vérifié en simulation (Icarus Verilog), plus une synthèse et un placement-routage d'essai avec la chaîne open source (Yosys + nextpnr). **Pas encore essayé sur la carte.**
 
-> Vérifié en simulation (Icarus Verilog) et sur la carte : moniteur par l'UART, écran HDMI, clavier USB (clavier HP, low-speed). La carte microSD FAT32 est vérifiée en simulation et dans l'émulateur ; à confirmer sur la carte. 
-
-## Contenu du dépôt
-
-| Dossier | Rôle |
-|---|---|
-| `rapports/` | Spécification : vue d'ensemble, ISA, microarchitecture, mémoire et bus, vidéo HDMI, USB, moniteur, feuille de route |
-| `archive/` | Premier squelette du projet (compteur de test, ancien README de conception `README_conception.md`, police `sw/font.hex`) |
-| `outils/`, `exemples/` | Outils Mac et programmes d'exemple (voir ci-dessous) |
-
+## Contenu du dossier
 
 | Fichier | Rôle |
 |---|---|
@@ -22,7 +12,7 @@
 | `im1_ref.cst` | Brochage Tang Nano 20K (sommet `im1r_top`) |
 | `monitor_ref.asm` | Source du moniteur de référence (rapport 06), commentée |
 | `monitor_ref.hex` | Moniteur assemblé, chargé dans la RAM au démarrage |
-| `font_ref.hex` | Police **provisoire** 8 × 16 Latin-1 (ta police reste `archive/sw/font.hex`). 4096 octets bruts, **sans `@`** : le `$readmemh` de Gowin tronque les adresses `@100`… sur 8 bits |
+| `font_ref.hex` | Police **provisoire** 8 × 16 Latin-1 (ta police reste `sw/font.hex`). 4096 octets bruts, **sans `@`** : le `$readmemh` de Gowin tronque les adresses `@100`… sur 8 bits |
 | `monitor_uart.asm` / `.hex` | **Moniteur de mise en route** = moniteur de référence + console série (voir ci-dessous). Généré par `outils/mk_monitor_uart.py` |
 | `tb_cpu_ref.v` | Banc de test du CPU (tests dirigés + test aléatoire comparé à un modèle de l'ISA) |
 | `tb_system_ref.v` | Bancs de test système : TMDS, vidéo, UART, USB (faux clavier), système complet, sommet |
@@ -32,14 +22,15 @@
 | `outils/fs_fragment.asm` | Le système de fichiers FAT32 du moniteur (pilote, commandes `FS LS CAT RM RUN`, API `0x15`) |
 | `outils/gen_cube.py`, `outils/cube_template.asm`, `outils/cube_mv_template.asm` | Génèrent `exemples/cube.asm` et `exemples/cube_mv.asm` (cube filaire qui tourne, voir « Exemple : le cube » et « Le cube piloté au clavier ») ; `exemples/CUBE.IMX` et `exemples/CUBE_MV.IMX` sont déjà construits |
 | `outils/mkimx.py` | Fabrique un `.IMX` à partir d'un `.asm` ; `exemples/vi.asm` = l'éditeur, `exemples/VI.IMX` = déjà construit |
-| `outils/test_fs_emu.py`, `outils/test_vi_emu.py` | Tests FAT32 et éditeur dans l'émulateur `outils/im1emu.py` (`fsck.fat` et `mtools` vérifient la carte virtuelle) |
+| `outils/test_fs_emu.py`, `outils/test_vi_emu.py`, `outils/test_readline_emu.py` | Tests FAT32, éditeur `vi` et édition de la ligne de commande dans l'émulateur `outils/im1emu.py` (`fsck.fat` et `mtools` vérifient la carte virtuelle) |
 | `outils/sd_fragment.asm` | Le code SD du moniteur (assembleur IM-1), inséré dans `monitor_uart.asm` par le générateur |
 | `outils/` | Scripts qui ont produit les moniteurs (`im1asm.py`, `gen_tables.py`, `mk_monitor_uart.py`) et la police (`mkfont.py`). Facultatifs. |
 
 ## Lancer les tests
 
 ```bash
-./run_tests.sh          # depuis la racine du dépôt ; environ 10 min, tout doit afficher OK (python3 ; le banc FAT32 a aussi besoin de `mkfs.fat`, `fsck.fat`, `mtools`)
+cd ref
+./run_tests.sh          # environ 10 min, tout doit afficher OK (python3 ; le banc FAT32 a aussi besoin de `mkfs.fat`, `fsck.fat`, `mtools`)
 ```
 
 Résultat attendu :
@@ -51,8 +42,6 @@ tb_uart_ref      OK   tb_uart_ref : 20 octets emis et recus
 tb_video_ref     OK   tb_video_ref : image 640x480 decodee, 307200 pixels justes, 525 hsync, vsync en ligne 490
 tb_usb_ref       OK   tb_usb_ref : enumeration, CRC du rapport 05, reessais, toggles, evenements, rebranchement
 tb_top_ref       OK   tb_top_ref : PLL/CLKDIV/resets, S1, LEDs, 2000 symboles TMDS serialises retrouves
-tb_top_kbd       OK   tb_top_kbd : sommet complet + faux clavier : PLL USB, ligne J, connexion, reset bus, enumeration, sans parasite
-tb_top_noise     OK   tb_top_noise : parasites sur D+ pendant l'attente de connexion : filtrage, enumeration, LED parasites allumee
 tb_monitor_uart_ref OK   tb_monitor_uart_ref : console UART (banniere UTF-8, W R H, effacement, LF, coller, LEDs de mise en route)
 tb_sd_ref        OK   tb_sd_ref : carte microSD (init SDHC, sauver 2 secteurs, octets sur la carte, recharger, erreurs, reinit)
 tb_sd_img_ref    OK   tb_sd_img_ref : image fabriquee par im1sd.py (Mac) -> L -> G affiche Hello, World!
@@ -181,6 +170,22 @@ Ensuite la carte se comporte comme une clé USB : tu y glisses tes fichiers avec
 | `run nom.imx [arguments]` | charge un programme `.IMX` en RAM et l'exécute ; le reste de la ligne reste dans le tampon de saisie (`0x0F10`), c'est ainsi que l'éditeur reçoit le nom du fichier |
 
 Limites : dossier **racine seulement**, noms **8.3** (majuscules/minuscules indifférentes ; un fichier à nom long reste accessible par son alias 8.3 affiché par `ls`, par exemple `LONGNA~1.TXT`). Erreurs : `1001` pas de FAT32, `1002` fichier introuvable, `1003` nom invalide, `1004` dossier plein, `1005` carte pleine, `1006` fichier trop gros pour la mémoire, `1007` structure incohérente, `1008` c'est un dossier ; `SD erreur nnnn` = erreur de carte (voir plus haut). Les deux copies de la FAT sont tenues à jour ; `fsck.fat` ne trouve rien à redire sur la carte après écriture. La date des fichiers créés est une constante (pas d'horloge).
+
+### Édition de la ligne de commande (flèches, historique)
+
+La ligne saisie au prompt (`>`) et par la routine `readline` (appel `0x14`) s'édite comme dans un vrai terminal. Ça marche **au clavier USB** et **depuis le terminal série** (les flèches du Mac envoient `ESC [ A..D`).
+
+| Touche | Terminal (équivalent) | Effet |
+|---|---|---|
+| ← / → | Ctrl-B / Ctrl-F | déplace le curseur dans la ligne (le texte tapé s'**insère** à cet endroit) |
+| Début / Fin | Ctrl-A / Ctrl-E | curseur au début / à la fin de la ligne |
+| Retour arrière | | efface le caractère avant le curseur (n'importe où dans la ligne) |
+| Suppr | Ctrl-D | efface le caractère sous le curseur |
+| ↑ / ↓ | Ctrl-P / Ctrl-N | rappelle les **4 dernières lignes** (↓ jusqu'à la ligne vide) ; on peut les modifier avant Entrée |
+
+Limites : l'historique garde les lignes de **31 caractères au plus** (les plus longues et les lignes vides ne sont pas mémorisées) ; une ligne fait 79 caractères au maximum ; la touche Échap seule est ignorée.
+
+Où est le code (zone protégée du moniteur, `0x0000`–`0x0EFF`, presque pleine) : les tables du clavier sont **compactées** (2 caractères par mot, `0x0E9A`–`0x0EFF`), la fin de l'éditeur est dans la page `0x0F60`–`0x0FFF`, l'historique est en RAM haute (`0x7E00`–`0x7E7F`, 4 × 32 mots), et les variables du système de fichiers ont déménagé en `0x7EA0`–`0x7EFB` (la pile garde `0x7F00`–`0x7FFF`). Un programme ne doit donc pas utiliser `0x7E00`–`0x7EFF`.
 
 ### Programmes `.IMX`
 
@@ -320,20 +325,12 @@ Choisis par la référence là où les rapports ne disaient rien (à toi de gard
 | USB : descripteur de configuration | lu sur 9 octets pour vérification (`09 02`) |
 | USB : erreurs | 3 erreurs de suite (ou 100 NAK) → nouveau reset du bus ; SE0 pendant 3 ms en scrutation → débranché |
 | Moniteur : variables en plus | 0x0F02 = ligne, 0x0F03 = colonne du curseur (en plus de 0x0F00 CURSEUR, 0x0F01 longueur) |
-| Moniteur : entrées réservées 0x0015–0x001F de la table de saut | `RET` |
+| Moniteur : entrées réservées 0x0015–0x001F de la table de saut | 0x0015–0x0017 API fichiers, 0x0018–0x001A relais vers `readline` (le saut `0x14` y passe), le reste `RET` |
 | Moniteur : clavier | commandes et chiffres hexa en minuscules acceptés ; chiffres du pavé numérique acceptés sans Maj ; AltGr ignoré |
 
 ## Limites connues (v0.1)
 
-- Pas de répétition automatique des touches, pas de flèches ni de touches de fonction, Verr. Maj non géré (il faut tenir Maj).
+- Pas de répétition automatique des touches, pas de touches de fonction (les flèches, Début, Fin et Suppr servent à éditer la ligne de commande), Verr. Maj non géré (il faut tenir Maj).
 - Pas de caractères AltGr (@ # { } …).
 - USB low-speed seulement (ton clavier HP l'est).
 - Avec la chaîne open source, Yosys découpe la RAM de 32 K mots en 64 blocs (trop pour la carte) ; avec une RAM de 16 K mots, le placement-routage passe : 18 % des LUT, horloge CPU/vidéo à 94 MHz max pour 25,2 MHz demandés. Gowin EDA devrait utiliser 32 blocs de 1 K × 16 : **à confirmer dans son rapport**.
-
-## Pour IM-2 : ce que la mise sur la carte a appris
-
-- **Vérifie les fréquences des PLL dans le rapport de synthèse** (`Clock Summary`). La PLL USB était réglée sur 576 MHz au lieu de 12 MHz : la simulation (qui avait son propre modèle de PLL) ne le voyait pas, la carte non plus tant qu'on ne lisait pas le rapport. Formule Gowin : `f_out = 27 × (FBDIV_SEL+1) / (IDIV_SEL+1)` et `VCO = f_out × ODIV_SEL` (VCO entre 500 et 1250 MHz). `tb_top_ref` vérifie désormais 12 MHz et 126 MHz.
-- **Diagnostic du clavier USB : `LED_MODE = 3`** (voir plus haut), du plus bas niveau (PLL) au plus haut (clavier énuméré). `tb_top_kbd` et `tb_top_noise` testent le sommet complet avec un faux clavier, sans et avec parasites sur D+.
-- **Clavier low-speed seulement** (1,5 Mbit/s). Un clavier full-speed (12 Mbit/s) tire D+ au lieu de D− et n'est pas détecté ; il faudrait une horloge USB de 48 MHz. Testé : un clavier HP marche, un Top Office (réf. 165046) non.
-- **Filtre sur la ligne J** : les impulsions de moins de 0,67 µs sont ignorées et la détection de connexion tolère 20 % de millisecondes bruitées.
-- **Dans Gowin, le fichier du moniteur est un paramètre de `im1r_top`** (`MONITOR_HEX`). Utilise un chemin absolu vers `monitor_uart.hex` (qui n'est pas dans la liste des fichiers du projet) et refais-le si tu remplaces `im1_ref.v` : sinon le projet retombe sur l'ancien moniteur sans `LS`.

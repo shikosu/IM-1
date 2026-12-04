@@ -8,9 +8,9 @@ Le moniteur « UART » est le moniteur de référence + une console série :
 On peut donc piloter le système depuis un terminal série du Mac, sans clavier USB
 (et même sans écran). monitor_ref.asm reste la référence fidèle au rapport 06 :
 ce script ne le modifie pas, il fabrique une variante à côté.
-Usage : python3 outils/mk_monitor_uart.py   (depuis la racine du dépôt)
+Usage : python3 outils/mk_monitor_uart.py   (depuis le dossier ref/)
 """
-import subprocess, sys, re
+import subprocess, sys, re, os
 sys.path.insert(0, 'outils')
 import asmpp
 
@@ -37,7 +37,14 @@ sub('''putc:   PUSH R7
 ''', '''putc:   PUSH R7
         PUSH R4
         PUSH R5
-        CALL utx                ; copie du caractère sur l'UART (détruit R2-R5, garde R1)
+        ADDI R2, R0, 2
+        CMP  R1, R2
+        BNE  pu_n2
+        ADDI R1, R0, 8          ; code 2 (curseur à gauche) : le terminal reçoit un simple BS
+        CALL utx
+        ADDI R1, R0, 2
+        J    pu_ok
+pu_n2:  CALL utx                ; copie du caractère sur l'UART (détruit R2-R5, garde R1)
         ADDI R2, R0, 13
         CMP  R1, R2
         BNE  pu_nc
@@ -82,6 +89,76 @@ gc_ur:  LW   R1, 1(R2)          ; UART_DATA : lit l'octet et l'efface
 gc_ue:  RET
 gc_kb:  LW   R1, 1(R2)          ; KBD_DATA = {modificateurs, code} (retire l'événement)
 ''')
+
+# readline : édition de ligne (curseur mobile, historique) — code dans outils/readline_fragment.asm
+# (partie 1 à la place de l'ancien readline, partie 2 à la fin du moniteur, page 0x0F60)
+rlf = open('outils/readline_fragment.asm', encoding='utf-8').read()
+rl1, rl2 = rlf.split(';@@PART2@@\n')
+i0 = src.index('readline:\n        PUSH R7')
+i1 = src.index('; -----------------------------------------------------------------------------\n; vaddr')
+src = src[:i0] + src[i1:]
+
+# tables clavier compactées (2 caractères par mot) : elles finissent en 0x0EFF, le code gagne la place libérée
+sys.path.insert(0, 'outils')
+import gen_tables
+j0 = src.index('; =============================================================================\n; Tables HID')
+NBASE = 0x0F00 - 2 * (0x66 // 2)
+if os.environ.get('IM1_SIZE'):
+    NBASE = 0x1800          # mesure de la taille du code seul
+tabs, SBASE = gen_tables.packed(NBASE)
+src = src[:j0] + f'; Tables HID -> caractere (AZERTY, Latin-1), compactees : 2 caracteres par mot (code HID pair = octet haut)\n.org 0x{NBASE:04X}\n' + tabs + '\n' + rl2
+sub('.equ TAB_N,       0x0E00', '; TAB_N, TAB_S : etiquettes des tables compactees (fin du moniteur)')
+sub('.equ TAB_S,       0x0E80', '')
+# getc : lecture d'un caractère dans une table compactée
+sub('''        LLI  R2, 128
+        CMP  R3, R2
+        BGEU getc               ; code hors des tables''', '''        LLI  R2, 0x66
+        CMP  R3, R2
+        BGEU getc               ; code hors des tables''')
+sub('''gc_lk:  ADD  R2, R2, R3
+        LW   R1, 0(R2)
+        TST  R1
+        BEQ  getc               ; 0 = pas de caractère
+        RET''', '''gc_lk:  LLI  R1, 1
+        SRL  R1, R3, R1
+        ADD  R2, R2, R1         ; mot contenant le caractère (2 par mot)
+        LW   R1, 0(R2)
+        ADDI R2, R0, 1
+        AND  R2, R3, R2
+        BNE  gc_lo              ; code HID impair : octet bas
+        LLI  R2, 8
+        SRL  R1, R1, R2         ; code HID pair : octet haut
+        J    gc_ck
+gc_lo:  LLI  R2, 0xFF
+        AND  R1, R1, R2
+gc_ck:  TST  R1
+        BEQ  getc               ; 0 = pas de caractère
+        RET''')
+
+# putc : code 2 = curseur à gauche sans effacer (UART : BS)
+sub('''pu_ok:  LI   R2, VARS
+        LW   R3, 3(R2)          ; R3 = colonne
+        LW   R4, 2(R2)          ; R4 = ligne
+        ADDI R5, R0, 13
+        CMP  R1, R5
+        BEQ  pc_cr''', '''pu_ok:  LI   R2, VARS
+        LW   R3, 3(R2)          ; R3 = colonne
+        LW   R4, 2(R2)          ; R4 = ligne
+        ADDI R5, R0, 13
+        CMP  R1, R5
+        BEQ  pc_cr
+        ADDI R5, R0, 2
+        CMP  R1, R5
+        BEQ  pc_lf''')
+sub('''pc_bs:  TST  R3''', '''pc_lf:  TST  R3              ; code 2 : une case à gauche, sans effacer
+        BNE  pc_l1
+        TST  R4
+        BEQ  pc_store
+        ADDI R4, R4, -1
+        LLI  R3, 80
+pc_l1:  ADDI R3, R3, -1
+        J    pc_store
+pc_bs:  TST  R3''')
 
 # putsp : comme puts, mais la chaîne est COMPACTÉE (2 caractères par mot, octet haut d'abord, 0 final)
 sub('''ps_end: POP  R4
@@ -159,13 +236,14 @@ ux_1:   CALL utb
 # Carte microSD : commandes I, S, L (secteurs bruts) — code dans outils/sd_fragment.asm
 # ---------------------------------------------------------------------------
 sd = open('outils/sd_fragment.asm', encoding='utf-8').read()
+RL1 = rl1
 fsf = open('outils/fs_fragment.asm', encoding='utf-8').read()
 # le code FAT32 est trop loin du début du moniteur pour des CALL directs : passe par des relais
 fsf = re.sub(r'(CALL\s+)putc\b', r'\1fp_putc', fsf)
 fsf = re.sub(r'(CALL\s+)puts\b', r'\1fp_puts', fsf)
 fsf = re.sub(r'JAL(\s+)main\b', r'JAL\1fp_main', fsf)
 sub("""; -----------------------------------------------------------------------------
-; Messages (1 caractère Latin-1 par mot)""", sd + fsf + """
+; Messages (1 caractère Latin-1 par mot)""", sd + fsf + RL1 + """
 ; -----------------------------------------------------------------------------
 ; Messages (1 caractère Latin-1 par mot)""")
 # entrée 0x15 de la table de saut : API du système de fichiers (LI R5,fs_api ; JALR R0,R5,0)
@@ -174,6 +252,15 @@ sub('''        RET                     ; 0x0015-0x001F réservés : retour immé
         RET
 ''', '''        LI   R5, fs_api         ; 0x0015 : API fichiers (R1 = opération, R5 détruit)
         JALR R0, R5, 0
+''')
+# readline : relais dans les cases réservées de la table de saut (l'éditeur lui-même, rl_main, est en fin de moniteur)
+sub('''        JALR R0, R5, 0
+        RET
+        RET
+        RET
+''', '''        JALR R0, R5, 0
+readline: LI R2, rl_main        ; 0x0018 : relais vers l'éditeur de ligne rl_main (saut sans lien : le RET revient à l'appelant)
+        JALR R0, R2, 0
 ''')
 # commandes à plusieurs lettres (FS, LS, CAT, …) : testées avant les commandes d'une lettre
 sub("""m_cmd:  TST  R1

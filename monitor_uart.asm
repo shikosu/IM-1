@@ -27,8 +27,8 @@
 .equ CURSOR_CTRL, 0xF011
 .equ VARS,        0x0F00      ; +0 CURSEUR (index), +1 LONGUEUR, +2 LIGNE, +3 COLONNE
 .equ BUF,         0x0F10      ; tampon de ligne (79 caractères + 0)
-.equ TAB_N,       0x0E00
-.equ TAB_S,       0x0E80
+; TAB_N, TAB_S : etiquettes des tables compactees (fin du moniteur)
+
 
 ; -----------------------------------------------------------------------------
 ; Point d'entrée. init est à plus de 256 mots : JAL au lieu de B (R7 sans importance ici)
@@ -48,9 +48,8 @@
         J    readline           ; 0x0014
         LI   R5, fs_api         ; 0x0015 : API fichiers (R1 = opération, R5 détruit)
         JALR R0, R5, 0
-        RET
-        RET
-        RET
+readline: LI R2, rl_main        ; 0x0018 : relais vers l'éditeur de ligne rl_main (saut sans lien : le RET revient à l'appelant)
+        JALR R0, R2, 0
         RET
         RET
         RET
@@ -66,7 +65,14 @@
 putc:   PUSH R7
         PUSH R4
         PUSH R5
-        CALL utx                ; copie du caractère sur l'UART (détruit R2-R5, garde R1)
+        ADDI R2, R0, 2
+        CMP  R1, R2
+        BNE  pu_n2
+        ADDI R1, R0, 8          ; code 2 (curseur à gauche) : le terminal reçoit un simple BS
+        CALL utx
+        ADDI R1, R0, 2
+        J    pu_ok
+pu_n2:  CALL utx                ; copie du caractère sur l'UART (détruit R2-R5, garde R1)
         ADDI R2, R0, 13
         CMP  R1, R2
         BNE  pu_nc
@@ -87,6 +93,9 @@ pu_ok:  LI   R2, VARS
         ADDI R5, R0, 13
         CMP  R1, R5
         BEQ  pc_cr
+        ADDI R5, R0, 2
+        CMP  R1, R5
+        BEQ  pc_lf
         ADDI R5, R0, 8
         CMP  R1, R5
         BEQ  pc_bs
@@ -105,6 +114,14 @@ pc_cr:  MOV  R3, R0             ; colonne 0
         CALL scroll             ; dépassement : on remonte tout d'une ligne
         ADDI R4, R0, 29         ; dernière ligne
         MOV  R3, R0             ; colonne 0 (scroll a modifié R3)
+        J    pc_store
+pc_lf:  TST  R3              ; code 2 : une case à gauche, sans effacer
+        BNE  pc_l1
+        TST  R4
+        BEQ  pc_store
+        ADDI R4, R4, -1
+        LLI  R3, 80
+pc_l1:  ADDI R3, R3, -1
         J    pc_store
 pc_bs:  TST  R3
         BNE  pc_bs1
@@ -160,7 +177,7 @@ gc_kb:  LW   R1, 1(R2)          ; KBD_DATA = {modificateurs, code} (retire l'év
         LI   R2, 0x4000         ; AltGr (modificateur bit 6)
         AND  R2, R1, R2
         BNE  getc
-        LLI  R2, 128
+        LLI  R2, 0x66
         CMP  R3, R2
         BGEU getc               ; code hors des tables
         LI   R2, 0x2200         ; Maj gauche (bit 1) ou Maj droite (bit 5)
@@ -169,9 +186,19 @@ gc_kb:  LW   R1, 1(R2)          ; KBD_DATA = {modificateurs, code} (retire l'év
         LI   R2, TAB_S
         J    gc_lk
 gc_n:   LI   R2, TAB_N
-gc_lk:  ADD  R2, R2, R3
+gc_lk:  LLI  R1, 1
+        SRL  R1, R3, R1
+        ADD  R2, R2, R1         ; mot contenant le caractère (2 par mot)
         LW   R1, 0(R2)
-        TST  R1
+        ADDI R2, R0, 1
+        AND  R2, R3, R2
+        BNE  gc_lo              ; code HID impair : octet bas
+        LLI  R2, 8
+        SRL  R1, R1, R2         ; code HID pair : octet haut
+        J    gc_ck
+gc_lo:  LLI  R2, 0xFF
+        AND  R1, R1, R2
+gc_ck:  TST  R1
         BEQ  getc               ; 0 = pas de caractère
         RET
 
@@ -279,46 +306,6 @@ ph_dig: LLI  R2, 0x30
 ; readline : lit une ligne dans BUF avec écho et retour arrière, jusqu'à Entrée.
 ; Renvoie R1 = longueur. BUF est terminé par 0. Passe à la ligne à la fin.
 ; -----------------------------------------------------------------------------
-readline:
-        PUSH R7
-        PUSH R4
-        MOV  R4, R0             ; R4 = longueur
-rl_lp:  CALL getc
-        ADDI R2, R0, 13
-        CMP  R1, R2
-        BEQ  rl_end
-        ADDI R2, R0, 8
-        CMP  R1, R2
-        BEQ  rl_bs
-        LLI  R2, 0x20
-        CMP  R1, R2
-        BLTU rl_lp              ; autres codes de contrôle ignorés
-        LLI  R2, 79
-        CMP  R4, R2
-        BGEU rl_lp              ; tampon plein
-        LI   R2, BUF
-        ADD  R2, R2, R4
-        SW   R1, 0(R2)
-        ADDI R4, R4, 1
-        CALL putc               ; écho
-        J    rl_lp
-rl_bs:  TST  R4
-        BEQ  rl_lp              ; rien à effacer
-        ADDI R4, R4, -1
-        CALL putc               ; R1 = 8 : recule et efface
-        J    rl_lp
-rl_end: LI   R2, BUF
-        ADD  R2, R2, R4
-        SW   R0, 0(R2)          ; 0 final
-        LI   R2, VARS
-        SW   R4, 1(R2)          ; LONGUEUR
-        ADDI R1, R0, 13
-        CALL putc
-        MOV  R1, R4
-        POP  R4
-        POP  R7
-        RET
-
 ; -----------------------------------------------------------------------------
 ; vaddr (interne) : R4 = ligne, R3 = colonne
 ;   → R5 = ligne*80 + colonne, R2 = VRAM + R5. Ne touche qu'à R2 et R5.
@@ -1052,57 +1039,57 @@ msg_sderr:
 .equ SECBUF,  0x7C00
 .equ FATBUF,  0x7D00
 
-; ---- variables du système de fichiers (0x0F60-0x0FB5) ----
-.equ FS_OK,    0x0F60         ; 1 = monté
-.equ FS_SH,    0x0F61         ; log2 (secteurs par cluster)
-.equ FS_SPC,   0x0F62         ; secteurs par cluster
-.equ FS_FAT,   0x0F63         ; (2) 1er secteur de la FAT 1
-.equ FS_FSZ,   0x0F65         ; (2) secteurs par FAT
-.equ FS_DAT,   0x0F67         ; (2) 1er secteur de la zone de données (cluster 2)
-.equ FS_ROOT,  0x0F69         ; (2) 1er cluster du répertoire racine
-.equ FS_NFAT,  0x0F6B         ; nombre de FAT
-.equ FS_MAXCL, 0x0F6C         ; (2) 1er numéro de cluster qui n'existe pas
-.equ FS_FSI,   0x0F6E         ; (2) secteur FSInfo (0 = aucun)
-.equ FS_DIRTY, 0x0F70         ; 1 = FSInfo déjà invalidé depuis le montage
-.equ FS_HINT,  0x0F71         ; (2) où chercher un cluster libre
-.equ FC_LBA,   0x0F73         ; (2) secteur de FAT présent dans FATBUF (FFFFFFFF = aucun)
-.equ LBA,      0x0F75         ; (2) numéro de secteur de travail
-.equ CLU,      0x0F77         ; (2) cluster de travail
-.equ NXT,      0x0F79         ; (2) résultat de fat_get / argument de fat_set
-.equ T1,       0x0F7B         ; (2) temporaires
-.equ T2,       0x0F7D         ; (2)
-.equ DCLU,     0x0F7F         ; (2) cluster du répertoire en cours de lecture
-.equ DSEC,     0x0F81         ; numéro de secteur dans le cluster (FFFF = pas commencé)
-.equ DIDX,     0x0F82         ; entrée courante 0..15
-.equ DOFF,     0x0F83         ; décalage (en mots) de l'entrée dans SECBUF
-.equ DLBA,     0x0F84         ; (2) secteur contenant l'entrée courante
-.equ FS_SIZE,  0x0F86         ; (2) taille du fichier trouvé
-.equ FS_CL,    0x0F88         ; (2) 1er cluster du fichier trouvé
-.equ FS_ATTR,  0x0F8A         ; attributs du fichier trouvé
-.equ FS_N,     0x0F8B         ; (6) nom 8.3 compacté, 2 octets par mot
-.equ W_DLBA,   0x0F91         ; (2) entrée choisie pour l'écriture
-.equ W_DOFF,   0x0F93
-.equ W_OCL,    0x0F94         ; (2) ancien 1er cluster
-.equ W_FC,     0x0F96         ; (2) nouveau 1er cluster
-.equ FS_LEN,   0x0F98         ; (2) entrée de fs_wr : nombre d'octets à écrire
-.equ FS_LIMIT, 0x0F9A         ; entrée de fs_rd : adresse haute exclusive de la destination (0 = pas de limite)
-.equ FS_SRC,   0x0F9B         ; adresse RAM source / destination
-.equ FS_MODE,  0x0F9C         ; 0 = 2 octets par mot, 1 = 1 octet par mot, 2 = console
-.equ REM,      0x0F9D         ; (2) octets restants
-.equ PREV,     0x0F9F         ; (2) cluster précédent de la chaîne
-.equ SECI,     0x0FA1         ; secteur dans le cluster
-.equ FS_HDR,   0x0FA2         ; 1 = le 1er mot du fichier est l'adresse de chargement (.IMX)
-.equ FS_ENTRY, 0x0FA3         ; adresse de chargement lue dans l'en-tête
-.equ NB,       0x0FA4         ; (12) nom 8.3 avant compactage, 1 caractère par mot
-.equ ODD,      0x0FB6         ; lecture : 1 = un octet haut est en attente dans HOLD
-.equ HOLD,     0x0FB7
-.equ FS_CNT,   0x0FB8         ; mots écrits dans la destination
-.equ LASTCH,   0x0FB9         ; dernier caractère affiché par CAT
-.equ AWRAP,    0x0FBA         ; alloc_one : 1 = déjà reparti du début de la FAT
-.equ W_NEW,    0x0FBB         ; 1 = nouvelle entrée de répertoire
-.equ PART,     0x0FB0         ; (2) 1er secteur de la partition
-.equ TOT,      0x0FB2         ; (2) nombre total de secteurs de la partition
-.equ DATREL,   0x0FB4         ; (2) secteurs avant la zone de données (relatif à la partition)
+; ---- variables du système de fichiers : RAM haute 0x7EA0-0x7EFB (la page 0x0F60-0x0FFF du moniteur sert de code) ----
+.equ FS_OK,    0x7EA0         ; 1 = monté
+.equ FS_SH,    0x7EA1         ; log2 (secteurs par cluster)
+.equ FS_SPC,   0x7EA2         ; secteurs par cluster
+.equ FS_FAT,   0x7EA3         ; (2) 1er secteur de la FAT 1
+.equ FS_FSZ,   0x7EA5         ; (2) secteurs par FAT
+.equ FS_DAT,   0x7EA7         ; (2) 1er secteur de la zone de données (cluster 2)
+.equ FS_ROOT,  0x7EA9         ; (2) 1er cluster du répertoire racine
+.equ FS_NFAT,  0x7EAB         ; nombre de FAT
+.equ FS_MAXCL, 0x7EAC         ; (2) 1er numéro de cluster qui n'existe pas
+.equ FS_FSI,   0x7EAE         ; (2) secteur FSInfo (0 = aucun)
+.equ FS_DIRTY, 0x7EB0         ; 1 = FSInfo déjà invalidé depuis le montage
+.equ FS_HINT,  0x7EB1         ; (2) où chercher un cluster libre
+.equ FC_LBA,   0x7EB3         ; (2) secteur de FAT présent dans FATBUF (FFFFFFFF = aucun)
+.equ LBA,      0x7EB5         ; (2) numéro de secteur de travail
+.equ CLU,      0x7EB7         ; (2) cluster de travail
+.equ NXT,      0x7EB9         ; (2) résultat de fat_get / argument de fat_set
+.equ T1,       0x7EBB         ; (2) temporaires
+.equ T2,       0x7EBD         ; (2)
+.equ DCLU,     0x7EBF         ; (2) cluster du répertoire en cours de lecture
+.equ DSEC,     0x7EC1         ; numéro de secteur dans le cluster (FFFF = pas commencé)
+.equ DIDX,     0x7EC2         ; entrée courante 0..15
+.equ DOFF,     0x7EC3         ; décalage (en mots) de l'entrée dans SECBUF
+.equ DLBA,     0x7EC4         ; (2) secteur contenant l'entrée courante
+.equ FS_SIZE,  0x7EC6         ; (2) taille du fichier trouvé
+.equ FS_CL,    0x7EC8         ; (2) 1er cluster du fichier trouvé
+.equ FS_ATTR,  0x7ECA         ; attributs du fichier trouvé
+.equ FS_N,     0x7ECB         ; (6) nom 8.3 compacté, 2 octets par mot
+.equ W_DLBA,   0x7ED1         ; (2) entrée choisie pour l'écriture
+.equ W_DOFF,   0x7ED3
+.equ W_OCL,    0x7ED4         ; (2) ancien 1er cluster
+.equ W_FC,     0x7ED6         ; (2) nouveau 1er cluster
+.equ FS_LEN,   0x7ED8         ; (2) entrée de fs_wr : nombre d'octets à écrire
+.equ FS_LIMIT, 0x7EDA         ; entrée de fs_rd : adresse haute exclusive de la destination (0 = pas de limite)
+.equ FS_SRC,   0x7EDB         ; adresse RAM source / destination
+.equ FS_MODE,  0x7EDC         ; 0 = 2 octets par mot, 1 = 1 octet par mot, 2 = console
+.equ REM,      0x7EDD         ; (2) octets restants
+.equ PREV,     0x7EDF         ; (2) cluster précédent de la chaîne
+.equ SECI,     0x7EE1         ; secteur dans le cluster
+.equ FS_HDR,   0x7EE2         ; 1 = le 1er mot du fichier est l'adresse de chargement (.IMX)
+.equ FS_ENTRY, 0x7EE3         ; adresse de chargement lue dans l'en-tête
+.equ NB,       0x7EE4         ; (12) nom 8.3 avant compactage, 1 caractère par mot
+.equ ODD,      0x7EF6         ; lecture : 1 = un octet haut est en attente dans HOLD
+.equ HOLD,     0x7EF7
+.equ FS_CNT,   0x7EF8         ; mots écrits dans la destination
+.equ LASTCH,   0x7EF9         ; dernier caractère affiché par CAT
+.equ AWRAP,    0x7EFA         ; alloc_one : 1 = déjà reparti du début de la FAT
+.equ W_NEW,    0x7EFB         ; 1 = nouvelle entrée de répertoire
+.equ PART,     0x7EF0         ; (2) 1er secteur de la partition
+.equ TOT,      0x7EF2         ; (2) nombre total de secteurs de la partition
+.equ DATREL,   0x7EF4         ; (2) secteurs avant la zone de données (relatif à la partition)
 
 ; ---- codes d'erreur du système de fichiers (les erreurs de carte restent < 0x1000) ----
 .equ E_NOFAT,  0x1001
@@ -3085,12 +3072,184 @@ fp_putc: LLI R2, 0x10           ; table de saut : putc
         JALR R0, R2, 0
 fp_puts: LLI R2, 0x12
         JALR R0, R2, 0
+fp_getc: LLI R2, 0x11           ; table de saut : getc
+        JALR R0, R2, 0
 fp_putsp: LI  R2, putsp
         JALR R0, R2, 0
 fp_main: LI   R2, main
         JALR R0, R2, 0
 fp_parse: LI  R2, parse_hex
         JALR R0, R2, 0
+; =============================================================================
+; readline : saisie d'une ligne dans BUF avec écho, curseur mobile et historique.
+;   ← → déplacent le curseur, Début / Fin, Suppr, retour arrière et insertion à n'importe quelle position,
+;   ↑ ↓ rappellent les 4 dernières lignes (31 caractères au plus). Entrée valide.
+;   Codes internes (clavier USB : voir les tables ; terminal : Ctrl-A/B/D/E/F/N/P ou flèches ESC [ A..H) :
+;   1 Début, 2 ←, 4 Suppr, 5 Fin, 6 →, 14 ↓, 16 ↑.
+; Point d'entrée : readline (relais au début du moniteur) → rl_main (ici, vers la fin).
+; Renvoie R1 = longueur. BUF est terminé par 0 (VARS+1 = longueur). Passe à la ligne à la fin. Préserve R4, R5.
+;   Dans la routine : R4 = longueur, R5 = position du curseur.
+; Variables RLV : +0 prochaine case de l'historique (0..3), +1 nombre de lignes mémorisées (0..4),
+;   +2 position de consultation (0 = ligne en cours), +3 heure (rl_pol).
+; Historique : 4 entrées de 32 mots à HIST (mot 0 = longueur, puis les caractères).
+; La suite de l'éditeur (historique, séquences ESC, mémorisation) est dans la page 0x0F60 : voir PARTIE 2.
+; =============================================================================
+.equ RLV,   0x0F0A
+.equ HIST,  0x7E00
+.equ TIMER, 0xF020
+
+rl_main:
+        PUSH R7
+        PUSH R4
+        PUSH R5
+        MOV  R4, R0             ; longueur
+        MOV  R5, R0             ; position du curseur
+        LI   R2, RLV
+        SW   R0, 2(R2)          ; on n'est pas dans l'historique
+rl_lp:  CALL fp_getc
+rl_dp:  ADDI R2, R0, 13
+        CMP  R1, R2
+        BEQ  rl_end
+        ADDI R2, R0, 8
+        CMP  R1, R2
+        BEQ  rl_bs
+        ADDI R2, R0, 2
+        CMP  R1, R2
+        BEQ  rl_lf
+        ADDI R2, R0, 6
+        CMP  R1, R2
+        BEQ  rl_rt
+        LLI  R2, 16
+        CMP  R1, R2
+        BEQ  rl_up
+        ADDI R2, R0, 14
+        CMP  R1, R2
+        BEQ  rl_dn
+        ADDI R2, R0, 1
+        CMP  R1, R2
+        BEQ  rl_hm
+        ADDI R2, R0, 5
+        CMP  R1, R2
+        BEQ  rl_nd
+        ADDI R2, R0, 4
+        CMP  R1, R2
+        BEQ  rl_dl
+        LLI  R2, 27
+        CMP  R1, R2
+        BEQ  rl_esc
+        LLI  R2, 0x20
+        CMP  R1, R2
+        BLTU rl_lp              ; autres codes de contrôle ignorés
+        LLI  R2, 79
+        CMP  R4, R2
+        BGEU rl_lp              ; tampon plein
+        PUSH R1                 ; --- insertion du caractère R1 à la position R5
+        MOV  R3, R4
+rl_i1:  CMP  R3, R5
+        BEQ  rl_i2
+        LI   R2, BUF
+        ADD  R2, R2, R3
+        LW   R1, -1(R2)
+        SW   R1, 0(R2)
+        ADDI R3, R3, -1
+        J    rl_i1
+rl_i2:  POP  R1
+        LI   R2, BUF
+        ADD  R2, R2, R5
+        SW   R1, 0(R2)
+        ADDI R4, R4, 1
+        ADDI R5, R5, 1
+        CALL fp_putc               ; écho du caractère
+        MOV  R1, R0
+        CALL rl_tl              ; réécrit la suite de la ligne (rien si on est en bout de ligne)
+        J    rl_lp
+
+rl_bs:  TST  R5                 ; retour arrière : recule d'une case puis supprime
+        BEQ  rl_lp
+        CALL rl_l1
+        J    rl_del
+rl_dl:  CMP  R5, R4             ; Suppr : supprime le caractère sous le curseur
+        BGEU rl_lp
+rl_del: MOV  R3, R5
+        ADDI R4, R4, -1
+rl_d1:  CMP  R3, R4
+        BGEU rl_d2
+        LI   R2, BUF
+        ADD  R2, R2, R3
+        LW   R1, 1(R2)
+        SW   R1, 0(R2)
+        ADDI R3, R3, 1
+        J    rl_d1
+rl_d2:  ADDI R1, R0, 1         ; réécrit la suite, plus un espace pour effacer le dernier caractère
+        CALL rl_tl
+        J    rl_lp
+
+rl_lf:  CALL rl_l1
+        J    rl_lp
+rl_rt:  CALL rl_r1
+        J    rl_lp
+rl_hm:  TST  R5
+        BEQ  rl_lp
+        CALL rl_l1
+        J    rl_hm
+rl_nd:  CALL rl_ed
+        J    rl_lp
+rl_up:  JAL  rl_up2             ; historique et séquences ESC : PARTIE 2 (trop loin pour un Bcc)
+rl_dn:  JAL  rl_dn2
+rl_esc: JAL  rl_esc2
+
+rl_end: JAL  rl_end2            ; validation de la ligne : PARTIE 2
+
+; rl_l1 : curseur d'une case à gauche (sans effacer). rl_r1 : d'une case à droite (en réécrivant le caractère).
+; rl_ed : curseur tout à droite.
+rl_l1:  TST  R5
+        BEQ  rl_ret
+        ADDI R5, R5, -1
+        LLI  R1, 2
+        J    fp_putc
+rl_r1:  CMP  R5, R4
+        BGEU rl_ret
+        LI   R2, BUF
+        ADD  R2, R2, R5
+        LW   R1, 0(R2)
+        ADDI R5, R5, 1
+        J    fp_putc            ; saut sans lien : retour direct à l'appelant
+rl_ed:  PUSH R7
+rl_ed1: CMP  R5, R4
+        BGEU rl_ed2
+        CALL rl_r1
+        J    rl_ed1
+rl_ed2: POP  R7
+rl_ret: RET
+
+; rl_tl : réécrit BUF[R5..R4), puis R1 espace(s) (0 ou 1), puis ramène le curseur à la position R5.
+rl_tl:  PUSH R7
+        PUSH R5
+        PUSH R1
+rl_t1:  CMP  R5, R4
+        BGEU rl_t2
+        LI   R2, BUF
+        ADD  R2, R2, R5
+        LW   R1, 0(R2)
+        ADDI R5, R5, 1
+        CALL fp_putc
+        J    rl_t1
+rl_t2:  POP  R1
+        TST  R1
+        BEQ  rl_t3
+        LLI  R1, 32
+        CALL fp_putc
+        ADDI R5, R5, 1
+rl_t3:  LW   R2, 0(R6)          ; position d'origine
+        CMP  R5, R2
+        BEQ  rl_t4
+        ADDI R5, R5, -1
+        LLI  R1, 2
+        CALL fp_putc
+        J    rl_t3
+rl_t4:  POP  R5
+        POP  R7
+        RET
 
 ; -----------------------------------------------------------------------------
 ; Messages (1 caractère Latin-1 par mot)
@@ -3127,267 +3286,253 @@ msg_help:
         .word 0x2020, 0x2073, 0x7570, 0x7072, 0x696D, 0x6572, 0x0D52, 0x554E
         .word 0x206E, 0x6F6D, 0x205B, 0x785D, 0x206C, 0x616E, 0x6365, 0x7220
         .word 0x756E, 0x202E, 0x494D, 0x580D, 0x0000
+; Tables HID -> caractere (AZERTY, Latin-1), compactees : 2 caracteres par mot (code HID pair = octet haut)
+.org 0x0E9A
+TAB_N:
+        .word 0x0000     ; HID 0x00-0x01
+        .word 0x0000     ; HID 0x02-0x03
+        .word 0x7162     ; HID 0x04-0x05
+        .word 0x6364     ; HID 0x06-0x07
+        .word 0x6566     ; HID 0x08-0x09
+        .word 0x6768     ; HID 0x0A-0x0B
+        .word 0x696A     ; HID 0x0C-0x0D
+        .word 0x6B6C     ; HID 0x0E-0x0F
+        .word 0x2C6E     ; HID 0x10-0x11
+        .word 0x6F70     ; HID 0x12-0x13
+        .word 0x6172     ; HID 0x14-0x15
+        .word 0x7374     ; HID 0x16-0x17
+        .word 0x7576     ; HID 0x18-0x19
+        .word 0x7A78     ; HID 0x1A-0x1B
+        .word 0x7977     ; HID 0x1C-0x1D
+        .word 0x26E9     ; HID 0x1E-0x1F
+        .word 0x2227     ; HID 0x20-0x21
+        .word 0x282D     ; HID 0x22-0x23
+        .word 0xE85F     ; HID 0x24-0x25
+        .word 0xE7E0     ; HID 0x26-0x27
+        .word 0x0D1B     ; HID 0x28-0x29
+        .word 0x0809     ; HID 0x2A-0x2B
+        .word 0x2029     ; HID 0x2C-0x2D
+        .word 0x3D5E     ; HID 0x2E-0x2F
+        .word 0x242A     ; HID 0x30-0x31
+        .word 0x2A6D     ; HID 0x32-0x33
+        .word 0xF9B2     ; HID 0x34-0x35
+        .word 0x3B3A     ; HID 0x36-0x37
+        .word 0x2100     ; HID 0x38-0x39
+        .word 0x0000     ; HID 0x3A-0x3B
+        .word 0x0000     ; HID 0x3C-0x3D
+        .word 0x0000     ; HID 0x3E-0x3F
+        .word 0x0000     ; HID 0x40-0x41
+        .word 0x0000     ; HID 0x42-0x43
+        .word 0x0000     ; HID 0x44-0x45
+        .word 0x0000     ; HID 0x46-0x47
+        .word 0x0000     ; HID 0x48-0x49
+        .word 0x0100     ; HID 0x4A-0x4B
+        .word 0x0405     ; HID 0x4C-0x4D
+        .word 0x0006     ; HID 0x4E-0x4F
+        .word 0x020E     ; HID 0x50-0x51
+        .word 0x1000     ; HID 0x52-0x53
+        .word 0x2F2A     ; HID 0x54-0x55
+        .word 0x2D2B     ; HID 0x56-0x57
+        .word 0x0D31     ; HID 0x58-0x59
+        .word 0x3233     ; HID 0x5A-0x5B
+        .word 0x3435     ; HID 0x5C-0x5D
+        .word 0x3637     ; HID 0x5E-0x5F
+        .word 0x3839     ; HID 0x60-0x61
+        .word 0x302E     ; HID 0x62-0x63
+        .word 0x3C00     ; HID 0x64-0x65
+TAB_S:
+        .word 0x0000     ; HID 0x00-0x01
+        .word 0x0000     ; HID 0x02-0x03
+        .word 0x5142     ; HID 0x04-0x05
+        .word 0x4344     ; HID 0x06-0x07
+        .word 0x4546     ; HID 0x08-0x09
+        .word 0x4748     ; HID 0x0A-0x0B
+        .word 0x494A     ; HID 0x0C-0x0D
+        .word 0x4B4C     ; HID 0x0E-0x0F
+        .word 0x3F4E     ; HID 0x10-0x11
+        .word 0x4F50     ; HID 0x12-0x13
+        .word 0x4152     ; HID 0x14-0x15
+        .word 0x5354     ; HID 0x16-0x17
+        .word 0x5556     ; HID 0x18-0x19
+        .word 0x5A58     ; HID 0x1A-0x1B
+        .word 0x5957     ; HID 0x1C-0x1D
+        .word 0x3132     ; HID 0x1E-0x1F
+        .word 0x3334     ; HID 0x20-0x21
+        .word 0x3536     ; HID 0x22-0x23
+        .word 0x3738     ; HID 0x24-0x25
+        .word 0x3930     ; HID 0x26-0x27
+        .word 0x0D1B     ; HID 0x28-0x29
+        .word 0x0809     ; HID 0x2A-0x2B
+        .word 0x20B0     ; HID 0x2C-0x2D
+        .word 0x2BA8     ; HID 0x2E-0x2F
+        .word 0xA3B5     ; HID 0x30-0x31
+        .word 0xB54D     ; HID 0x32-0x33
+        .word 0x2500     ; HID 0x34-0x35
+        .word 0x2E2F     ; HID 0x36-0x37
+        .word 0xA700     ; HID 0x38-0x39
+        .word 0x0000     ; HID 0x3A-0x3B
+        .word 0x0000     ; HID 0x3C-0x3D
+        .word 0x0000     ; HID 0x3E-0x3F
+        .word 0x0000     ; HID 0x40-0x41
+        .word 0x0000     ; HID 0x42-0x43
+        .word 0x0000     ; HID 0x44-0x45
+        .word 0x0000     ; HID 0x46-0x47
+        .word 0x0000     ; HID 0x48-0x49
+        .word 0x0100     ; HID 0x4A-0x4B
+        .word 0x0405     ; HID 0x4C-0x4D
+        .word 0x0006     ; HID 0x4E-0x4F
+        .word 0x020E     ; HID 0x50-0x51
+        .word 0x1000     ; HID 0x52-0x53
+        .word 0x2F2A     ; HID 0x54-0x55
+        .word 0x2D2B     ; HID 0x56-0x57
+        .word 0x0D31     ; HID 0x58-0x59
+        .word 0x3233     ; HID 0x5A-0x5B
+        .word 0x3435     ; HID 0x5C-0x5D
+        .word 0x3637     ; HID 0x5E-0x5F
+        .word 0x3839     ; HID 0x60-0x61
+        .word 0x302E     ; HID 0x62-0x63
+        .word 0x3E00     ; HID 0x64-0x65
 ; =============================================================================
-; Tables HID → caractère pour clavier AZERTY français (Latin-1). 0 = pas de caractère.
-; Généré par outils/gen_tables.py. Flèches, F1-F12, Suppr… : 0 (ignorées en v0.1).
+; PARTIE 2 de l'éditeur de ligne (placée à la fin de la zone du moniteur, à partir de 0x0F60)
 ; =============================================================================
-; ---- sans Maj ----
-.org 0x0E00
-        .word 0x00          ; HID 0x00 → -
-        .word 0x00          ; HID 0x01 → -
-        .word 0x00          ; HID 0x02 → -
-        .word 0x00          ; HID 0x03 → -
-        .word 0x71          ; HID 0x04 → 'q'
-        .word 0x62          ; HID 0x05 → 'b'
-        .word 0x63          ; HID 0x06 → 'c'
-        .word 0x64          ; HID 0x07 → 'd'
-        .word 0x65          ; HID 0x08 → 'e'
-        .word 0x66          ; HID 0x09 → 'f'
-        .word 0x67          ; HID 0x0A → 'g'
-        .word 0x68          ; HID 0x0B → 'h'
-        .word 0x69          ; HID 0x0C → 'i'
-        .word 0x6A          ; HID 0x0D → 'j'
-        .word 0x6B          ; HID 0x0E → 'k'
-        .word 0x6C          ; HID 0x0F → 'l'
-        .word 0x2C          ; HID 0x10 → ','
-        .word 0x6E          ; HID 0x11 → 'n'
-        .word 0x6F          ; HID 0x12 → 'o'
-        .word 0x70          ; HID 0x13 → 'p'
-        .word 0x61          ; HID 0x14 → 'a'
-        .word 0x72          ; HID 0x15 → 'r'
-        .word 0x73          ; HID 0x16 → 's'
-        .word 0x74          ; HID 0x17 → 't'
-        .word 0x75          ; HID 0x18 → 'u'
-        .word 0x76          ; HID 0x19 → 'v'
-        .word 0x7A          ; HID 0x1A → 'z'
-        .word 0x78          ; HID 0x1B → 'x'
-        .word 0x79          ; HID 0x1C → 'y'
-        .word 0x77          ; HID 0x1D → 'w'
-        .word 0x26          ; HID 0x1E → '&'
-        .word 0xE9          ; HID 0x1F → 'é'
-        .word 0x22          ; HID 0x20 → '"'
-        .word 0x27          ; HID 0x21 → '''
-        .word 0x28          ; HID 0x22 → '('
-        .word 0x2D          ; HID 0x23 → '-'
-        .word 0xE8          ; HID 0x24 → 'è'
-        .word 0x5F          ; HID 0x25 → '_'
-        .word 0xE7          ; HID 0x26 → 'ç'
-        .word 0xE0          ; HID 0x27 → 'à'
-        .word 0x0D          ; HID 0x28 → Entree
-        .word 0x1B          ; HID 0x29 → Echap
-        .word 0x08          ; HID 0x2A → Retour arriere
-        .word 0x09          ; HID 0x2B → Tab
-        .word 0x20          ; HID 0x2C → Espace
-        .word 0x29          ; HID 0x2D → ')'
-        .word 0x3D          ; HID 0x2E → '='
-        .word 0x5E          ; HID 0x2F → '^'
-        .word 0x24          ; HID 0x30 → '$'
-        .word 0x2A          ; HID 0x31 → '*'
-        .word 0x2A          ; HID 0x32 → '*'
-        .word 0x6D          ; HID 0x33 → 'm'
-        .word 0xF9          ; HID 0x34 → 'ù'
-        .word 0xB2          ; HID 0x35 → '²'
-        .word 0x3B          ; HID 0x36 → ';'
-        .word 0x3A          ; HID 0x37 → ':'
-        .word 0x21          ; HID 0x38 → '!'
-        .word 0x00          ; HID 0x39 → -
-        .word 0x00          ; HID 0x3A → -
-        .word 0x00          ; HID 0x3B → -
-        .word 0x00          ; HID 0x3C → -
-        .word 0x00          ; HID 0x3D → -
-        .word 0x00          ; HID 0x3E → -
-        .word 0x00          ; HID 0x3F → -
-        .word 0x00          ; HID 0x40 → -
-        .word 0x00          ; HID 0x41 → -
-        .word 0x00          ; HID 0x42 → -
-        .word 0x00          ; HID 0x43 → -
-        .word 0x00          ; HID 0x44 → -
-        .word 0x00          ; HID 0x45 → -
-        .word 0x00          ; HID 0x46 → -
-        .word 0x00          ; HID 0x47 → -
-        .word 0x00          ; HID 0x48 → -
-        .word 0x00          ; HID 0x49 → -
-        .word 0x00          ; HID 0x4A → -
-        .word 0x00          ; HID 0x4B → -
-        .word 0x00          ; HID 0x4C → -
-        .word 0x00          ; HID 0x4D → -
-        .word 0x00          ; HID 0x4E → -
-        .word 0x00          ; HID 0x4F → -
-        .word 0x00          ; HID 0x50 → -
-        .word 0x00          ; HID 0x51 → -
-        .word 0x00          ; HID 0x52 → -
-        .word 0x00          ; HID 0x53 → -
-        .word 0x2F          ; HID 0x54 → '/'
-        .word 0x2A          ; HID 0x55 → '*'
-        .word 0x2D          ; HID 0x56 → '-'
-        .word 0x2B          ; HID 0x57 → '+'
-        .word 0x0D          ; HID 0x58 → Entree
-        .word 0x31          ; HID 0x59 → '1'
-        .word 0x32          ; HID 0x5A → '2'
-        .word 0x33          ; HID 0x5B → '3'
-        .word 0x34          ; HID 0x5C → '4'
-        .word 0x35          ; HID 0x5D → '5'
-        .word 0x36          ; HID 0x5E → '6'
-        .word 0x37          ; HID 0x5F → '7'
-        .word 0x38          ; HID 0x60 → '8'
-        .word 0x39          ; HID 0x61 → '9'
-        .word 0x30          ; HID 0x62 → '0'
-        .word 0x2E          ; HID 0x63 → '.'
-        .word 0x3C          ; HID 0x64 → '<'
-        .word 0x00          ; HID 0x65 → -
-        .word 0x00          ; HID 0x66 → -
-        .word 0x00          ; HID 0x67 → -
-        .word 0x00          ; HID 0x68 → -
-        .word 0x00          ; HID 0x69 → -
-        .word 0x00          ; HID 0x6A → -
-        .word 0x00          ; HID 0x6B → -
-        .word 0x00          ; HID 0x6C → -
-        .word 0x00          ; HID 0x6D → -
-        .word 0x00          ; HID 0x6E → -
-        .word 0x00          ; HID 0x6F → -
-        .word 0x00          ; HID 0x70 → -
-        .word 0x00          ; HID 0x71 → -
-        .word 0x00          ; HID 0x72 → -
-        .word 0x00          ; HID 0x73 → -
-        .word 0x00          ; HID 0x74 → -
-        .word 0x00          ; HID 0x75 → -
-        .word 0x00          ; HID 0x76 → -
-        .word 0x00          ; HID 0x77 → -
-        .word 0x00          ; HID 0x78 → -
-        .word 0x00          ; HID 0x79 → -
-        .word 0x00          ; HID 0x7A → -
-        .word 0x00          ; HID 0x7B → -
-        .word 0x00          ; HID 0x7C → -
-        .word 0x00          ; HID 0x7D → -
-        .word 0x00          ; HID 0x7E → -
-        .word 0x00          ; HID 0x7F → -
-; ---- avec Maj ----
-.org 0x0E80
-        .word 0x00          ; HID 0x00 → -
-        .word 0x00          ; HID 0x01 → -
-        .word 0x00          ; HID 0x02 → -
-        .word 0x00          ; HID 0x03 → -
-        .word 0x51          ; HID 0x04 → 'Q'
-        .word 0x42          ; HID 0x05 → 'B'
-        .word 0x43          ; HID 0x06 → 'C'
-        .word 0x44          ; HID 0x07 → 'D'
-        .word 0x45          ; HID 0x08 → 'E'
-        .word 0x46          ; HID 0x09 → 'F'
-        .word 0x47          ; HID 0x0A → 'G'
-        .word 0x48          ; HID 0x0B → 'H'
-        .word 0x49          ; HID 0x0C → 'I'
-        .word 0x4A          ; HID 0x0D → 'J'
-        .word 0x4B          ; HID 0x0E → 'K'
-        .word 0x4C          ; HID 0x0F → 'L'
-        .word 0x3F          ; HID 0x10 → '?'
-        .word 0x4E          ; HID 0x11 → 'N'
-        .word 0x4F          ; HID 0x12 → 'O'
-        .word 0x50          ; HID 0x13 → 'P'
-        .word 0x41          ; HID 0x14 → 'A'
-        .word 0x52          ; HID 0x15 → 'R'
-        .word 0x53          ; HID 0x16 → 'S'
-        .word 0x54          ; HID 0x17 → 'T'
-        .word 0x55          ; HID 0x18 → 'U'
-        .word 0x56          ; HID 0x19 → 'V'
-        .word 0x5A          ; HID 0x1A → 'Z'
-        .word 0x58          ; HID 0x1B → 'X'
-        .word 0x59          ; HID 0x1C → 'Y'
-        .word 0x57          ; HID 0x1D → 'W'
-        .word 0x31          ; HID 0x1E → '1'
-        .word 0x32          ; HID 0x1F → '2'
-        .word 0x33          ; HID 0x20 → '3'
-        .word 0x34          ; HID 0x21 → '4'
-        .word 0x35          ; HID 0x22 → '5'
-        .word 0x36          ; HID 0x23 → '6'
-        .word 0x37          ; HID 0x24 → '7'
-        .word 0x38          ; HID 0x25 → '8'
-        .word 0x39          ; HID 0x26 → '9'
-        .word 0x30          ; HID 0x27 → '0'
-        .word 0x0D          ; HID 0x28 → Entree
-        .word 0x1B          ; HID 0x29 → Echap
-        .word 0x08          ; HID 0x2A → Retour arriere
-        .word 0x09          ; HID 0x2B → Tab
-        .word 0x20          ; HID 0x2C → Espace
-        .word 0xB0          ; HID 0x2D → '°'
-        .word 0x2B          ; HID 0x2E → '+'
-        .word 0xA8          ; HID 0x2F → '¨'
-        .word 0xA3          ; HID 0x30 → '£'
-        .word 0xB5          ; HID 0x31 → 'µ'
-        .word 0xB5          ; HID 0x32 → 'µ'
-        .word 0x4D          ; HID 0x33 → 'M'
-        .word 0x25          ; HID 0x34 → '%'
-        .word 0x00          ; HID 0x35 → -
-        .word 0x2E          ; HID 0x36 → '.'
-        .word 0x2F          ; HID 0x37 → '/'
-        .word 0xA7          ; HID 0x38 → '§'
-        .word 0x00          ; HID 0x39 → -
-        .word 0x00          ; HID 0x3A → -
-        .word 0x00          ; HID 0x3B → -
-        .word 0x00          ; HID 0x3C → -
-        .word 0x00          ; HID 0x3D → -
-        .word 0x00          ; HID 0x3E → -
-        .word 0x00          ; HID 0x3F → -
-        .word 0x00          ; HID 0x40 → -
-        .word 0x00          ; HID 0x41 → -
-        .word 0x00          ; HID 0x42 → -
-        .word 0x00          ; HID 0x43 → -
-        .word 0x00          ; HID 0x44 → -
-        .word 0x00          ; HID 0x45 → -
-        .word 0x00          ; HID 0x46 → -
-        .word 0x00          ; HID 0x47 → -
-        .word 0x00          ; HID 0x48 → -
-        .word 0x00          ; HID 0x49 → -
-        .word 0x00          ; HID 0x4A → -
-        .word 0x00          ; HID 0x4B → -
-        .word 0x00          ; HID 0x4C → -
-        .word 0x00          ; HID 0x4D → -
-        .word 0x00          ; HID 0x4E → -
-        .word 0x00          ; HID 0x4F → -
-        .word 0x00          ; HID 0x50 → -
-        .word 0x00          ; HID 0x51 → -
-        .word 0x00          ; HID 0x52 → -
-        .word 0x00          ; HID 0x53 → -
-        .word 0x2F          ; HID 0x54 → '/'
-        .word 0x2A          ; HID 0x55 → '*'
-        .word 0x2D          ; HID 0x56 → '-'
-        .word 0x2B          ; HID 0x57 → '+'
-        .word 0x0D          ; HID 0x58 → Entree
-        .word 0x31          ; HID 0x59 → '1'
-        .word 0x32          ; HID 0x5A → '2'
-        .word 0x33          ; HID 0x5B → '3'
-        .word 0x34          ; HID 0x5C → '4'
-        .word 0x35          ; HID 0x5D → '5'
-        .word 0x36          ; HID 0x5E → '6'
-        .word 0x37          ; HID 0x5F → '7'
-        .word 0x38          ; HID 0x60 → '8'
-        .word 0x39          ; HID 0x61 → '9'
-        .word 0x30          ; HID 0x62 → '0'
-        .word 0x2E          ; HID 0x63 → '.'
-        .word 0x3E          ; HID 0x64 → '>'
-        .word 0x00          ; HID 0x65 → -
-        .word 0x00          ; HID 0x66 → -
-        .word 0x00          ; HID 0x67 → -
-        .word 0x00          ; HID 0x68 → -
-        .word 0x00          ; HID 0x69 → -
-        .word 0x00          ; HID 0x6A → -
-        .word 0x00          ; HID 0x6B → -
-        .word 0x00          ; HID 0x6C → -
-        .word 0x00          ; HID 0x6D → -
-        .word 0x00          ; HID 0x6E → -
-        .word 0x00          ; HID 0x6F → -
-        .word 0x00          ; HID 0x70 → -
-        .word 0x00          ; HID 0x71 → -
-        .word 0x00          ; HID 0x72 → -
-        .word 0x00          ; HID 0x73 → -
-        .word 0x00          ; HID 0x74 → -
-        .word 0x00          ; HID 0x75 → -
-        .word 0x00          ; HID 0x76 → -
-        .word 0x00          ; HID 0x77 → -
-        .word 0x00          ; HID 0x78 → -
-        .word 0x00          ; HID 0x79 → -
-        .word 0x00          ; HID 0x7A → -
-        .word 0x00          ; HID 0x7B → -
-        .word 0x00          ; HID 0x7C → -
-        .word 0x00          ; HID 0x7D → -
-        .word 0x00          ; HID 0x7E → -
-        .word 0x00          ; HID 0x7F → -
+.org 0x0F60
+rp_lp:  JAL  rl_lp
+
+rl_end2: LI   R2, BUF
+        ADD  R2, R2, R4
+        SW   R0, 0(R2)          ; 0 final
+        LI   R2, VARS
+        SW   R4, 1(R2)          ; LONGUEUR
+        CALL rl_sv              ; mémorise la ligne dans l'historique
+        ADDI R1, R0, 13
+        CALL fp_putc
+        MOV  R1, R4
+        POP  R5
+        POP  R4
+        POP  R7
+        RET
+
+rl_up2: LI   R2, RLV            ; ↑ : ligne plus ancienne
+        LW   R1, 2(R2)
+        LW   R3, 1(R2)
+        CMP  R1, R3
+        BGEU rp_lp
+        ADDI R1, R1, 1
+        J    rl_hs
+rl_dn2: LI   R2, RLV            ; ↓ : ligne plus récente (0 = ligne vide)
+        LW   R1, 2(R2)
+        TST  R1
+        BEQ  rp_lp
+        ADDI R1, R1, -1
+rl_hs:  SW   R1, 2(R2)          ; R1 = nouvelle position dans l'historique
+        CALL rl_ed              ; curseur en fin de ligne
+rl_h1:  TST  R4                 ; efface la ligne affichée (retour arrière en boucle)
+        BEQ  rl_h2
+        ADDI R4, R4, -1
+        ADDI R1, R0, 8
+        CALL fp_putc
+        J    rl_h1
+rl_h2:  MOV  R5, R0
+        LI   R2, RLV
+        LW   R1, 2(R2)
+        TST  R1
+        BEQ  rp_lp              ; position 0 : ligne vide
+        LW   R3, 0(R2)
+        SUB  R3, R3, R1
+        ADDI R2, R0, 3
+        AND  R3, R3, R2         ; (prochaine case - position) modulo 4
+        LLI  R2, 5
+        SLL  R3, R3, R2
+        LI   R2, HIST
+        ADD  R3, R3, R2         ; R3 = adresse de l'entrée
+        LW   R4, 0(R3)          ; sa longueur
+rl_h3:  CMP  R5, R4
+        BGEU rl_h4
+        ADD  R1, R3, R5
+        LW   R1, 1(R1)
+        LI   R2, BUF
+        ADD  R2, R2, R5
+        SW   R1, 0(R2)
+        ADDI R5, R5, 1
+        J    rl_h3
+rl_h4:  MOV  R5, R0
+        CALL rl_ed              ; réaffiche la ligne rappelée, curseur à la fin
+        J    rp_lp
+
+rl_esc2: CALL rl_pol            ; ESC [ lettre : flèches du terminal (un ESC seul est ignoré après 10 ms)
+        LLI  R2, 0x5B
+        CMP  R1, R2
+        BNE  rp_lp
+        CALL rl_pol
+        LLI  R2, 0x41
+        SUB  R1, R1, R2         ; A B C D E F G H → 0..7
+        LLI  R2, 8
+        CMP  R1, R2
+        BGEU rp_lp
+        LI   R2, rl_et
+        ADD  R2, R2, R1
+        LW   R1, 0(R2)
+        TST  R1
+        BEQ  rp_lp
+        JAL  rl_dp              ; même traitement qu'une touche
+rl_et:  .word 16, 14, 6, 2, 0, 5, 0, 1     ; ↑ ↓ → ← . Fin . Début
+
+; rl_sv : mémorise BUF (R4 caractères) dans la case suivante de l'historique (lignes vides ou > 31 caractères : non)
+rl_sv:  TST  R4
+        BEQ  rl_sr
+        LLI  R2, 32
+        CMP  R4, R2
+        BGEU rl_sr
+        LI   R2, RLV
+        LW   R3, 0(R2)
+        LLI  R1, 5
+        SLL  R3, R3, R1
+        LI   R1, HIST
+        ADD  R3, R3, R1         ; R3 = entrée à remplir
+        SW   R4, 0(R3)
+        MOV  R5, R0
+rl_s1:  CMP  R5, R4
+        BGEU rl_s2
+        LI   R1, BUF
+        ADD  R1, R1, R5
+        LW   R1, 0(R1)
+        ADD  R2, R3, R5
+        SW   R1, 1(R2)
+        ADDI R5, R5, 1
+        J    rl_s1
+rl_s2:  LI   R2, RLV
+        LW   R3, 0(R2)
+        ADDI R3, R3, 1
+        ADDI R1, R0, 3
+        AND  R3, R3, R1
+        SW   R3, 0(R2)          ; case suivante (modulo 4)
+        LW   R3, 1(R2)
+        ADDI R1, R0, 4
+        CMP  R3, R1
+        BGEU rl_sr
+        ADDI R3, R3, 1
+        SW   R3, 1(R2)          ; une ligne de plus en mémoire (4 au plus)
+rl_sr:  RET
+
+; rl_pol : attend un octet de l'UART au plus 10 ms → R1 = octet, ou 0xFFFF
+rl_pol: LI   R2, TIMER
+        LW   R3, 0(R2)
+        LI   R2, RLV
+        SW   R3, 3(R2)
+rl_p1:  LI   R2, UART_STATUS
+        LW   R1, 0(R2)
+        ADDI R3, R0, 1
+        AND  R1, R1, R3
+        BEQ  rl_p2
+        LW   R1, 1(R2)
+        RET
+rl_p2:  LI   R2, TIMER
+        LW   R1, 0(R2)
+        LI   R2, RLV
+        LW   R3, 3(R2)
+        SUB  R1, R1, R3
+        LLI  R2, 10
+        CMP  R1, R2
+        BLTU rl_p1
+        ADDI R1, R0, -1
+        RET
