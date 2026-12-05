@@ -147,7 +147,8 @@ def load_program(path):
     from im1asm import Asm, AsmError
     import asmpp                      # macros (LDV, BEQI, BLTUI...) : développées avant l'assemblage
     try:
-        mem = Asm(asmpp.expand(open(path, encoding='utf-8').read())).assemble()
+        from im1asm import expand_includes     # les .include d'abord : le fichier inclus peut contenir des macros
+        mem = Asm(asmpp.expand(expand_includes(open(path, encoding='utf-8').read(), os.path.dirname(os.path.abspath(path))))).assemble()
     except AsmError as e:
         raise SystemExit(f'erreur d\'assemblage : {e}')
     except OSError as e:

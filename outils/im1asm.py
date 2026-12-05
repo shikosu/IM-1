@@ -1,25 +1,60 @@
 #!/usr/bin/env python3
-"""Assembleur minimal IM-1 (ISA v1.0) — outil interne pour générer monitor_ref.hex.
+"""Assembleur minimal IM-1 (ISA v1.1) — outil interne pour générer monitor_ref.hex.
 
 Syntaxe :
   label:                    étiquette
   .org  0x0100              adresse courante
   .word 0x1234, label       mots bruts
   .string "texte\r"         1 caractère (Latin-1) par mot + 0 final
+  .include "fichier.asm"   insère le fichier à cet endroit (chemin relatif au fichier qui l'inclut ; 8 niveaux au plus)
   ; commentaire
 Instructions : ADD SUB AND OR XOR SLL SRL SRA, ADDI, LW, SW, LLI, LUI,
-  B BEQ BNE BLT BGE BLTU BGEU BGT, JAL, JALR, HALT
+  B BEQ BNE BLT BGE BLTU BGEU BGT, JAL, JALR, HALT,
+  MUL MULHU MULH DIVU REMU DIV REM (ISA v1.1, opcode 0xA, format R : OP rd, rs1, rs2)
 Pseudo : NOP MOV CMP TST NEG INC DEC LI(2 mots) J(=B) CALL(=JAL) RET JR PUSH(2) POP(2)
 """
-import re, sys, unicodedata
+import os, re, sys, unicodedata
 
 ALU = {'ADD': 0, 'SUB': 1, 'AND': 2, 'OR': 3, 'XOR': 4, 'SLL': 5, 'SRL': 6, 'SRA': 7}
+MULDIV = {'MUL': 0, 'MULHU': 1, 'MULH': 2, 'DIVU': 4, 'REMU': 5, 'DIV': 6, 'REM': 7}   # ISA v1.1 : opcode 0xA, fn
 COND = {'B': 0, 'BEQ': 1, 'BNE': 2, 'BLT': 3, 'BGE': 4, 'BLTU': 5, 'BGEU': 6, 'BGT': 7}
 SIZE2 = {'LI', 'PUSH', 'POP'}
 
 
 class AsmError(Exception):
     pass
+
+
+INCLUDE_RE = re.compile(r'^\s*\.include\s+"([^"]+)"\s*(;.*)?$', re.IGNORECASE)
+MAX_INCLUDE_DEPTH = 8
+
+
+def expand_includes(text, base_dir=None, _stack=()):
+    """Remplace chaque ligne `.include "fichier"` par le contenu du fichier (récursivement).
+    Le chemin est relatif au fichier qui contient l'include (au dossier courant pour le texte de départ).
+    À appeler AVANT asmpp.expand si le fichier inclus contient des macros."""
+    if '.include' not in text.lower():
+        return text
+    base_dir = base_dir or os.getcwd()
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        m = INCLUDE_RE.match(line)
+        if not m:
+            out.append(line)
+            continue
+        path = os.path.normpath(os.path.join(base_dir, m.group(1)))
+        if path in _stack:
+            raise AsmError(f'.include circulaire : {" -> ".join(_stack + (path,))}')
+        if len(_stack) >= MAX_INCLUDE_DEPTH:
+            raise AsmError(f'.include imbriqués sur plus de {MAX_INCLUDE_DEPTH} niveaux : {path}')
+        try:
+            sub = open(path, encoding='utf-8').read()
+        except OSError as e:
+            raise AsmError(f'.include "{m.group(1)}" : {e.strerror or e}')
+        out.append(f'; ---- debut de {os.path.basename(path)} (.include) ----')
+        out.append(expand_includes(sub, os.path.dirname(path), _stack + (path,)))
+        out.append(f'; ---- fin de {os.path.basename(path)} ----')
+    return '\n'.join(out)
 
 
 def reg(t):
@@ -54,8 +89,8 @@ def parse_string(s):
 
 
 class Asm:
-    def __init__(self, text):
-        self.lines = text.splitlines()
+    def __init__(self, text, base_dir=None):
+        self.lines = expand_includes(text, base_dir).splitlines()
         self.labels = {}
 
     def value(self, t, pc=None):
@@ -142,6 +177,8 @@ class Asm:
             return 0x6000 | cond << 9 | imm(off, 9)
         if mn in ALU:
             return [ALU[mn] | reg(o[0]) << 9 | reg(o[1]) << 6 | reg(o[2]) << 3]
+        if mn in MULDIV:
+            return [0xA000 | reg(o[0]) << 9 | reg(o[1]) << 6 | reg(o[2]) << 3 | MULDIV[mn]]
         if mn == 'ADDI':
             return [0x1000 | reg(o[0]) << 9 | reg(o[1]) << 6 | imm(self.value(o[2]), 6)]
         if mn in ('LW', 'SW'):
@@ -231,7 +268,7 @@ class Asm:
 
 if __name__ == '__main__':
     src, dst = sys.argv[1], sys.argv[2]
-    a = Asm(open(src, encoding='utf-8').read())
+    a = Asm(open(src, encoding='utf-8').read(), os.path.dirname(os.path.abspath(src)))
     a.assemble()
     open(dst, 'w', encoding='utf-8').write(a.hexfile(sys.argv[3] if len(sys.argv) > 3 else src))
     for name in sorted(a.labels, key=lambda k: a.labels[k]):

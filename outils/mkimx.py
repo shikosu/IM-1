@@ -9,11 +9,11 @@ Usage : python3 outils/mkimx.py programme.asm [sortie.imx]
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import asmpp
-from im1asm import Asm, AsmError
+from im1asm import Asm, AsmError, expand_includes
 
 
 def build(path):
-    text = asmpp.expand(open(path, encoding='utf-8').read())
+    text = asmpp.expand(expand_includes(open(path, encoding='utf-8').read(), os.path.dirname(os.path.abspath(path))))
     mem = Asm(text).assemble()
     adr = sorted(mem)
     if not adr:

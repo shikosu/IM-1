@@ -43,7 +43,7 @@ def asm_to_bytes(path):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from im1asm import Asm, AsmError
     try:
-        mem = Asm(open(path, encoding='utf-8').read()).assemble()
+        mem = Asm(open(path, encoding='utf-8').read(), os.path.dirname(os.path.abspath(path))).assemble()
     except AsmError as e:
         die(f'assemblage : {e}')
     adr = sorted(mem)

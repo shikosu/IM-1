@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""im1emu.py : émulateur de l'IM-1 (ISA v1.0) pour mettre au point le code assembleur SANS la simulation Verilog.
+"""im1emu.py : émulateur de l'IM-1 (ISA v1.1 : avec MUL/DIV, SDRAM par fenêtres de banques, mode graphique et son du
+rapport 09) pour mettre au point le code assembleur SANS la simulation Verilog.
 
 Pourquoi : la simulation Verilog complète avance à environ 30 000 cycles par seconde ; lire un secteur de la
 carte microSD y prend plusieurs secondes. Ici, la même lecture prend quelques millisecondes.
@@ -7,15 +8,51 @@ Ce n'est PAS la référence : le matériel (im1_ref.v) et ses bancs de test rest
 écrire vite ; les derniers essais se font toujours en simulation Verilog.
 
 Contenu :
-  IM1       le processeur (7 registres, drapeaux Z N C V, mémoire de 32 K mots, VRAM, entrées-sorties)
-  SDCard    une carte microSD SDHC en mode SPI (CMD0, 8, 55, ACMD41, 58, 17, 24) sur des secteurs « épars »
+  IM1       le processeur (7 registres, drapeaux Z N C V, mémoire de 32 K mots, VRAM, entrées-sorties,
+            SDRAM de 4 M mots = 8 Mo vue par deux fenêtres de 8 K mots, extension du moniteur 0x9000-0x9FFF)
+  SDCard    une carte microSD SDHC en mode SPI (CMD0, 8, 55, ACMD41, 58, 17, 18, 12, 24) sur des secteurs « épars »
+            (ou lus à la demande dans un fichier image : SDCard.from_image)
+  Vidéo     VID_MODE ([0] graphique, [1] couleur par case, [2] image 4 bits ; FB_PAGE 0xF015, fenêtre 0xE000) / VID_COLORS / VID_FRAME (0xF012-0xF014) ; attributs 0x8C00-0x8D7F (rapport 11) ; VID_FRAME suit l'horloge comme le vrai balayage
+  Son       AUD_CTRL / AUD_DATA / AUD_STAT (0xF070-0xF072) : la FIFO se vide à 15 750 Hz, comme le matériel ;
+            les échantillons joués sont gardés dans IM1.audio_out (pour les tests)
+  Carte     SD_WORD / SD_WLAST (0xF053 / 0xF055) : lecture par mots de 16 bits, la lecture de SD_WORD relance la suivante
+  Temps     sd_timing=True : SD_STATUS reste « occupé » le temps réel d'un octet SPI (33 cycles en rapide, 513 en lent ;
+            68 pour un mot SD_WORD),
+            pour mesurer si un programme tient le temps réel
   Session   pilote le moniteur comme un terminal : taper une ligne, attendre l'invite « > »
 """
 import re
 import sys
 import os
+from array import array
 
 MASK = 0xFFFF
+
+
+def muldiv(fn, a, b):
+    """MUL/DIV de l'ISA v1.1 (rapport 08 §3.5) sur deux mots de 16 bits. fn : 0 MUL, 1 MULHU, 2 MULH,
+    4 DIVU, 5 REMU, 6 DIV, 7 REM. Division par 0 : quotient FFFF, reste = dividende. Arrondi vers 0, reste du
+    signe du dividende (comme en C) : Python arrondit vers -infini, donc on divise les valeurs absolues."""
+    sa = a - 0x10000 if a & 0x8000 else a
+    sb = b - 0x10000 if b & 0x8000 else b
+    if fn == 0:
+        return (a * b) & MASK
+    if fn == 1:
+        return ((a * b) >> 16) & MASK
+    if fn == 2:
+        return ((sa * sb) >> 16) & MASK
+    if b == 0:
+        return MASK if fn in (4, 6) else a
+    if fn == 4:
+        return (a // b) & MASK
+    if fn == 5:
+        return (a % b) & MASK
+    q = abs(sa) // abs(sb)
+    if (sa < 0) != (sb < 0):
+        q = -q
+    if fn == 6:
+        return q & MASK
+    return (sa - q * sb) & MASK                                   # reste = a - q*b (signe du dividende)
 
 
 # ----------------------------------------------------------------------------------------------
@@ -24,8 +61,11 @@ MASK = 0xFFFF
 class SDCard:
     """Carte SDHC en mode SPI. `sectors` : dict {numéro de secteur (32 bits) : bytes(512)} ; absent = zéros."""
 
-    def __init__(self, sectors=None, ready_after=3):
+    def __init__(self, sectors=None, ready_after=3, image=None, gap=2):
         self.sectors = dict(sectors or {})
+        self.image = image             # fichier image ouvert (lecture à la demande des secteurs absents du dict)
+        self.gap = gap                 # CMD18 : octets 0xFF avant chaque jeton FE (latence de la carte)
+        self.stream = None             # CMD18 en cours : prochain secteur à envoyer
         self.ready_after = ready_after
         self.cs = False
         self.spi = False
@@ -40,8 +80,24 @@ class SDCard:
         self.log = []              # (type, secteur) des lectures / écritures
         self.n_cmd = 0
 
+    @classmethod
+    def from_image(cls, path, offset=0, **kw):
+        """Carte dont la partition (ou le disque entier si offset = 0) est le fichier image `path`, lu à la demande.
+        offset : premier secteur de l'image sur la carte (les secteurs avant valent 0, sauf ceux mis dans `sectors`)."""
+        c = cls(**kw)
+        c.image = open(path, 'rb')
+        c.image_off = offset
+        c.image_n = os.path.getsize(path) // 512
+        return c
+
     def sector(self, lba):
-        return self.sectors.get(lba & 0xFFFFFFFF, bytes(512))
+        lba &= 0xFFFFFFFF
+        if lba in self.sectors:
+            return self.sectors[lba]
+        if self.image is not None and 0 <= lba - self.image_off < self.image_n:
+            self.image.seek((lba - self.image_off) * 512)
+            return self.image.read(512)
+        return bytes(512)
 
     def select(self, on):
         if self.cs != on:
@@ -51,6 +107,10 @@ class SDCard:
     def exchange(self, b):
         if not self.cs:
             return 0xFF
+        if not self.out and self.stream is not None:            # CMD18 : bloc suivant
+            self.out = [0xFF] * self.gap + [0xFE] + list(self.sector(self.stream)) + [0x00, 0x00]
+            self.log.append(('r', self.stream))
+            self.stream += 1
         r = self.out.pop(0) if self.out else 0xFF
         # réception selon l'état
         if self.wmode == 1:
@@ -108,6 +168,12 @@ class SDCard:
         elif cmd == 17:
             o += [0x00, 0xFF, 0xFF, 0xFE] + list(self.sector(arg)) + [0x00, 0x00]
             self.log.append(('r', arg))
+        elif cmd == 18:                                # lecture de plusieurs blocs, jusqu'à CMD12
+            o += [0x00]
+            self.stream = arg
+        elif cmd == 12:                                # arrêt : 1 octet de bourrage, R1, puis occupée un peu
+            self.stream = None
+            o = [0xFF, 0x00, 0x00, 0x00]
         elif cmd == 24:
             o += [0x00]
             self.wmode = 1
@@ -125,10 +191,34 @@ class Halt(Exception):
     pass
 
 
+# SDRAM (rapport 08 §3.4) : 512 banques de 8 K mots = 4 M mots de 16 bits = 8 Mo. Le CPU en voit 2 à la fois :
+#   fenêtre 0 = 0xA000-0xBFFF, banque choisie par BANK0 (0xF060) ; fenêtre 1 = 0xC000-0xDFFF, banque BANK1 (0xF061).
+SDRAM_BANKS = 512
+SDRAM_BANK_WORDS = 0x2000
+SDRAM_WORDS = SDRAM_BANKS * SDRAM_BANK_WORDS
+EXT_BASE, EXT_WORDS = 0x9000, 0x1000        # extension du moniteur (rapport 08 §3.6) : exécutable, protégée en écriture
+
+
+FRAME_CYCLES = 800 * 525           # une image (balayage complet) : 420 000 cycles = 1/60 s
+VFRAME_FIRST = 800 * 480           # VID_FRAME passe à 1 à la fin de la ligne 479
+AUD_PERIOD = 1600                  # 25,2 MHz / 1 600 = 15 750 Hz
+SD_WORD_CYCLES = 68                # SD_WORD : durée d'un échange de 16 bits en vitesse rapide (à recaler sur tb_sdword_ref)
+AUD_FIRST = 8 * 50                 # le 1er échantillon est choisi ~8 périodes de BCLK après le reset
+
+
 class IM1:
-    def __init__(self, card=None, clk_hz=25200000):
+    """sdram_wait : cycles d'attente AJOUTÉS à chaque LW/SW dans une fenêtre SDRAM (0 = aussi rapide que la BSRAM).
+    La valeur par défaut (6) est une ESTIMATION du rapport 08 §3.1 (« LW dans une fenêtre : 8 à 12 cycles au lieu de 5 »),
+    à remplacer par la mesure faite sur la carte en phase M3. Elle ne change jamais les résultats, seulement la durée.
+    sdram_fill : valeur dont la SDRAM est remplie au départ. La vraie puce contient n'importe quoi à la mise sous tension :
+    un programme qui compte sur des zéros marche ici avec 0 (défaut) mais pas sur la carte ; essaie 0xA5A5 pour le débusquer."""
+
+    def __init__(self, card=None, clk_hz=25200000, sdram_wait=6, sdram_fill=0, sd_timing=False):
         self.mem = [0] * 0x8000
         self.vram = [0] * 0x0C00
+        self.fbx = [0] * 6144      # pages 1 et 2 de l'image 4 bits par pixel (fenêtre 0xE000-0xEBFF, FB_PAGE ; rapport 12)
+        self.fb_page = 0
+        self.attr = [0] * 384      # attributs de couleur par case 8x8 (0x8C00-0x8D7F, rapport 11) : octet haut = case de gauche
         self.r = [0] * 8
         self.pc = 0
         self.Z = self.N = self.C = self.V = 0
@@ -148,8 +238,29 @@ class IM1:
         self.sd_fast = 0
         self.sd_rx = 0xFF
         self.card = card
+        self.sdram = None          # créée à la première écriture (8 Mo) : la plupart des tests n'y touchent jamais
+        self.sdram_fill = sdram_fill & MASK
+        self.sdram_wait = sdram_wait
+        self.bank = [0, 1]         # BANK0, BANK1 (9 bits) ; valeurs au reset : 0 et 1
+        self.ext = [0] * EXT_WORDS
         self.history = []
         self.watch = {}            # adresse -> fonction(valeur) appelée à chaque écriture (mise au point)
+        self.sd_timing = sd_timing
+        self.sd_busy_until = 0
+        self.sd_word = 0xFFFF      # SD_WORD / SD_WLAST (lecture par mots, rapport 09)
+        # vidéo (rapport 09)
+        self.gfx_mode = 0
+        self.gfx_attr = 0          # VID_MODE bit 1 : couleur par case (rapport 11)
+        self.gfx_fb4 = 0           # VID_MODE bit 2 : image 4 bits par pixel 256 x 144 (rapport 12)
+        self.gfx_colors = 0x0F
+        # son (rapport 09) : FIFO de 1 024 mots lue toutes les AUD_PERIOD cycles (15 750 Hz)
+        self.aud_fifo = []
+        self.aud_play = self.aud_amp = self.aud_vol = 0
+        self.aud_udf = self.aud_ovf = 0
+        self.aud_half = 0          # 1 = l'octet bas du dernier mot reste à jouer
+        self.aud_word = 0
+        self.aud_next = AUD_FIRST  # cycle du prochain échantillon
+        self.audio_out = []        # (cycle, échantillon 8 bits ou None = sous-débit) quand PLAY = 1
 
     # ---- chargement ----
     def load_hex(self, path):
@@ -169,15 +280,49 @@ class IM1:
         for i, w in enumerate(words):
             self.mem[addr + i] = w & MASK
 
+    def load_ext(self, words, offset=0):
+        """Met du code dans l'extension 0x9000-0x9FFF (« préchargée » comme le moniteur ; le CPU ne peut pas y écrire)."""
+        for i, w in enumerate(words):
+            self.ext[offset + i] = w & MASK
+
+    # ---- SDRAM : accès direct pour les tests et les outils (adresse de mot sur 22 bits, 0 … 0x3FFFFF) ----
+    def _sd(self):
+        if self.sdram is None:
+            self.sdram = array('H', [self.sdram_fill]) * SDRAM_WORDS
+        return self.sdram
+
+    def sdram_get(self, a22):
+        return self.sdram[a22] if self.sdram is not None else self.sdram_fill
+
+    def sdram_set(self, a22, v):
+        self._sd()[a22] = v & MASK
+
+    def sdram_load(self, a22, words):
+        sd = self._sd()
+        for i, w in enumerate(words):
+            sd[a22 + i] = w & MASK
+
+    def sdram_dump(self, a22, n):
+        return [self.sdram_get(a22 + i) for i in range(n)]
+
     # ---- bus de données ----
     def read(self, a):
         a &= MASK
         if a < 0x8000:
             return self.mem[a]
         if 0x8000 <= a < 0x9000:
+            if 0x0C00 <= a - 0x8000 < 0x0D80:
+                return self.attr[a - 0x8C00]
             return self.vram[a - 0x8000] if a - 0x8000 < 0x0C00 else 0
+        if a < 0xA000:                                  # 0x9000-0x9FFF
+            return self.ext[a - EXT_BASE]
+        if a < 0xE000:                                  # fenêtres SDRAM
+            self.cycles += self.sdram_wait
+            return self.sdram_get((self.bank[(a >> 14) & 1] << 13) | (a & 0x1FFF))
         if (a >> 8) == 0xF0:
             return self.io_read(a & 0xFF)
+        if 0xE000 <= a < 0xEC00:                        # fenêtre sur l'image 4 bits (pages 1 et 2)
+            return self.fbx[self.fb_page * 3072 + a - 0xE000]
         return 0
 
     def write(self, a, v):
@@ -189,8 +334,17 @@ class IM1:
         elif 0x8000 <= a < 0x9000:
             if a - 0x8000 < 0x0C00:
                 self.vram[a - 0x8000] = v
+            elif a - 0x8000 < 0x0D80:
+                self.attr[a - 0x8C00] = v
+        elif a < 0xA000:
+            pass                                        # extension 0x9000-0x9FFF : protégée en écriture
+        elif a < 0xE000:                                # fenêtres SDRAM
+            self.cycles += self.sdram_wait
+            self._sd()[(self.bank[(a >> 14) & 1] << 13) | (a & 0x1FFF)] = v
         elif (a >> 8) == 0xF0:
             self.io_write(a & 0xFF, v)
+        elif 0xE000 <= a < 0xEC00:
+            self.fbx[self.fb_page * 3072 + a - 0xE000] = v
         if a in self.watch:
             self.watch[a](v)
 
@@ -203,6 +357,14 @@ class IM1:
             return self.cursor
         if r == 0x11:
             return self.cursor_ctrl
+        if r == 0x12:
+            return self.gfx_mode | (self.gfx_attr << 1) | (self.gfx_fb4 << 2)
+        if r == 0x15:
+            return self.fb_page
+        if r == 0x13:
+            return self.gfx_colors
+        if r == 0x14:
+            return self.vframe()
         if r == 0x20:
             return (self.cycles * 1000 // self.clk_hz) & MASK
         if r == 0x30:
@@ -217,7 +379,27 @@ class IM1:
         if r == 0x51:
             return self.sd_rx
         if r == 0x52:
-            return 0
+            return 1 if self.cycles < self.sd_busy_until else 0
+        if r == 0x53:                                      # SD_WORD : le dernier mot, et on lance le suivant
+            v = self.sd_word
+            if self.cycles >= self.sd_busy_until:          # (le matériel ignore la relance s'il est occupé)
+                self._sd_word_start()
+            return v
+        if r == 0x55:
+            return self.sd_word
+        if r == 0x70:
+            return (self.aud_vol << 4) | (self.aud_amp << 1) | self.aud_play
+        if r == 0x72:
+            self.audio_update()
+            v = (self.aud_udf << 15) | (self.aud_ovf << 14) | len(self.aud_fifo)
+            self.aud_udf = self.aud_ovf = 0
+            return v
+        if r == 0x60:
+            return self.bank[0]                 # BANK0
+        if r == 0x61:
+            return self.bank[1]                 # BANK1
+        if r == 0x62:
+            return 1                            # SDRAM_STAT : initialisation terminée (ici, tout de suite)
         return 0
 
     def io_write(self, r, v):
@@ -227,6 +409,10 @@ class IM1:
             self.cursor_ctrl = v & 3
         elif r == 0x30:
             self.leds = v & 0x3F
+        elif r == 0x60:
+            self.bank[0] = v & 0x1FF
+        elif r == 0x61:
+            self.bank[1] = v & 0x1FF
         elif r == 0x41:
             self.uart_tx.append(v & 0xFF)
             self.uart_busy_until = self.cycles + self.uart_byte_cycles
@@ -237,13 +423,108 @@ class IM1:
                 self.card.select(bool(self.sd_cs))
         elif r == 0x51:
             self.sd_rx = self.card.exchange(v & 0xFF) if self.card else 0xFF
+            if self.sd_timing:
+                self.sd_busy_until = self.cycles + (33 if self.sd_fast else 513)
+        elif r == 0x53:
+            if self.cycles >= self.sd_busy_until:
+                self._sd_word_start()
+        elif r == 0x12:
+            self.gfx_mode = v & 1
+            self.gfx_attr = (v >> 1) & 1
+            self.gfx_fb4 = (v >> 2) & 1
+        elif r == 0x15:
+            self.fb_page = v & 1
+        elif r == 0x13:
+            self.gfx_colors = v & 0xFF
+        elif r == 0x70:
+            self.audio_update()
+            if v & 0x80:                                   # vidage
+                self.aud_fifo.clear()
+                self.aud_half = 0
+            self.aud_play = v & 1
+            self.aud_amp = (v >> 1) & 1
+            self.aud_vol = (v >> 4) & 7
+        elif r == 0x71:
+            self.audio_update()
+            if len(self.aud_fifo) >= 1024:
+                self.aud_ovf = 1
+            else:
+                self.aud_fifo.append(v)
+
+    def _sd_word_start(self):
+        """Échange de 16 bits (2 × 0xFF) : SD_STATUS reste à 1 pendant SD_WORD_CYCLES (valeur mesurée sur le Verilog)."""
+        hi = self.card.exchange(0xFF) if self.card else 0xFF
+        lo = self.card.exchange(0xFF) if self.card else 0xFF
+        self.sd_word = (hi << 8) | lo
+        if self.sd_timing:
+            self.sd_busy_until = self.cycles + (SD_WORD_CYCLES if self.sd_fast else 2 * 513)
+
+    # ---- vidéo et son ----
+    def vframe(self):
+        """VID_FRAME : nombre de débuts de blanking vertical depuis le reset (60 par seconde)."""
+        if self.cycles < VFRAME_FIRST:
+            return 0
+        return ((self.cycles - VFRAME_FIRST) // FRAME_CYCLES + 1) & MASK
+
+    def audio_update(self):
+        """Joue les échantillons dus jusqu'au cycle actuel (même règle que im1r_audio)."""
+        while self.aud_next <= self.cycles:
+            t = self.aud_next
+            self.aud_next += AUD_PERIOD
+            if self.aud_half:
+                smp = self.aud_word & 0xFF
+                self.aud_half = 0
+            elif self.aud_play and self.aud_fifo:
+                self.aud_word = self.aud_fifo.pop(0)
+                smp = self.aud_word >> 8
+                self.aud_half = 1
+            else:
+                smp = None
+                if self.aud_play:
+                    self.aud_udf = 1
+            if self.aud_play or smp is not None:
+                self.audio_out.append((t, smp))
+            if not self.aud_play and not self.aud_half and smp is None and self.aud_next < self.cycles - AUD_PERIOD:
+                # rien à jouer pendant longtemps : on saute directement au présent
+                skip = (self.cycles - self.aud_next) // AUD_PERIOD
+                self.aud_next += skip * AUD_PERIOD
+
+    def screen_bitmap(self):
+        """Image du mode graphique : liste de 192 lignes de 256 entiers 0/1."""
+        return [[(self.vram[y * 16 + x // 16] >> (15 - x % 16)) & 1 for x in range(256)] for y in range(192)]
+
+    def fb4_word(self, w):
+        """Mot n° w (0 … 9215) de l'image 4 bits : page 0 = VRAM, pages 1 et 2 = fbx."""
+        return self.vram[w] if w < 3072 else self.fbx[w - 3072]
+
+    def screen_colors4(self):
+        """Image 4 bits par pixel (rapport 12) : 144 lignes de 256 indices de palette."""
+        return [[(self.fb4_word(y * 64 + x // 4) >> (12 - 4 * (x % 4))) & 15 for x in range(256)] for y in range(144)]
+
+    def screen_colors(self):
+        """Image du mode graphique en COULEURS (rapport 11) : 192 lignes de 256 indices de palette (0..15).
+        Avec gfx_attr = 0 : une paire fond/encre pour tout l'écran (VID_COLORS) ; avec gfx_attr = 1 : une paire par case de 8 x 8."""
+        bm = self.screen_bitmap()
+        out = []
+        for y in range(192):
+            row = []
+            for x in range(256):
+                if self.gfx_attr:
+                    c = y // 8 * 32 + x // 8
+                    w = self.attr[c // 2]
+                    at = (w & 0xFF) if c & 1 else (w >> 8)
+                else:
+                    at = self.gfx_colors
+                row.append((at & 15) if bm[y][x] else ((at >> 4) & 15))
+            out.append(row)
+        return out
 
     # ---- exécution ----
     def step(self):
         if self.halted:
             raise Halt(f'HALT à {self.pc:04X}')
         pc = self.pc
-        ir = self.mem[pc & 0x7FFF]
+        ir = self.mem[pc] if pc < 0x8000 else (self.ext[pc - EXT_BASE] if EXT_BASE <= pc < 0xA000 else self.mem[pc & 0x7FFF])
         self.history.append(pc)
         if len(self.history) > 64:
             self.history.pop(0)
@@ -348,6 +629,14 @@ class IM1:
             if rd:
                 r[rd] = npc
             self.pc = tgt
+        elif op == 10 and fn != 3:                                # ISA v1.1 : MUL, MULHU, MULH, DIVU, REMU, DIV, REM
+            a, b = r[rs1], r[rs2]
+            y = muldiv(fn, a, b)
+            if fn >= 4 and b != 0:
+                self.cycles += 17                                 # diviseur : 16 itérations + 1 cycle d'écriture
+            if rd:
+                r[rd] = y                                         # les drapeaux ne changent pas
+            self.pc = npc
         else:
             self.halted = True
             raise Halt(f'HALT/instruction réservée {ir:04X} à {pc:04X}')
