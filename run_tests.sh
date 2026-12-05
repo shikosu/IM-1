@@ -72,6 +72,9 @@ case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_tone_emu
 out=$(python3 outils/test_tone_emu.py 2>&1 | tail -1); echo "$out"   # tone.asm : note pure 492 Hz sans trou, une touche = arret
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+printf '%-21s ' test_board_programs
+out=$(python3 outils/test_board_programs_emu.py 2>&1 | tail -1); echo "$out"   # programmes de test pour la carte : muldiv.asm (et panne detectee), couleurs.asm, clavier.asm
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_im1send_sd
 out=$(python3 outils/test_im1send_sd.py 2>&1 | tail -1); echo "$out"   # im1send.py --sd : ecrit le programme sur la carte FAT32
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
