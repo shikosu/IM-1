@@ -13,7 +13,27 @@ run() {   # $1 = module de tête, $2 = fichier du banc
     echo "$out"
     case "$out" in OK*) ;; *) status=1 ;; esac
 }
+printf '%-21s ' test_muldiv_emu
+out=$(python3 outils/test_muldiv_emu.py 2>&1 | tail -1); echo "$out"   # MUL/DIV : assembleur, emulateur et 2e calcul Python ; ecrit build/md_vectors.hex pour tb_cpu_ref
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+printf '%-21s ' test_asm_include
+out=$(python3 outils/test_asm_include.py 2>&1 | tail -1); echo "$out"   # directive .include de l'assembleur : chemins relatifs, imbrication, erreurs
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+printf '%-21s ' test_sdram_emu
+out=$(python3 outils/test_sdram_emu.py 2>&1 | tail -1); echo "$out"   # SDRAM de l'emulateur : fenetres, banques, durees, extension 0x9000, copie de 1 Mo
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 run tb_cpu_ref    tb_cpu_ref.v
+run tb_gfx_ref    tb_av_ref.v          # mode graphique 256x192 : image decodee pixel par pixel, VID_FRAME (rapport 09)
+run tb_gfx_fb4_ref tb_av_ref.v         # image 4 bits par pixel 256x144 (pages 0, 1, 2) decodee pixel par pixel (rapport 12)
+run tb_gfx_attr_ref tb_av_ref.v        # mode graphique avec couleur par case 8x8 : image decodee pixel par pixel (rapport 11)
+run tb_audio_ref  tb_av_ref.v          # son : trame I2S decodee, fs 15 750 Hz, FIFO, volume, PA_EN (rapport 09)
+printf '%-21s ' test_av_prog
+out=$(python3 outils/test_av_prog.py 2>&1 | tail -1); echo "$out"   # programme graphique + son dans l'emulateur ; ecrit build/av_prog.hex
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+run tb_core_av_ref tb_av_ref.v         # le meme programme execute par le vrai CPU (im1r_core) : ecran, registres, I2S (environ 1 min)
+run tb_core_fb4_ref tb_av_ref.v        # le vrai CPU ecrit les 3 pages de l'image 4 bits (rapport 12)
+run tb_core_attr_ref tb_av_ref.v      # le vrai CPU ecrit les attributs de couleur par case (rapport 11)
+run tb_sdword_ref tb_av_ref.v          # lecture de la carte par mots (SD_WORD, SD_WLAST) contre un esclave SPI de test
 run tb_tmds_ref   tb_system_ref.v
 run tb_uart_ref   tb_system_ref.v
 run tb_video_ref  tb_system_ref.v
@@ -45,6 +65,12 @@ out=$(python3 outils/test_readline_emu.py 2>&1 | tail -1); echo "$out"   # editi
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_vi_emu
 out=$(python3 outils/test_vi_emu.py 2>&1 | tail -1); echo "$out"   # editeur vi : commandes, sauvegarde, terminal = HDMI
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+printf '%-21s ' test_play_emu
+out=$(python3 outils/test_play_emu.py 2>&1 | tail -1); echo "$out"   # lecteur video PLAY.IMX : images, cadence, course avec le balayage, son, fragmentation, touche, erreurs (ffmpeg, mtools)
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+printf '%-21s ' test_tone_emu
+out=$(python3 outils/test_tone_emu.py 2>&1 | tail -1); echo "$out"   # tone.asm : note pure 492 Hz sans trou, une touche = arret
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_im1send_sd
 out=$(python3 outils/test_im1send_sd.py 2>&1 | tail -1); echo "$out"   # im1send.py --sd : ecrit le programme sur la carte FAT32

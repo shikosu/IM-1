@@ -489,7 +489,8 @@ module tb_video_ref;
     reg  [1:0]  cctl = 2'b01;                             // visible, sans clignotement
     wire [9:0]  qr, qg, qb;
     im1r_video #(.FONT_HEX("font_ref.hex")) dut (.clk(clk), .rst_n(rst_n), .vram_addr(va), .vram_q(vq),
-        .cursor_pos(cpos), .cursor_ctrl(cctl), .tmds_r(qr), .tmds_g(qg), .tmds_b(qb));
+        .cursor_pos(cpos), .cursor_ctrl(cctl), .gfx_mode(1'b0), .gfx_colors(8'h0F), .gfx_attr(1'b0), .gfx_fb4(1'b0), .ext_addr(), .ext_q(16'h0000), .attr_addr(), .attr_q(16'h0000), .vframe(),
+        .tmds_r(qr), .tmds_g(qg), .tmds_b(qb));
 
     reg [7:0] font [0:4095];
     initial $readmemh("font_ref.hex", font);

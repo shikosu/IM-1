@@ -70,3 +70,16 @@ IO_LOC  "sd_dat0" 84;
 IO_PORT "sd_dat0" IO_TYPE=LVCMOS33 PULL_MODE=UP   BANK_VCCIO=3.3;
 IO_LOC  "sd_dat3" 81;
 IO_PORT "sd_dat3" IO_TYPE=LVCMOS33 PULL_MODE=UP   DRIVE=8 BANK_VCCIO=3.3;
+
+// ---------------- Son : ampli I2S MAX98357A de la carte (rapport 09) ----------------
+// Broches relevées dans le brochage d'un projet public pour la Tang Nano 20K (pa_en 51, hp_din 54,
+// hp_ws 55, hp_bck 56), PAS dans le schéma officiel : à confirmer au 1er essai. Si aucun son ne sort,
+// vérifier d'abord ces 4 numéros dans le schéma Sipeed (MAX98357A : BCLK, LRCLK, DIN, SD_MODE).
+IO_LOC  "hp_bck" 56;
+IO_PORT "hp_bck" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "hp_ws"  55;
+IO_PORT "hp_ws"  IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "hp_din" 54;
+IO_PORT "hp_din" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "pa_en"  51;
+IO_PORT "pa_en"  IO_TYPE=LVCMOS33 PULL_MODE=DOWN DRIVE=8 BANK_VCCIO=3.3;

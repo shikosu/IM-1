@@ -6,13 +6,14 @@
 //
 //  Contenu (dans l'ordre du fichier) :
 //    1. im1r_alu          ALU 16 bits (rapport 02 §4.1)
-//    2. im1r_cpu          CPU multicycle FETCH/DECODE/EXEC/MEM/WB/HALT (rapport 02)
+//    2. im1r_cpu          CPU multicycle FETCH/DECODE/EXEC/MEM/WB/HALT (rapport 02) + DIV
 //    3. im1r_ram          RAM 32 K mots double port (rapport 03 §2)
 //    4. im1r_vram         VRAM 80×30 double port (CPU / vidéo)
 //    5. im1r_uart         UART 8N1 115 200 bauds (phase P5)
 //   5b. im1r_sdspi        maître SPI pour la carte microSD (secteurs bruts)
 //    6. im1r_tmds_encoder encodeur TMDS 8b/10b (rapport 04 §3)
-//    7. im1r_video        timing 640×480, mode texte 80×30, police, palette, curseur
+//    7. im1r_video        timing 640×480, mode texte 80×30 OU graphique 256×192 (1 bit/pixel)
+//   7b. im1r_audio        son : FIFO 1 024 mots + émetteur I2S vers le MAX98357A (rapport 09)
 //    8. im1r_usb_phy      USB low-speed couche 1 (NRZI, bit stuffing, SYNC, EOP)
 //    9. im1r_usb_xact     USB couches 2-3 (paquets, CRC, transactions SETUP/IN/OUT)
 //   10. im1r_usb_kbd      USB couche 4 (énumération, scrutation, événements touches)
@@ -24,7 +25,9 @@
 //
 //  Spécification suivie : rapports 00 à 07 du dépôt IM-1 (ISA v1.0 validée),
 //  avec les décisions prises le 03/12/2026 :
-//    - opcode réservé (0xA–0xF) et SYS réservé (0x92xx–0x9Exx) → HALT ;
+//    - opcode réservé (0xB–0xF) et SYS réservé (0x92xx–0x9Exx) → HALT ;
+//    - ISA v1.1 (phase M2, rapport 08 §3.5) : l'opcode 0xA devient MUL/MULHU/MULH/DIVU/REMU/DIV/REM
+//      (fn = 011 reste réservé → HALT) ; ils ne modifient PAS les drapeaux ;
 //    - R1–R7 et les drapeaux Z N C V remis à 0 au reset ;
 //    - microarchitecture EXACTEMENT celle du rapport 02 (3 cycles, 5 pour LW) ;
 //    - écritures interdites en 0x0000–0x0EFF (code et tables du moniteur),
@@ -92,8 +95,25 @@ endmodule
 //    EXEC   : exécution (ALU, branchement, lancement LW/SW, HALT)
 //    MEM    : (LW seulement) la mémoire lit d_addr
 //    WB     : (LW seulement) rd ← d_rdata
+//    DIV    : (DIVU/REMU/DIV/REM seulement, diviseur ≠ 0) 16 itérations + 1 cycle d'écriture
 //    HALT   : arrêt jusqu'au reset
-//  Durée : 3 cycles par instruction, 5 pour LW.
+//  Durée : 3 cycles par instruction, 5 pour LW (si d_ready = 1 en permanence),
+//  3 pour MUL*, 20 pour une division (3 si le diviseur est nul). La division
+//  n'utilise PAS d_ready : elle a son propre état S_DIV.
+//
+//  Attente d'une mémoire lente : entrée d_ready (rapport 08 §3.2)
+//    d_ready = 1 : la mémoire a terminé (ou n'est pas lente) ; le CPU avance.
+//    d_ready = 0 : le CPU reste où il est, SANS rien changer (PC, IR, d_addr,
+//                  d_wdata, registres). Il n'est consulté que dans deux états :
+//      MEM   (après un LW) : on y reste tant que d_ready = 0 ; d_rdata doit être
+//                            valide le cycle qui SUIT le dernier cycle à 0 (WB).
+//      FETCH (après un SW) : on y reste tant que d_ready = 0, donc l'écriture
+//                            est terminée avant l'instruction suivante.
+//    Pendant le 1er cycle de MEM (LW) ou de FETCH (SW), d_re / d_we valent 1 :
+//    la mémoire lente s'en sert comme DEMANDE, et doit baisser d_ready DANS CE
+//    MÊME CYCLE (d_ready est donc une fonction combinatoire de d_re/d_we/d_addr).
+//    d_addr et d_wdata restent stables jusqu'à la fin de l'attente.
+//    Une mémoire rapide (BSRAM, VRAM, E/S) laisse d_ready = 1 : aucun cycle de plus.
 module im1r_cpu (
     input  wire        clk,
     input  wire        rst_n,       // reset asynchrone actif bas
@@ -103,11 +123,13 @@ module im1r_cpu (
     output reg  [15:0] d_wdata,     // donnée à écrire
     output reg         d_we,        // impulsion d'écriture (1 cycle)
     output reg         d_re,        // impulsion de lecture (1 cycle, pour les E/S « destructives »)
-    input  wire [15:0] d_rdata,     // donnée lue (1 cycle après d_addr)
+    input  wire [15:0] d_rdata,     // donnée lue (1 cycle après d_addr, ou après la fin de l'attente)
+    input  wire        d_ready,     // 0 = mémoire lente occupée : le CPU attend (voir l'en-tête)
     output wire        halted       // 1 quand le CPU est en HALT
 );
     localparam [2:0] S_FETCH = 3'd0, S_DECODE = 3'd1, S_EXEC = 3'd2,
-                     S_MEM   = 3'd3, S_WB     = 3'd4, S_HALT = 3'd5;
+                     S_MEM   = 3'd3, S_WB     = 3'd4, S_HALT = 3'd5,
+                     S_DIV   = 3'd6;   // division en cours (ISA v1.1, rapport 08 §3.5)
 
     reg  [2:0]  state;
     reg  [15:0] pc;
@@ -143,6 +165,39 @@ module im1r_cpu (
     im1r_alu u_alu (.a(A), .b(alu_b), .fn(alu_fn), .y(alu_y),
                     .z(az), .n(an), .c(ac), .v(av));
 
+    // ---- ISA v1.1 : multiplication et division (opcode 0xA, format R, rapport 08 §3.5) ----
+    //   fn 000 MUL   : (rs1 × rs2)[15:0]               1 cycle (EXEC)
+    //   fn 001 MULHU : (rs1 × rs2)[31:16], non signé    1 cycle
+    //   fn 010 MULH  : (rs1 × rs2)[31:16], signé        1 cycle
+    //   fn 011       : réservé → HALT
+    //   fn 1xx       : division, voir plus bas           3 cycles si diviseur = 0, sinon 20
+    // Un seul multiplieur 17×17 signé (= 1 bloc DSP 18×18) : on ajoute un 17e bit à chaque
+    // opérande, égal au bit de signe pour MULH, à 0 sinon.
+    wire               is_a    = (op == 4'hA);
+    wire               is_mul  = is_a & ~fn[2] & ~(fn[1] & fn[0]);   // fn = 000, 001, 010
+    wire               is_div  = is_a &  fn[2];
+    wire signed [16:0] mul_a   = {fn[1] & A[15], A};
+    wire signed [16:0] mul_b   = {fn[1] & B[15], B};
+    wire signed [33:0] mul_p   = mul_a * mul_b;
+    wire        [15:0] mul_y   = fn[1:0] == 2'b00 ? mul_p[15:0] : mul_p[31:16];
+
+    // Division : diviseur « restoring » bit à bit, 1 bit de quotient par cycle.
+    //   fn[1] = signé, fn[0] = on veut le reste (sinon le quotient).
+    //   On divise les valeurs absolues, puis on remet le signe (quotient : signe a ^ signe b,
+    //   reste : signe du dividende, comme en C). Diviseur nul → pas d'attente (voir EXEC).
+    reg  [15:0] dq;          // dividende qui se vide / quotient qui se remplit (pris par le bas)
+    reg  [15:0] dr;          // reste partiel
+    reg  [15:0] dd;          // diviseur (valeur absolue)
+    reg  [4:0]  dcnt;        // itérations restantes
+    reg         d_rem, d_negq, d_negr;
+    wire [16:0] dsh   = {dr, dq[15]};              // (reste, bit suivant du dividende) décalés
+    wire        dge   = (dsh >= {1'b0, dd});       // le diviseur « rentre » : bit de quotient = 1
+    wire [16:0] dsub  = dsh - {1'b0, dd};
+    wire [15:0] q_fin = d_negq ? (16'd0 - dq) : dq;
+    wire [15:0] r_fin = d_negr ? (16'd0 - dr) : dr;
+    wire [15:0] abs_a = (fn[1] & A[15]) ? (16'd0 - A) : A;
+    wire [15:0] abs_b = (fn[1] & B[15]) ? (16'd0 - B) : B;
+
     // ---- Condition de branchement (rapport 01 §5.2) ----
     reg take;
     always @(*) begin
@@ -168,12 +223,14 @@ module im1r_cpu (
             state <= S_FETCH; pc <= 16'd0; ir <= 16'd0;
             Z <= 1'b0; N <= 1'b0; C <= 1'b0; V <= 1'b0;
             d_addr <= 16'd0; d_wdata <= 16'd0; d_we <= 1'b0; d_re <= 1'b0;
+            dq <= 16'd0; dr <= 16'd0; dd <= 16'd0; dcnt <= 5'd0;
+            d_rem <= 1'b0; d_negq <= 1'b0; d_negr <= 1'b0;
             for (k = 1; k < 8; k = k + 1) rf[k] <= 16'd0;
         end else begin
             d_we <= 1'b0;                     // impulsions d'un seul cycle
             d_re <= 1'b0;
             case (state)
-            S_FETCH:  state <= S_DECODE;      // la mémoire capture i_addr = pc
+            S_FETCH:  if (d_ready) state <= S_DECODE;   // la mémoire capture i_addr = pc ; attend la fin d'un SW lent
             S_DECODE: begin
                 ir    <= i_data;
                 pc    <= pc + 16'd1;          // en EXEC, pc = adresse suivante
@@ -202,10 +259,35 @@ module im1r_cpu (
                     if (rd != 3'd0) rf[rd] <= pc;
                     pc <= alu_y;              // A (ancienne valeur) + imm6
                 end
-                default: state <= S_HALT;     // 0x9 SYS (HALT et réservés) + 0xA..0xF
+                4'hA: begin                                        // MUL / MULHU / MULH / DIV*
+                    if (is_mul) begin
+                        if (rd != 3'd0) rf[rd] <= mul_y;               // les drapeaux ne bougent pas (D5)
+                    end else if (is_div) begin
+                        if (B == 16'd0) begin                          // division par 0 : pas d'attente
+                            if (rd != 3'd0) rf[rd] <= fn[0] ? A : 16'hFFFF;   // reste = dividende, quotient = FFFF
+                        end else begin
+                            dq <= abs_a; dr <= 16'd0; dd <= abs_b; dcnt <= 5'd16;
+                            d_rem  <= fn[0];
+                            d_negq <= fn[1] & (A[15] ^ B[15]);
+                            d_negr <= fn[1] & A[15];
+                            state  <= S_DIV;
+                        end
+                    end else state <= S_HALT;                          // fn = 011 : réservé
+                end
+                default: state <= S_HALT;     // 0x9 SYS (HALT et réservés) + 0xB..0xF
                 endcase
             end
-            S_MEM: state <= S_WB;             // la mémoire lit d_addr
+            S_DIV: begin                      // 16 itérations, puis 1 cycle pour écrire rd
+                if (dcnt != 5'd0) begin
+                    dq   <= {dq[14:0], dge};
+                    dr   <= dge ? dsub[15:0] : dsh[15:0];
+                    dcnt <= dcnt - 5'd1;
+                end else begin
+                    if (rd != 3'd0) rf[rd] <= d_rem ? r_fin : q_fin;
+                    state <= S_FETCH;
+                end
+            end
+            S_MEM: if (d_ready) state <= S_WB;  // la mémoire lit d_addr ; attend la fin d'un LW lent
             S_WB: begin
                 if (rd != 3'd0) rf[rd] <= d_rdata;
                 state <= S_FETCH;
@@ -284,6 +366,69 @@ module im1r_vram (
     always @(posedge clk) begin                       // mode « normal », comme la RAM
         if (a_we && a_ok) mem[a_ix] <= a_wdata;
         else              a_q <= mem[a_ix];
+    end
+    always @(posedge clk) b_q <= mem[b_ix];
+endmodule
+
+
+// =============================================================================
+// 4bis. Mémoire d'ATTRIBUTS : couleur par case de 8 × 8 pixels (rapport 11)
+// =============================================================================
+//  Image 256 × 192 = 32 × 24 cases de 8 × 8 pixels. Une case a UN octet {fond[7:4], encre[3:0]}
+//  (le même format que l'attribut du mode texte). Deux cases par mot de 16 bits :
+//    octet HAUT = case de GAUCHE (colonne paire), octet BAS = case de DROITE (colonne impaire).
+//  Mot k = ligne de cases k/16, colonne de cases (k mod 16) × 2 et × 2 + 1  →  384 mots = 1 bloc BSRAM.
+//  Port A : CPU. Port B : contrôleur vidéo (lecture).
+module im1r_attr (
+    input  wire        clk,
+    input  wire [8:0]  a_addr,
+    input  wire [15:0] a_wdata,
+    input  wire        a_we,
+    output reg  [15:0] a_q,
+    input  wire [8:0]  b_addr,
+    output reg  [15:0] b_q
+);
+    reg [15:0] mem [0:383];
+`ifdef IM1_SIM
+    integer i;
+    initial for (i = 0; i < 384; i = i + 1) mem[i] = 16'h0000;
+`endif
+    // Adresses 384..511 : n'existent pas (le décodeur ne les envoie pas au port A ; port B replié sur 0)
+    wire [8:0] b_ix = (b_addr < 9'd384) ? b_addr : 9'd0;
+    always @(posedge clk) begin
+        if (a_we) mem[a_addr] <= a_wdata;
+        else      a_q <= mem[a_addr];
+    end
+    always @(posedge clk) b_q <= mem[b_ix];
+endmodule
+
+
+// =============================================================================
+// 4ter. Mémoire d'extension de l'image 4 bits par pixel (rapport 12)
+// =============================================================================
+//  Image 256 × 144, 4 bits par pixel = 64 mots par ligne (4 pixels par mot, pixel de gauche = bits 15:12)
+//  = 9 216 mots, en 3 « pages » de 3 072 mots (48 lignes) :
+//    page 0 = la VRAM habituelle (0x8000–0x8BFF) ; pages 1 et 2 = cette mémoire de 6 144 mots (6 blocs BSRAM).
+//  Le CPU la voit par la fenêtre 0xE000–0xEBFF (3 072 mots) ; FB_PAGE (0xF015, bit 0) choisit la page 1 (0) ou 2 (1).
+//  Port A : CPU. Port B : contrôleur vidéo (lecture), adresse 0 … 6 143 (= mot de l'image − 3 072).
+module im1r_fbx (
+    input  wire        clk,
+    input  wire [12:0] a_addr,
+    input  wire [15:0] a_wdata,
+    input  wire        a_we,
+    output reg  [15:0] a_q,
+    input  wire [12:0] b_addr,
+    output reg  [15:0] b_q
+);
+    reg [15:0] mem [0:6143];
+`ifdef IM1_SIM
+    integer i;
+    initial for (i = 0; i < 6144; i = i + 1) mem[i] = 16'h0000;
+`endif
+    wire [12:0] b_ix = (b_addr < 13'd6144) ? b_addr : 13'd0;
+    always @(posedge clk) begin
+        if (a_we) mem[a_addr] <= a_wdata;
+        else      a_q <= mem[a_addr];
     end
     always @(posedge clk) b_q <= mem[b_ix];
 endmodule
@@ -504,7 +649,17 @@ endmodule
 
 // =============================================================================
 // 7. Contrôleur vidéo : 640×480 @ 60 Hz, mode texte 80 × 30, 16 couleurs
+//    + mode graphique 256 × 192, 1 bit par pixel (rapport 09)
 // =============================================================================
+//  Mode graphique (gfx_mode = 1) : la MÊME VRAM (3 072 mots) devient une image de
+//  256 × 192 pixels = 3 072 mots de 16 bits. Ligne y = 16 mots (adresses 16y … 16y+15),
+//  bit 15 d'un mot = pixel de GAUCHE. Bit à 1 = couleur gfx_colors[3:0] (encre),
+//  bit à 0 = couleur gfx_colors[7:4] (fond, aussi utilisée pour la bordure).
+//  Chaque pixel est doublé (2 × 2 pixels d'écran) : l'image occupe x = 64…575,
+//  y = 48…431, centrée dans 640 × 480. Le curseur texte est masqué.
+//  Couleur par case (gfx_attr = 1, rapport 11) : chaque case de 8 × 8 pixels de l'image a son propre
+//  octet {fond, encre} dans la mémoire d'attributs (im1r_attr) ; gfx_colors ne sert plus que pour
+//  la bordure (fond). Avec gfx_attr = 0 le comportement est exactement celui d'avant.
 //  Timing VGA 640×480 (horloge pixel 25,2 MHz) :
 //    horizontal : 640 visibles + 16 (front porch) + 96 (synchro) + 48 (back porch) = 800
 //    vertical   : 480 visibles + 10 + 2 (synchro) + 33 = 525
@@ -525,6 +680,15 @@ module im1r_video #(
     input  wire [15:0] vram_q,
     input  wire [11:0] cursor_pos,      // registre CURSOR_POS (0..2399)
     input  wire [1:0]  cursor_ctrl,     // [0] visible, [1] clignotant
+    input  wire        gfx_mode,        // 0 = texte 80 × 30, 1 = graphique 256 × 192
+    input  wire [7:0]  gfx_colors,      // mode graphique : {fond[7:4], encre[3:0]}
+    input  wire        gfx_attr,        // mode graphique : 1 = couleur par case de 8 × 8 (mémoire d'attributs)
+    input  wire        gfx_fb4,         // mode graphique : 1 = image 256 × 144, 4 bits par pixel (rapport 12)
+    output wire [12:0] ext_addr,        // vers le port B de im1r_fbx
+    input  wire [15:0] ext_q,
+    output wire [8:0]  attr_addr,       // vers le port B de la mémoire d'attributs
+    input  wire [15:0] attr_q,
+    output reg  [15:0] vframe,          // compteur d'images : +1 au début de chaque blanking vertical (60 Hz)
     output wire [9:0]  tmds_r,          // symboles TMDS (canal 2)
     output wire [9:0]  tmds_g,          // (canal 1)
     output wire [9:0]  tmds_b           // (canal 0, porte hsync/vsync)
@@ -550,7 +714,22 @@ module im1r_video #(
     wire [3:0]  line = y[3:0];
     // index = row*80 + col = (row<<6) + (row<<4) + col (pas de multiplieur)
     wire [11:0] index = {row, 6'b0} + {2'b0, row, 4'b0} + {5'b0, col};
-    assign vram_addr = index;
+
+    // Mode graphique : coordonnées dans l'image (gx, gy en pixels d'écran depuis le coin de l'image)
+    wire [9:0]  gx = x - 10'd64;
+    wire [9:0]  gy = y - 10'd48;
+    wire        in_img = (x >= 10'd64) && (x < 10'd576) && (y >= 10'd48) && (y < 10'd432);
+    // pixel de l'image = (gx/2, gy/2) ; mot = ligne*16 + colonne/16 ; bit = colonne mod 16
+    wire [11:0] bm_addr = {gy[8:1], gx[8:5]};
+    // Image 4 bits : ligne = (y - 96) / 2 (0…143), mot = ligne × 64 + (x - 64) / 8
+    wire [9:0]  gy4  = y - 10'd96;
+    wire        in_img4 = (x >= 10'd64) && (x < 10'd576) && (y >= 10'd96) && (y < 10'd384);
+    wire [13:0] fb_a = {gy4[8:1], gx[8:3]};
+    wire [13:0] ext_a = fb_a - 14'd3072;
+    assign ext_addr  = ext_a[12:0];                      // pages 1 et 2 ; (valeur sans importance pour la page 0)
+    assign vram_addr = gfx_mode ? (gfx_fb4 ? fb_a[11:0] : bm_addr) : index;
+    // Attributs : case = (gy/16, gx/16) ; mot = ligne de cases × 16 + colonne de cases / 2 ; octet haut = case paire
+    assign attr_addr = {gy[8:4], gx[8:5]};
 
     // Curseur : comparaison faite au cycle t, puis retardée
     reg [5:0] frame;                    // compteur d'images (clignotement)
@@ -562,16 +741,27 @@ module im1r_video #(
             if (vs_prev && !vs0) frame <= frame + 6'd1;    // début de vsync
         end
     end
+    // VID_FRAME : +1 quand le balayage entre dans le blanking vertical (fin de la ligne 479).
+    // Un programme qui attend ce changement a alors 45 lignes (≈ 1,4 ms) avant le haut de l'écran.
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) vframe <= 16'd0;
+        else if (x == 10'd799 && y == 10'd479) vframe <= vframe + 16'd1;
+    end
     wire blink_on = ~cursor_ctrl[1] | frame[5];         // bit 5 : ≈ 0,53 s
-    wire cur0 = (index == cursor_pos) && (line >= 4'd14) && cursor_ctrl[0] && blink_on;
+    wire cur0 = (index == cursor_pos) && (line >= 4'd14) && cursor_ctrl[0] && blink_on && !gfx_mode;
 
     // ---------------- Étage t+1 ----------------
     reg [3:0] line_d1;
     reg [2:0] px_d1;
     reg       hs_d1, vs_d1, de_d1, cur_d1;
+    reg [3:0] bit_d1;                   // mode graphique : n° du pixel dans le mot (0 = bit 15)
+    reg       in_d1;
+    reg       ext_d1;                   // image 4 bits : le mot vient de im1r_fbx (pages 1 et 2) et non de la VRAM
     always @(posedge clk) begin
         line_d1 <= line; px_d1 <= x[2:0];
         hs_d1 <= hs0; vs_d1 <= vs0; de_d1 <= de0; cur_d1 <= cur0;
+        bit_d1 <= gx[4:1]; in_d1 <= gfx_fb4 ? in_img4 : in_img;
+        ext_d1 <= gfx_fb4 && (fb_a >= 14'd3072);
     end
 
     // Police : 256 caractères × 16 lignes × 8 bits, bit 7 = pixel de gauche
@@ -592,12 +782,26 @@ module im1r_video #(
     reg [2:0] px_d2;
     reg [7:0] attr_d2;
     reg       hs_d2, vs_d2, de_d2, cur_d2;
+    reg [15:0] word_d2;                 // mode graphique : le mot de 16 pixels
+    reg [15:0] cell_d2;                 // mode graphique : les 2 attributs (cases de gauche et de droite)
+    reg [3:0]  bit_d2;
+    reg        in_d2;
     always @(posedge clk) begin
         px_d2 <= px_d1; attr_d2 <= vram_q[15:8];
         hs_d2 <= hs_d1; vs_d2 <= vs_d1; de_d2 <= de_d1; cur_d2 <= cur_d1;
+        word_d2 <= ext_d1 ? ext_q : vram_q; cell_d2 <= attr_q; bit_d2 <= bit_d1; in_d2 <= in_d1;
     end
+    // pixels 0–7 du mot = case de gauche (octet haut), 8–15 = case de droite (octet bas)
+    wire [7:0] cell_attr = bit_d2[3] ? cell_d2[7:0] : cell_d2[15:8];
     wire       pixel_on = font_q[3'd7 - px_d2] | cur_d2;
-    wire [3:0] color    = pixel_on ? attr_d2[3:0] : attr_d2[7:4];   // texte : fond
+    wire       gpix     = in_d2 & word_d2[4'd15 - bit_d2];
+    wire [3:0] nib      = (bit_d2[1:0] == 2'd0) ? word_d2[15:12] : (bit_d2[1:0] == 2'd1) ? word_d2[11:8] :
+                          (bit_d2[1:0] == 2'd2) ? word_d2[7:4]   : word_d2[3:0];      // pixel n° (x/2) mod 4 du mot
+    wire [3:0] gcolor   = (gfx_fb4 & in_d2) ? nib :
+                          (gfx_attr & in_d2) ? (gpix ? cell_attr[3:0] : cell_attr[7:4])   // une paire par case
+                                             : (gpix ? gfx_colors[3:0]  : gfx_colors[7:4]);  // une paire pour tout l'écran (bordure : fond)
+    wire [3:0] color    = gfx_mode ? gcolor
+                                   : (pixel_on ? attr_d2[3:0] : attr_d2[7:4]);   // texte : fond
 
     // Palette CGA 16 couleurs (rapport 04 §5)
     reg [23:0] rgb;
@@ -621,6 +825,145 @@ module im1r_video #(
                                .de(de_d2), .q(tmds_g));
     im1r_tmds_encoder u_enc_b (.clk(clk), .rst_n(rst_n), .d(rgb[7:0]),   .c({vs_d2, hs_d2}),
                                .de(de_d2), .q(tmds_b));
+endmodule
+
+
+// =============================================================================
+// 7b. Son : FIFO de 1 024 mots + émetteur I2S vers le MAX98357A (rapport 09)
+// =============================================================================
+//  Échantillons : 8 bits NON signés (0x80 = silence), 2 par mot, octet HAUT joué en premier.
+//  Cadence : BCLK = 25,2 MHz / (2 × HALF) = 504 kHz ; 32 BCLK par trame (16 bits gauche +
+//            16 bits droite) → LRCLK = fs = 15 750 Hz. Le MAX98357A accepte BCLK = 32 × fs et
+//            la plage « 16 kHz » (15 750 Hz en est à −1,6 %). 15 750 / 30 = 525 échantillons
+//            par image à 30 img/s, et 15 750 / 60 = 262,5 par balayage : son et image viennent du
+//            même quartz, ils ne dérivent jamais l'un par rapport à l'autre.
+//  Format I2S (Philips) : WS change 1 BCLK avant le bit de poids fort ; DIN change sur le front
+//  descendant de BCLK, l'ampli le lit sur le front montant ; WS = 0 : voie gauche.
+//  Le même échantillon part sur les deux voies (l'ampli joue G ou (G+D)/2 selon SD_MODE).
+//
+//  BCLK et WS tournent EN PERMANENCE dès que la PLL vidéo est verrouillée (rst_clk_n) : la
+//  datasheet interdit de les arrêter tant que l'ampli est allumé. C'est PA_EN (relié à
+//  SD_MODE de l'ampli) qui allume / éteint l'ampli ; il vaut 0 au reset.
+//
+//  Registres (vus par le CPU) :
+//    AUD_CTRL  L/É : [0] PLAY (la FIFO se vide au rythme de fs), [1] AMP (= PA_EN),
+//                    [6:4] VOL = atténuation en décalage (0 = plein volume, chaque pas = ÷2),
+//                    [7] en écriture : 1 = VIDER la FIFO (pas mémorisé, se lit 0)
+//    AUD_DATA  É   : ajoute un mot = 2 échantillons (ignoré si la FIFO est pleine → drapeau)
+//    AUD_STAT  L   : [10:0] mots dans la FIFO (0 … 1024), [14] débordement, [15] sous-débit
+//                    (PLAY = 1 et FIFO vide au moment de jouer) ; [15:14] remis à 0 à la lecture
+module im1r_audio #(
+    parameter HALF = 25                 // demi-période de BCLK en cycles (25,2 MHz / 50 = 504 kHz)
+) (
+    input  wire        clk,
+    input  wire        rst_clk_n,       // horloges I2S : PLL seulement (ne s'arrêtent pas sur S1)
+    input  wire        rst_n,           // FIFO et registres : reset du CPU
+    input  wire        ctrl_we,
+    input  wire [7:0]  ctrl_wdata,
+    input  wire        data_we,
+    input  wire [15:0] data_wdata,
+    input  wire        stat_re,         // lecture de AUD_STAT : efface les drapeaux
+    output wire [7:0]  ctrl_q,
+    output wire [15:0] stat_q,
+    output reg         bclk,
+    output reg         ws,
+    output reg         din,
+    output wire        pa_en
+);
+    // ---------------- Registres de contrôle ----------------
+    reg       play, amp;
+    reg [2:0] vol;
+    assign ctrl_q = {1'b0, vol, 2'b00, amp, play};
+    assign pa_en  = amp;
+
+    // ---------------- FIFO : 1 bloc BSRAM (1 024 × 16), écriture CPU / lecture I2S ----------------
+    reg  [15:0] fmem [0:1023];
+    reg  [9:0]  wr_ptr, rd_ptr;
+    reg  [10:0] level;
+    reg  [15:0] fq;
+    always @(posedge clk) if (data_we && level != 11'd1024) fmem[wr_ptr] <= data_wdata;
+    always @(posedge clk) fq <= fmem[rd_ptr];           // lecture synchrone : 1 cycle de retard
+
+    reg         udf, ovf;
+    assign stat_q = {udf, ovf, 3'b000, level};
+
+    // ---------------- Générateur I2S (domaine rst_clk_n) ----------------
+    reg  [5:0]  div;
+    reg  [4:0]  slot;                   // période de BCLK en cours : 0-15 gauche, 16-31 droite
+    reg  [15:0] cur;                    // échantillon signé en cours d'émission
+    wire        tick = (div == HALF - 1);
+    wire        fall = tick & bclk;     // BCLK va passer de 1 à 0 : nouvelle période
+    wire [4:0]  s_nx = slot + 5'd1;
+    always @(posedge clk or negedge rst_clk_n) begin
+        if (!rst_clk_n) begin
+            div <= 6'd0; bclk <= 1'b0; slot <= 5'd31; ws <= 1'b0; din <= 1'b0;
+        end else begin
+            div <= tick ? 6'd0 : div + 6'd1;
+            if (tick) bclk <= ~bclk;
+            if (fall) begin
+                slot <= s_nx;
+                ws   <= (s_nx >= 5'd15) && (s_nx <= 5'd30);
+                din  <= (s_nx == 5'd0) ? nxt16[15] : cur[~s_nx[3:0]];   // bit 15 - (s mod 16)
+            end
+        end
+    end
+    // ev8 / ev16 : un cycle par trame, aux périodes 8 et 16 (bien avant le début de la trame suivante)
+    wire ev8  = fall && (s_nx == 5'd8);
+    wire ev16 = fall && (s_nx == 5'd16);
+
+    // ---------------- Choix de l'échantillon suivant (domaine rst_n) ----------------
+    reg  [15:0] word;                   // mot sorti de la FIFO
+    reg         half;                   // 1 = l'octet bas de « word » reste à jouer
+    reg         got;                    // 1 = « word » vient d'être sorti pour cette trame
+    reg  [1:0]  pop_st;                 // 0 rien, 1-2 : lecture de la FIFO en cours
+    reg  [7:0]  nxt8;                   // prochain échantillon, 8 bits non signé
+    wire [15:0] nxt_s = {~nxt8[7], nxt8[6:0], 8'h00};    // → signé 16 bits
+    wire [15:0] nxt16 = $signed(nxt_s) >>> vol;
+    wire        flush = ctrl_we & ctrl_wdata[7];
+    wire        pop_now = (pop_st == 2'd2);
+    wire        push = data_we && level != 11'd1024;
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            play <= 1'b0; amp <= 1'b0; vol <= 3'd0;
+            wr_ptr <= 10'd0; rd_ptr <= 10'd0; level <= 11'd0;
+            udf <= 1'b0; ovf <= 1'b0;
+            word <= 16'h8080; half <= 1'b0; got <= 1'b0; pop_st <= 2'd0; nxt8 <= 8'h80;
+        end else begin
+            if (ctrl_we) begin play <= ctrl_wdata[0]; amp <= ctrl_wdata[1]; vol <= ctrl_wdata[6:4]; end
+            if (stat_re) begin udf <= 1'b0; ovf <= 1'b0; end
+            if (data_we && level == 11'd1024) ovf <= 1'b1;
+            if (flush) begin
+                rd_ptr <= wr_ptr; level <= 11'd0; half <= 1'b0; got <= 1'b0; pop_st <= 2'd0;
+            end else begin
+                if (push) wr_ptr <= wr_ptr + 10'd1;
+                // période 8 : faut-il un nouveau mot ?
+                if (ev8) begin
+                    got <= 1'b0;
+                    if (!half && play && level != 11'd0) pop_st <= 2'd1;
+                end else if (pop_st == 2'd1) pop_st <= 2'd2;   // fq est maintenant à jour
+                else if (pop_now) begin
+                    pop_st <= 2'd0; word <= fq; got <= 1'b1; rd_ptr <= rd_ptr + 10'd1;
+                end
+                case ({push, pop_now})
+                    2'b10: level <= level + 11'd1;
+                    2'b01: level <= level - 11'd1;
+                    default: ;
+                endcase
+                // période 16 : on fixe l'échantillon de la trame suivante
+                if (ev16) begin
+                    if (half) begin nxt8 <= word[7:0]; half <= 1'b0; end
+                    else if (got) begin nxt8 <= word[15:8]; half <= 1'b1; end
+                    else begin nxt8 <= 8'h80; if (play) udf <= 1'b1; end
+                end
+            end
+        end
+    end
+
+    // l'échantillon choisi devient « cur » au début de la trame (période 0)
+    always @(posedge clk or negedge rst_clk_n)
+        if (!rst_clk_n) cur <= 16'h0000;
+        else if (fall && s_nx == 5'd0) cur <= nxt16;
 endmodule
 
 
@@ -1377,6 +1720,8 @@ endmodule
 //  Carte mémoire (rapport 03) :
 //    0x0000–0x7FFF RAM (écriture interdite en 0x0000–0x0EFF)
 //    0x8000–0x8BFF VRAM (2 400 cases utiles, 0x8960–0x8BFF inutilisé)
+//    0x8C00–0x8D7F attributs de couleur par case 8 × 8 (384 mots, rapport 11)
+//    0xE000–0xEBFF fenêtre sur les pages 1 et 2 de l'image 4 bits par pixel (rapport 12), page choisie par FB_PAGE (0xF015)
 //    0xF000–0xF0FF registres d'E/S (0xF050–0xF052 = carte microSD en SPI) ; tout le reste lit 0
 module im1r_core #(
     parameter MONITOR_HEX  = "monitor_ref.hex",
@@ -1401,37 +1746,48 @@ module im1r_core #(
     input  wire       usb_dp_i, usb_dm_i,
     output wire       usb_dp_o, usb_dm_o, usb_oe,
     output wire [9:0] tmds_r, tmds_g, tmds_b,
+    output wire       i2s_bclk, i2s_ws, i2s_din,   // vers le MAX98357A (rapport 09)
+    output wire       pa_en,                       // 1 = ampli allumé (SD_MODE)
     output wire       halted
 );
     // ======================= CPU =======================
     wire [15:0] i_addr, i_data, d_addr, d_wdata, d_rdata;
     wire        d_we, d_re;
+    // BSRAM, VRAM et E/S répondent toujours à temps : jamais d'attente (rapport 08, phase M1).
+    // La SDRAM (phase M5) baissera ce signal pendant ses accès.
+    wire        d_ready = 1'b1;
     im1r_cpu u_cpu (
         .clk(clk_pix), .rst_n(rst_pix_n),
         .i_addr(i_addr), .i_data(i_data),
         .d_addr(d_addr), .d_wdata(d_wdata), .d_we(d_we), .d_re(d_re),
-        .d_rdata(d_rdata), .halted(halted)
+        .d_rdata(d_rdata), .d_ready(d_ready), .halted(halted)
     );
 
     // ======================= Décodeur d'adresses =======================
     wire sel_ram  = (d_addr[15] == 1'b0);
     wire sel_vram = (d_addr[15:12] == 4'h8);
+    wire sel_attr = (d_addr[15:10] == 6'b100011) && (d_addr[9:0] < 10'd384);   // 0x8C00–0x8D7F (prioritaire sur la VRAM)
+    wire sel_fb   = (d_addr[15:12] == 4'hE) && (d_addr[11:0] < 12'd3072);      // 0xE000–0xEBFF
     wire sel_io   = (d_addr[15:8]  == 8'hF0);
     wire ram_we   = d_we & sel_ram & (d_addr >= 16'h0F00);   // protection 0x0000–0x0EFF
-    wire vram_we  = d_we & sel_vram;
+    wire vram_we  = d_we & sel_vram & ~sel_attr;
+    wire attr_we  = d_we & sel_attr;
+    wire fb_we    = d_we & sel_fb;
     wire io_we    = d_we & sel_io;
     wire io_re    = d_re & sel_io;
 
     // La donnée revient 1 cycle après l'adresse : on mémorise QUI a été choisi
-    reg [1:0] rsel;                       // 0 RAM, 1 VRAM, 2 E/S, 3 rien (lit 0)
+    reg [2:0] rsel;                       // 0 RAM, 1 VRAM, 2 E/S, 3 rien (lit 0), 4 attributs, 5 fenêtre image 4 bits
     always @(posedge clk_pix)
-        rsel <= sel_ram ? 2'd0 : sel_vram ? 2'd1 : sel_io ? 2'd2 : 2'd3;
+        rsel <= sel_ram ? 3'd0 : sel_attr ? 3'd4 : sel_fb ? 3'd5 : sel_vram ? 3'd1 : sel_io ? 3'd2 : 3'd3;
 
-    wire [15:0] ram_q, vram_q;
+    wire [15:0] ram_q, vram_q, attr_rd, fb_rd;
     reg  [15:0] io_q;
-    assign d_rdata = (rsel == 2'd0) ? ram_q  :
-                     (rsel == 2'd1) ? vram_q :
-                     (rsel == 2'd2) ? io_q   : 16'h0000;
+    assign d_rdata = (rsel == 3'd0) ? ram_q  :
+                     (rsel == 3'd1) ? vram_q :
+                     (rsel == 3'd2) ? io_q   :
+                     (rsel == 3'd4) ? attr_rd :
+                     (rsel == 3'd5) ? fb_rd   : 16'h0000;
 
     // ======================= Mémoires =======================
     // Les instructions sont toujours lues dans la RAM (PC replié sur 15 bits)
@@ -1447,6 +1803,21 @@ module im1r_core #(
         .clk(clk_pix),
         .a_addr(d_addr[11:0]), .a_wdata(d_wdata), .a_we(vram_we), .a_q(vram_q),
         .b_addr(vid_addr), .b_q(vid_q)
+    );
+    wire [12:0] vid_ext_addr;
+    wire [15:0] vid_ext_q;
+    reg         fb_page;                  // FB_PAGE (0xF015) : 0 = page 1 de l'image 4 bits, 1 = page 2
+    im1r_fbx u_fbx (
+        .clk(clk_pix),
+        .a_addr(fb_page ? ({1'b0, d_addr[11:0]} + 13'd3072) : {1'b0, d_addr[11:0]}), .a_wdata(d_wdata), .a_we(fb_we), .a_q(fb_rd),
+        .b_addr(vid_ext_addr), .b_q(vid_ext_q)
+    );
+    wire [8:0]  vid_attr_addr;
+    wire [15:0] vid_attr_q;
+    im1r_attr u_attr (
+        .clk(clk_pix),
+        .a_addr(d_addr[8:0]), .a_wdata(d_wdata), .a_we(attr_we), .a_q(attr_rd),
+        .b_addr(vid_attr_addr), .b_q(vid_attr_q)
     );
 
     // ======================= Clavier : passage USB → CPU =======================
@@ -1508,17 +1879,37 @@ module im1r_core #(
     wire [7:0]  uart_rdata;
     wire        uart_start = io_we & (d_addr[7:0] == 8'h41);
     wire        uart_clr   = io_re & (d_addr[7:0] == 8'h41);
-    // carte microSD : 0xF050 SD_CTRL, 0xF051 SD_DATA, 0xF052 SD_STATUS
+    // carte microSD : 0xF050 SD_CTRL, 0xF051 SD_DATA, 0xF052 SD_STATUS,
+    //                 0xF053 SD_WORD, 0xF055 SD_WLAST (lecture par mots, rapport 09)
     reg         sd_cs_r, sd_fast_r;
+    // vidéo graphique (rapport 09) : 0xF012 VID_MODE, 0xF013 VID_COLORS, 0xF014 VID_FRAME
+    reg         gfx_mode, gfx_attr, gfx_fb4;                    // VID_MODE : [0] graphique, [1] couleur par case (rapport 11), [2] image 4 bits (rapport 12)
+    reg  [7:0]  gfx_colors;
+    wire [15:0] vframe;
+    // son (rapport 09) : 0xF070 AUD_CTRL, 0xF071 AUD_DATA, 0xF072 AUD_STAT
+    wire [7:0]  aud_ctrl_q;
+    wire [15:0] aud_stat_q;
     wire        sd_busy;
     wire [7:0]  sd_rx;
-    wire        sd_start = io_we & (d_addr[7:0] == 8'h51);
+    // Lecture par MOTS (rapport 09) : un échange de 16 bits = 2 octets 0xFF envoyés, 2 octets reçus.
+    //   écrire SD_WORD (0xF053)  : lance un échange de 16 bits ;
+    //   lire   SD_WORD           : rend le dernier mot reçu (octet haut = 1er reçu) ET lance le suivant ;
+    //   lire   SD_WLAST (0xF055) : rend le dernier mot reçu, sans rien relancer ;
+    //   SD_STATUS[0] = 1 tant que l'échange (8 ou 16 bits) n'est pas fini : il faut l'attendre avant de lire.
+    // Le CPU lit un mot pendant que le suivant arrive déjà : environ 2 fois plus rapide que 2 × SD_DATA.
+    reg  [1:0]  sw_st;                    // 0 libre, 1 octet haut en cours, 2 octet bas en cours
+    reg  [15:0] sd_word;
+    wire        sw_kick  = (io_we | io_re) & (d_addr[7:0] == 8'h53);
+    wire        sw_start = (sw_st == 2'd0 && sw_kick && !sd_busy) || (sw_st == 2'd1 && !sd_busy);
+    wire        sd_start = (io_we & (d_addr[7:0] == 8'h51)) | sw_start;
+    wire [7:0]  sd_tx    = sw_start ? 8'hFF : d_wdata[7:0];
 
     always @(posedge clk_pix or negedge rst_pix_n) begin
         if (!rst_pix_n) begin
             kbd_leds <= 16'd0; cursor_pos <= 12'd0; cursor_ctrl <= 2'b00;
             timer_ms <= 16'd0; tdiv <= 32'd0; leds_reg <= 6'd0; s2_s <= 2'b00;
             sd_cs_r <= 1'b0; sd_fast_r <= 1'b0;
+            gfx_mode <= 1'b0; gfx_attr <= 1'b0; gfx_fb4 <= 1'b0; fb_page <= 1'b0; gfx_colors <= 8'h0F;          // texte ; graphique : encre blanche sur fond noir
         end else begin
             s2_s <= {s2_s[0], btn_s2};
             // compteur de millisecondes
@@ -1530,6 +1921,9 @@ module im1r_core #(
                     8'h02: kbd_leds    <= d_wdata;      // mémorisé seulement (SET_REPORT : plus tard)
                     8'h10: cursor_pos  <= d_wdata[11:0];
                     8'h11: cursor_ctrl <= d_wdata[1:0];
+                    8'h12: begin gfx_mode <= d_wdata[0]; gfx_attr <= d_wdata[1]; gfx_fb4 <= d_wdata[2]; end
+                    8'h15: fb_page <= d_wdata[0];
+                    8'h13: gfx_colors  <= d_wdata[7:0];
                     8'h30: leds_reg    <= d_wdata[5:0];
                     8'h50: begin sd_cs_r <= d_wdata[0]; sd_fast_r <= d_wdata[1]; end
                     default: ;
@@ -1546,6 +1940,10 @@ module im1r_core #(
             8'h02: io_q <= kbd_leds;
             8'h10: io_q <= {4'd0, cursor_pos};
             8'h11: io_q <= {14'd0, cursor_ctrl};
+            8'h12: io_q <= {13'd0, gfx_fb4, gfx_attr, gfx_mode};   // VID_MODE
+            8'h15: io_q <= {15'd0, fb_page};                        // FB_PAGE
+            8'h13: io_q <= {8'd0, gfx_colors};                     // VID_COLORS
+            8'h14: io_q <= vframe;                                 // VID_FRAME
             8'h20: io_q <= timer_ms;
             8'h30: io_q <= {10'd0, leds_reg};
             8'h31: io_q <= {14'd0, s2_s[1], 1'b0};                 // [0] S1 = reset, lit 0
@@ -1553,7 +1951,11 @@ module im1r_core #(
             8'h41: io_q <= {8'd0, uart_rdata};
             8'h50: io_q <= {14'd0, sd_fast_r, sd_cs_r};             // SD_CTRL
             8'h51: io_q <= {8'd0, sd_rx};                          // SD_DATA : dernier octet reçu
-            8'h52: io_q <= {15'd0, sd_busy};                       // SD_STATUS
+            8'h52: io_q <= {15'd0, sd_busy | (sw_st != 2'd0)};     // SD_STATUS
+            8'h53: io_q <= sd_word;                                // SD_WORD (la lecture relance)
+            8'h55: io_q <= sd_word;                                // SD_WLAST
+            8'h70: io_q <= {8'd0, aud_ctrl_q};                     // AUD_CTRL
+            8'h72: io_q <= aud_stat_q;                             // AUD_STAT
             default: io_q <= 16'h0000;
         endcase
     end
@@ -1592,8 +1994,23 @@ module im1r_core #(
 
     // ======================= microSD (SPI) =======================
     im1r_sdspi u_sd (
-        .clk(clk_pix), .rst_n(rst_pix_n), .start(sd_start), .tx(d_wdata[7:0]), .fast(sd_fast_r),
+        .clk(clk_pix), .rst_n(rst_pix_n), .start(sd_start), .tx(sd_tx), .fast(sd_fast_r),
         .busy(sd_busy), .rx(sd_rx), .sck(sd_sck), .mosi(sd_mosi), .miso(sd_miso));
+    // séquenceur des mots : busy passe à 1 le cycle qui suit le lancement, donc « !sd_busy » dans
+    // l'état 1 ou 2 veut dire « l'octet en cours est arrivé »
+    reg sw_wait;                          // 1 = lancé à ce cycle : sd_busy n'est pas encore monté
+    always @(posedge clk_pix or negedge rst_pix_n) begin
+        if (!rst_pix_n) begin sw_st <= 2'd0; sd_word <= 16'hFFFF; sw_wait <= 1'b0; end
+        else begin
+            sw_wait <= sw_start;
+            if (!sw_wait) case (sw_st)
+                2'd0: if (sw_start) sw_st <= 2'd1;
+                2'd1: if (!sd_busy) begin sd_word[15:8] <= sd_rx; sw_st <= 2'd2; end   // octet haut ; le bas part (sw_start)
+                2'd2: if (!sd_busy) begin sd_word[7:0]  <= sd_rx; sw_st <= 2'd0; end
+                default: sw_st <= 2'd0;
+            endcase
+        end
+    end
     assign sd_cs = sd_cs_r;
 
     // ======================= UART =======================
@@ -1608,7 +2025,19 @@ module im1r_core #(
         .clk(clk_pix), .rst_n(rst_vid_n),
         .vram_addr(vid_addr), .vram_q(vid_q),
         .cursor_pos(cursor_pos), .cursor_ctrl(cursor_ctrl),
+        .gfx_mode(gfx_mode), .gfx_colors(gfx_colors), .gfx_attr(gfx_attr), .gfx_fb4(gfx_fb4), .ext_addr(vid_ext_addr), .ext_q(vid_ext_q),
+        .attr_addr(vid_attr_addr), .attr_q(vid_attr_q), .vframe(vframe),
         .tmds_r(tmds_r), .tmds_g(tmds_g), .tmds_b(tmds_b)
+    );
+
+    // ======================= Son (I2S) =======================
+    im1r_audio u_audio (
+        .clk(clk_pix), .rst_clk_n(rst_vid_n), .rst_n(rst_pix_n),
+        .ctrl_we(io_we & (d_addr[7:0] == 8'h70)), .ctrl_wdata(d_wdata[7:0]),
+        .data_we(io_we & (d_addr[7:0] == 8'h71)), .data_wdata(d_wdata),
+        .stat_re(io_re & (d_addr[7:0] == 8'h72)),
+        .ctrl_q(aud_ctrl_q), .stat_q(aud_stat_q),
+        .bclk(i2s_bclk), .ws(i2s_ws), .din(i2s_din), .pa_en(pa_en)
     );
 
     // ======================= Hôte USB (domaine 12 MHz) =======================
@@ -1692,7 +2121,11 @@ module im1r_top #(
     inout  wire       usb_dp,           // connecteur USB-A soudé (2 × 15 kΩ vers GND)
     inout  wire       usb_dm,
     output wire       tmds_clk_p, tmds_clk_n,
-    output wire [2:0] tmds_d_p, tmds_d_n   // [0] bleu, [1] vert, [2] rouge
+    output wire [2:0] tmds_d_p, tmds_d_n,  // [0] bleu, [1] vert, [2] rouge
+    output wire       hp_bck,           // ampli MAX98357A de la carte : BCLK (broche 56)
+    output wire       hp_ws,            //   LRCLK / WS (broche 55)
+    output wire       hp_din,           //   DIN (broche 54)
+    output wire       pa_en             //   SD_MODE : 1 = ampli allumé (broche 51)
 );
     // ---------------- PLL #1 : 126 MHz ----------------
     wire clk_ser, lock1;
@@ -1787,7 +2220,8 @@ module im1r_top #(
         .btn_s2(s2), .leds(leds), .uart_tx(uart_tx), .uart_rx(uart_rx),
         .sd_sck(sd_clk), .sd_mosi(sd_cmd), .sd_cs(sd_cs), .sd_miso(sd_dat0),
         .usb_dp_i(usb_dp), .usb_dm_i(usb_dm), .usb_dp_o(dp_o), .usb_dm_o(dm_o), .usb_oe(usb_oe),
-        .tmds_r(q_r), .tmds_g(q_g), .tmds_b(q_b), .halted()
+        .tmds_r(q_r), .tmds_g(q_g), .tmds_b(q_b),
+        .i2s_bclk(hp_bck), .i2s_ws(hp_ws), .i2s_din(hp_din), .pa_en(pa_en), .halted()
     );
     assign led_n  = ~leds;
     assign sd_dat3 = ~sd_cs;                 // CS actif bas ; repos = 1 (carte non sélectionnée)
