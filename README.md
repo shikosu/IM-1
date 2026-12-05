@@ -2,13 +2,13 @@
 
 Un IM-1 **complet et testé**, pour comparer avec ta version quand tu l'auras écrite et pour faire des tests. Tout le matériel est dans **un seul fichier** : `im1_ref.v`.
 
-> ⚠️ Vérifié en simulation (Icarus Verilog), plus une synthèse et un placement-routage d'essai avec la chaîne open source (Yosys + nextpnr). **Pas encore essayé sur la carte.**
+> ⚠️ Vérifié en simulation (Icarus Verilog), plus une synthèse et un placement-routage d'essai avec la chaîne open source (Yosys + nextpnr). **Essayé sur la carte le 5 décembre 2026 : écran HDMI, microSD, mode graphique, son, film en noir et blanc avec son.** Multiplication/division, couleur par case, film en couleur et clavier USB réel : pas encore documentés sur la carte.
 
 ## Contenu du dossier
 
 | Fichier | Rôle |
 |---|---|
-| `im1_ref.v` | **IM-1 entier** : CPU, RAM, VRAM, bus, E/S, UART, vidéo HDMI texte, hôte USB clavier, sommet Tang Nano 20K |
+| `im1_ref.v` | **IM-1 entier** : CPU, RAM, VRAM, bus, E/S, UART, vidéo HDMI texte **et graphique 256 × 192**, **son I2S**, hôte USB clavier, sommet Tang Nano 20K |
 | `im1_ref.cst` | Brochage Tang Nano 20K (sommet `im1r_top`) |
 | `monitor_ref.asm` | Source du moniteur de référence (rapport 06), commentée |
 | `monitor_ref.hex` | Moniteur assemblé, chargé dans la RAM au démarrage |
@@ -16,13 +16,17 @@ Un IM-1 **complet et testé**, pour comparer avec ta version quand tu l'auras é
 | `monitor_uart.asm` / `.hex` | **Moniteur de mise en route** = moniteur de référence + console série (voir ci-dessous). Généré par `outils/mk_monitor_uart.py` |
 | `tb_cpu_ref.v` | Banc de test du CPU (tests dirigés + test aléatoire comparé à un modèle de l'ISA) |
 | `tb_system_ref.v` | Bancs de test système : TMDS, vidéo, UART, USB (faux clavier), système complet, sommet |
+| `tb_av_ref.v` | Bancs du mode graphique et du son (rapport 09) : image décodée, trame I2S décodée, CPU complet qui dessine et joue |
 | `run_tests.sh` | Lance tous les bancs |
 | `outils/im1sd.py` | **Outil Mac pour la carte microSD** : écrit / lit des secteurs bruts (voir « Carte microSD ») |
 | `outils/im1send.py` | **Outil Mac : envoie un `.asm` dans la RAM par l'UART** et le lance (voir « Envoyer un programme par le câble USB ») ; `outils/test_im1send.py` le teste |
 | `outils/fs_fragment.asm` | Le système de fichiers FAT32 du moniteur (pilote, commandes `FS LS CAT RM RUN`, API `0x15`) |
 | `outils/gen_cube.py`, `outils/cube_template.asm`, `outils/cube_mv_template.asm` | Génèrent `exemples/cube.asm` et `exemples/cube_mv.asm` (cube filaire qui tourne, voir « Exemple : le cube » et « Le cube piloté au clavier ») ; `exemples/CUBE.IMX` et `exemples/CUBE_MV.IMX` sont déjà construits |
 | `outils/mkimx.py` | Fabrique un `.IMX` à partir d'un `.asm` ; `exemples/vi.asm` = l'éditeur, `exemples/VI.IMX` = déjà construit |
+| `outils/test_muldiv_emu.py`, `outils/test_sdram_emu.py`, `outils/test_asm_include.py` | `MUL`/`DIV` (assembleur, émulateur, Python, et vecteurs relus par le banc Verilog), SDRAM de l'émulateur (fenêtres de banques, extension `0x9000`, copie de 1 Mo), directive `.include` |
 | `outils/test_fs_emu.py`, `outils/test_vi_emu.py`, `outils/test_readline_emu.py` | Tests FAT32, éditeur `vi` et édition de la ligne de commande dans l'émulateur `outils/im1emu.py` (`fsck.fat` et `mtools` vérifient la carte virtuelle) |
+| `outils/mkimv.py` | **Outil Mac : vidéo (.mp4…) → `.IMV`** (256 × 192, 1 bit ou **couleur par case de 8 × 8**, son 15 750 Hz) avec ffmpeg ; `exemples/play.asm` = le lecteur, `exemples/PLAY.IMX` = déjà construit (voir « Vidéo et son ») |
+| `outils/test_av_prog.py`, `outils/test_play_emu.py` | Registres vidéo/son (émulateur + programme pour le banc Verilog), lecteur vidéo en temps réel dans l'émulateur |
 | `outils/sd_fragment.asm` | Le code SD du moniteur (assembleur IM-1), inséré dans `monitor_uart.asm` par le générateur |
 | `outils/` | Scripts qui ont produit les moniteurs (`im1asm.py`, `gen_tables.py`, `mk_monitor_uart.py`) et la police (`mkfont.py`). Facultatifs. |
 
@@ -37,6 +41,10 @@ Résultat attendu :
 
 ```
 tb_cpu_ref       OK   : tous les tests du CPU passent
+tb_gfx_ref       OK   tb_gfx_ref : image 256x192 doublee (512x384 + bordure) decodee, 307200 pixels justes …
+tb_audio_ref     OK   tb_audio_ref : I2S 16 bits, BCLK 504 kHz, fs 15 750 Hz, … FIFO (niveau, sous-debit, debordement, vidage), PA_EN
+tb_core_av_ref   OK   tb_core_av_ref : le CPU passe en mode graphique …, joue 32 echantillons par l'I2S
+tb_sdword_ref    OK   tb_sdword_ref : SD_DATA, 40 x SD_WORD puis SD_WLAST justes ; echange de 16 bits = 66 cycles …
 tb_tmds_ref      OK   tb_tmds_ref : 20000 symboles conformes a la norme DVI, decodage correct
 tb_uart_ref      OK   tb_uart_ref : 20 octets emis et recus
 tb_video_ref     OK   tb_video_ref : image 640x480 decodee, 307200 pixels justes, 525 hsync, vsync en ligne 490
@@ -61,8 +69,8 @@ vvp tb_cpu +trace        # +trace écrit trace_cpu_ref.txt : une ligne par instr
 ## Comparer avec ta version
 
 - Tous les modules de la référence commencent par **`im1r_`** : tu peux compiler ta version et celle-ci ensemble sans conflit de noms.
-- Le CPU respecte **exactement** la microarchitecture du rapport 02 (mêmes états, mêmes ports, 3 cycles par instruction, 5 pour LW). Les chronogrammes des deux CPU doivent donc être identiques cycle par cycle.
-- Pour passer **ton** CPU dans `tb_cpu_ref.v` : remplace `im1r_cpu` par ton module et adapte les macros en tête du fichier (`DUT_STATE`, `DUT_PC`, `DUT_R(i)`, `DUT_Z`…) aux noms de tes signaux internes.
+- Le CPU respecte **exactement** la microarchitecture du rapport 02 (mêmes états, mêmes ports, 3 cycles par instruction, 5 pour LW). Les chronogrammes des deux CPU doivent donc être identiques cycle par cycle. Ajouts depuis la phase M1 (rapport 08 §3.2) : l'entrée **`d_ready`**, qui vaut 1 en permanence dans le sommet (aucun cycle de plus) et sert aux mémoires lentes à venir (SDRAM). Phase M2 : l'opcode `0xA` exécute `MUL`/`MULHU`/`MULH` (3 cycles) et `DIVU`/`REMU`/`DIV`/`REM` (20 cycles, état supplémentaire `DIV`), sans toucher aux drapeaux. Le banc compte la fin d'une instruction quand le CPU revient en `FETCH` depuis `EXEC`, `WB` **ou `DIV`** : si ton CPU n'a pas de division, ignore les sections T19 à T22 de `tb_cpu_ref.v`.
+- Pour passer **ton** CPU dans `tb_cpu_ref.v` : remplace `im1r_cpu` par ton module et adapte les macros en tête du fichier (`DUT_STATE`, `DUT_PC`, `DUT_R(i)`, `DUT_Z`…) aux noms de tes signaux internes. Le banc pilote aussi `d_ready` : sa section C (mémoire lente, zone 0xA000–0xDFFF) demande que ton CPU attende quand `d_ready = 0` ; si tu ne veux pas ce test, relie `d_ready` à 1 et laisse `slow_k = 0`.
 - `trace_cpu_ref.txt` (avec `+trace`) donne l'état après chaque instruction des tests dirigés : pratique pour un `diff` avec la trace de ton CPU.
 
 ## Mettre la référence sur la carte (Gowin EDA)
@@ -134,7 +142,7 @@ Message d'erreur **`SD erreur nnrr`** (hexa). À l'initialisation, `nn` = l'éta
 | `0005` `0006` | lecture : CMD17 refusée / jeton de données absent |
 | `0007` `0008` `0009` | écriture : CMD24 refusée / données refusées / carte occupée trop longtemps |
 
-**Registres d'E/S ajoutés** (domaine CPU) : `0xF050 SD_CTRL` (L/É : [0] carte sélectionnée, [1] vitesse rapide), `0xF051 SD_DATA` (écrire = envoyer un octet, lire = dernier octet reçu), `0xF052 SD_STATUS` (L : [0] échange en cours). Le matériel ne fait que 8 bits à la fois en SPI (mode 0) : 394 kHz pour l'initialisation, 6,3 MHz ensuite. Tout le protocole SD est en assembleur dans le moniteur (`outils/sd_fragment.asm`).
+**Registres d'E/S ajoutés** (domaine CPU) : `0xF050 SD_CTRL` (L/É : [0] carte sélectionnée, [1] vitesse rapide), `0xF051 SD_DATA` (écrire = envoyer un octet, lire = dernier octet reçu), `0xF052 SD_STATUS` (L : [0] échange en cours). Depuis le rapport 09 : `0xF053 SD_WORD` et `0xF055 SD_WLAST` (lecture par mots de 16 bits, voir « Vidéo et son »). Le matériel ne fait que 8 bits à la fois en SPI (mode 0) : 394 kHz pour l'initialisation, 6,3 MHz ensuite. Tout le protocole SD est en assembleur dans le moniteur (`outils/sd_fragment.asm`).
 
 **Broches** (`im1_ref.cst`) : `sd_clk` 83, `sd_cmd` 82 (MOSI), `sd_dat0` 84 (MISO), `sd_dat3` 81 (CS). **À confirmer au premier essai** : relevées dans le brochage d'un projet public pour cette carte, pas dans le schéma officiel. Si `i` répond `SD erreur 01FF` avec une carte bien enfoncée, c'est la première chose à revérifier.
 
@@ -273,6 +281,45 @@ En INSERTION : texte normal, Entrée, Retour arrière, Tab (jusqu'au multiple de
 
 Limites : **pas d'annulation** (`u`), pas de recherche, un seul fichier à la fois ; texte de 22 000 caractères environ (la mémoire disponible), les lignes plus longues que l'écran défilent horizontalement ; ASCII / Latin-1 seulement (un accent tapé dans le terminal UTF-8 arrive en 2 octets) ; `dd` avec un nombre ne garde que la dernière ligne dans le presse-papiers ; si le fichier est trop gros pour la mémoire l'éditeur s'ouvre en **lecture seule** (`:w` refusé) pour ne rien abîmer. Il redessine seulement les cases qui changent, et saute le dessin tant qu'une touche attend : un collage rapide dans le terminal passe sans problème.
 
+## Vidéo et son : `run play.imx badapple.imv` (rapport 09)
+
+Le détail (choix, chronogrammes, budget en cycles, format) est dans `rapports/09_video_son.md`.
+
+**Matériel ajouté** (`im1_ref.v`) : un **mode graphique 256 × 192, 1 bit par pixel**, qui réutilise la VRAM (3 072 mots = exactement l'image, aucun bloc BSRAM en plus), pixels doublés et centrés (bordure de la couleur du fond) ; un **émetteur I2S** vers l'ampli MAX98357A de la carte, avec une FIFO de 1 024 mots (1 bloc BSRAM), fs = **15 750 Hz** (25,2 MHz ÷ 1 600).
+
+| Adresse | Nom | Rôle |
+|---|---|---|
+| `0xF012` | `VID_MODE` | [0] 1 = graphique (mot k = ligne k/16, bit 15 = pixel de gauche) |
+| `0xF013` | `VID_COLORS` | [7:4] fond (et bordure), [3:0] encre ; reset `0x0F` |
+| `0xF014` | `VID_FRAME` | +1 au début de chaque blanking vertical (60 Hz) |
+| `0xF070` | `AUD_CTRL` | [0] PLAY, [1] AMP (broche PA_EN), [6:4] volume (÷2 par pas), [7] écrire 1 = vider la FIFO |
+| `0xF071` | `AUD_DATA` | écrire = 2 échantillons 8 bits non signés (`0x80` = silence), octet haut d'abord |
+| `0xF072` | `AUD_STAT` | [10:0] mots dans la FIFO, [14] débordement, [15] sous-débit (remis à 0 à la lecture) |
+| `0xF053` | `SD_WORD` | carte SD par **mots** : écrire = lancer un échange de 16 bits ; lire = le dernier mot reçu **et** lancer le suivant (attendre `SD_STATUS` = 0 avant de lire) |
+| `0xF055` | `SD_WLAST` | le dernier mot reçu, sans rien relancer |
+
+**Broches du son** (`im1_ref.cst`) : `hp_bck` 56, `hp_ws` 55, `hp_din` 54, `pa_en` 51 — relevées dans un projet public, **à confirmer** au premier essai.
+
+**Sur le Mac** (il faut ffmpeg : `brew install ffmpeg`) :
+
+```bash
+python3 outils/mkimv.py ~/Downloads/badapple.mp4 BADAPPLE.IMV --verifier
+```
+
+Bad Apple (3 min 39, 30 img/s) donne un `.IMV` de 14,4 Mo. Options : `--debut 30 --duree 10` (extrait), `--seuil 100`, `--tramage` (niveaux de gris), `--sans-son`, `--fps 15`. Copie `BADAPPLE.IMV` et `exemples/PLAY.IMX` sur la carte FAT32 avec le Finder.
+
+**Sur l'IM-1** : `run play.imx badapple.imv`. Une touche arrête. À la fin, un bilan : `badapple.imv : 6572 images, 0 en retard, 0 coupure(s) du son`. Le lecteur lit le fichier en flux (`CMD18`, par mots avec `SD_WORD`), se cale sur `VID_FRAME` (2 balayages par image à 30 img/s) et garde toujours une image de son d'avance dans la FIFO.
+
+**Premier essai, dans cet ordre** : `w f070 3` puis quelques `w f071 c040` → un petit bruit dans le haut-parleur ; `w f012 1` → l'écran devient des points (le texte vu comme une image), `w f012 0` pour revenir ; puis un extrait de 5 s ; puis le film.
+
+**Si le son est sale** : `exemples/tone.asm` joue une note pure de 492 Hz (une touche = arrêt) sans carte SD ni vidéo : `python3 outils/im1send.py exemples/tone.asm`. Note propre = broches et ampli bons, le défaut vient alors du film (carte SD, 8 bits) ; note sale = défaut dans la sortie audio. Test : `python3 outils/test_tone_emu.py`.
+
+**16 couleurs** (rapport 11) : `python3 outils/mkimv.py video.mp4 FILM.IMV --couleur-case` donne 2 couleurs par case de 8 × 8 pixels (mémoire d'attributs `0x8C00`–`0x8D7F`, `VID_MODE` bit 1). Il faut resynthétiser `im1_ref.v` et recopier `PLAY.IMX`. Tests : `tb_gfx_attr_ref`, `tb_core_attr_ref`, `outils/test_play_emu.py`.
+
+**16 couleurs par pixel** (rapport 12) : `python3 outils/mkimv.py video.mp4 FILM.IMV --couleur-pixel` : image 256 × 144, 4 bits par pixel (`VID_MODE` bit 2, fenêtre `0xE000`, `FB_PAGE` `0xF015`). 6 blocs BSRAM de plus (46/46). Tests : `tb_gfx_fb4_ref`, `tb_core_fb4_ref`.
+
+Test : `python3 outils/test_play_emu.py` (vidéo de synthèse, ≈ 1 min) ou `python3 outils/test_play_emu.py BADAPPLE.IMV` (le film entier, ≈ 6 min).
+
 ## Envoyer un programme par le câble USB : `outils/im1send.py`
 
 Sans toucher à la carte microSD : le script « tape » à ta place dans le moniteur (`e 1100`, un mot par ligne, ligne vide, `g 1100`) par l'UART du port USB-C.
@@ -305,7 +352,7 @@ Le moniteur répond `SD : CUBE.IMX ecrit (2524 octets)`. Ensuite, même après u
 ## Décisions prises (03/12/2026) et choix de la référence
 
 Validées avec toi :
-- opcodes réservés `0xA`–`0xF` et `SYS` réservés (`0x92xx`–`0x9Exx`) → **HALT** ;
+- opcodes réservés `0xB`–`0xF` et `SYS` réservés (`0x92xx`–`0x9Exx`) → **HALT** ; l'opcode `0xA` est devenu `MUL`/`DIV` le 05/12/2026 (ISA v1.1, rapport 01 §5.4) ;
 - R1–R7 et Z N C V **remis à 0** au reset ;
 - écritures interdites en **0x0000–0x0EFF** ; la zone variables 0x0F00–0x0FFF reste inscriptible ;
 - toutes les propositions des rapports 03 à 05 appliquées (registres d'E/S, palette CGA, PLL 12 MHz + passage d'horloge, séquenceur USB matériel, interface 0 / endpoint 1).
@@ -315,6 +362,7 @@ Choisis par la référence là où les rapports ne disaient rien (à toi de gard
 | Sujet | Choix |
 |---|---|
 | Lecture d'une adresse sans rien derrière (0x9000–0xEFFF, 0xF100–…, registre d'E/S inconnu) | renvoie 0 |
+| VRAM en mode graphique | la même mémoire que le texte : passer de l'un à l'autre montre l'autre contenu « vu autrement » (le lecteur efface en entrant et en sortant) |
 | VRAM 0x8C00–0x8FFF | n'existe pas (3 blocs) : écriture ignorée |
 | `KBD_LEDS`, `LEDS` | écriture comme prévu ; la lecture renvoie la valeur écrite |
 | `KBD_DATA` lu quand la FIFO est vide | renvoie 0, ne retire rien |

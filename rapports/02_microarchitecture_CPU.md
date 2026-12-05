@@ -46,7 +46,7 @@ Lectures : Harris & Harris **7.4 Multicycle Processor** (le plus proche de ce qu
                   │                                     ┌───────┐         │
                   │                                     │ FLAGS │         │
                   │                                     └───────┘         │
-                  │   Machine d'états (FETCH, DECODE, EXEC, MEM, WB, HALT)│
+                  │   Machine d'états (FETCH, DECODE, EXEC, MEM, WB, HALT, DIV)│
                   └───────────────────────────────────────────────────────┘
 ```
 
@@ -60,7 +60,8 @@ Lectures : Harris & Harris **7.4 Multicycle Processor** (le plus proche de ce qu
 | `d_addr[15:0]` | sortie | adresse de donnée, vers le port B |
 | `d_wdata[15:0]`, `d_we` | sortie | donnée à écrire et ordre d'écriture |
 | `d_re` | sortie | impulsion de lecture (utile pour les registres E/S « destructifs », comme la FIFO clavier) |
-| `d_rdata[15:0]` | entrée | donnée lue, **1 cycle après** `d_addr` |
+| `d_rdata[15:0]` | entrée | donnée lue, **1 cycle après** `d_addr` (ou après la fin de l'attente, voir `d_ready`) |
+| `d_ready` | entrée | (phase M1, rapport 08 §3.2) 0 = mémoire lente occupée : le CPU attend en `MEM` (après un LW) ou en `FETCH` (après un SW) sans rien changer. Vaut 1 en permanence pour la BSRAM, la VRAM et les E/S : aucun cycle de plus |
 | `halted` | sortie | 1 quand le CPU a exécuté `HALT` (à brancher sur une LED) |
 
 ---
@@ -101,8 +102,21 @@ Lectures : Harris & Harris **7.4 Multicycle Processor** (le plus proche de ce qu
 |---|---|---|
 | ALU, ADDI, LLI, LUI, Bcc, JAL, JALR, SW | **3** | FETCH → DECODE → EXEC |
 | LW | **5** | + MEM + WB |
+| MUL, MULHU, MULH (ISA v1.1) | **3** | le multiplieur (bloc DSP) calcule pendant EXEC |
+| DIVU, REMU, DIV, REM (ISA v1.1) | **20** (3 si diviseur = 0) | EXEC, puis l'état `DIV` : 16 itérations + 1 cycle d'écriture de `rd` |
 
 À 25,2 MHz, ça donne environ **7 à 8 millions d'instructions par seconde**. Mesuré en simulation sur la boucle de test du rapport 01 : 70 cycles pour tout le programme, dont 10 tours de boucle de 6 cycles (ADDI 3 + BNE 3).
+
+**La division (ISA v1.1) : l'état `DIV`.** Un diviseur « de lycée » pose la division à la main : un chiffre du quotient par étape. Le matériel fait pareil, **un bit par cycle** (méthode *restoring*) :
+
+```
+ à chaque cycle :  (reste, dividende) décalés d'un bit vers la gauche
+                   si reste >= diviseur :  reste = reste - diviseur ; bit de quotient = 1
+                   sinon                :  bit de quotient = 0
+ au bout de 16 cycles : le quotient est dans le registre dq, le reste dans dr
+```
+
+Pendant `EXEC`, le CPU mémorise le dividende et le diviseur (en valeur absolue pour `DIV`/`REM`, avec le signe à remettre à la fin), puis passe dans l'état `DIV` (16 cycles de calcul + 1 cycle où `rd` est écrit), puis retourne en `FETCH`. Tout le reste du CPU est figé pendant ce temps. Le diviseur a **sa propre attente** : il n'utilise pas `d_ready`, qui ne concerne que la mémoire de données. Un diviseur nul est traité tout de suite, en `EXEC` (résultat `0xFFFF`, ou le dividende pour le reste). Le multiplieur, lui, est purement combinatoire (un bloc DSP 17×17 signé) : le résultat est prêt à la fin de `EXEC`.
 
 **Pourquoi FETCH ne fait « rien » ?** Pendant FETCH, l'adresse PC est présentée à la BSRAM, qui la mémorise sur le front d'horloge suivant. La donnée sort donc pendant DECODE : c'est la latence d'un cycle de la lecture synchrone. Le même principe explique l'état MEM pour LW.
 
@@ -212,7 +226,7 @@ endmodule
 Points clés :
 - **`pc` est déjà incrémenté en DECODE**. En EXEC, `pc` vaut donc l'adresse de l'instruction suivante, ce qui colle à la définition « PC + 1 + offset » du rapport 01.
 - **`JALR` avec rd = rs1** (ex. `JALR R7, R7, 0`) : en Verilog, avec `<=`, A est lu **avant** la mise à jour de fin de cycle. Le saut utilise donc bien l'ancienne valeur. Ça marche tout seul, mais teste ce cas explicitement.
-- **Opcodes réservés (0xA–0xF)** : je te conseille de les envoyer vers HALT. Si le CPU s'égare dans des données, il s'arrête au lieu de faire n'importe quoi, et la LED HALT te le signale.
+- **Opcodes réservés (0xB–0xF, et 0xA avec fn = 011)** : je te conseille de les envoyer vers HALT. Si le CPU s'égare dans des données, il s'arrête au lieu de faire n'importe quoi, et la LED HALT te le signale.
 - **Sélection de la condition `take`** : un `case (rd)` combinatoire qui traduit la table du rapport 01 §5.2 (ex. `3'd3: take = N ^ V;` pour BLT).
 
 ---
@@ -231,6 +245,7 @@ Points clés :
 | 7 JAL | R7 | `pc` | non | — | `pc + imm12` | — |
 | 8 JALR | oui | `pc` | non | — | `A + imm6` | — |
 | 9 SYS | non | — | non | — | — | → HALT |
+| A MUL/DIV (v1.1) | oui | produit, quotient ou reste | **non** | B (registre) | — | fn = 011 → HALT ; division : état `DIV` |
 
 ---
 

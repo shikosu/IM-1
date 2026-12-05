@@ -134,7 +134,7 @@ IM-1/
 | Idée | Rapport concerné |
 |---|---|
 | Interruptions (clavier, timer) : `EI`/`DI`/`RETI` | 01 §9, 02 |
-| `MUL` sur les blocs DSP | 01 §9 |
+| ✅ `MUL`/`DIV` (fait, ISA v1.1, 05/12/2026) | 01 §5.4 |
 | CPU pipeliné (même ISA, plus rapide) | 02 §1 |
 | Contrôle microprogrammé (exercice, cours Haggège) | 02 §7 |
 | Défilement matériel | 04 §7 |

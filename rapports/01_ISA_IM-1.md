@@ -1,6 +1,6 @@
 # IM-1 — Rapport 01 : jeu d'instructions (ISA) 16 bits
 
-> **Statut : ✅ VALIDÉE — v1.0 (30/11/2026).** Les choix du §11 sont figés. **Ne modifie plus les formats ni les opcodes existants** : ça obligerait à tout reprendre (décodeur, programmes assemblés à la main…). Pour ajouter des instructions, utilise les opcodes réservés (§9).
+> **Statut : ✅ VALIDÉE — v1.0 (30/11/2026) ; v1.1 (05/12/2026) : ajout de `MUL`/`DIV` (§5.4).** Les choix du §11 sont figés. **Ne modifie plus les formats ni les opcodes existants** : ça obligerait à tout reprendre (décodeur, programmes assemblés à la main…). Pour ajouter des instructions, utilise les opcodes réservés (§9).
 
 ---
 
@@ -99,7 +99,8 @@ Remarque importante pour le matériel : pour **SW** et **LUI**, le champ [11:9] 
 | `0x7` | `JAL imm12` | J | R7 ← PC + 1 ; PC ← PC + 1 + sext(imm12) | — |
 | `0x8` | `JALR rd, rs1, imm6` | I | rd ← PC + 1 ; PC ← rs1 + sext(imm6) | — |
 | `0x9` | `SYS` (voir §5.3) | — | contrôle du processeur | — |
-| `0xA`–`0xF` | *réservés* | | voir §9 | |
+| `0xA` | `MUL`/`DIV` (voir §5.4, ISA v1.1) | R | rd ← produit, quotient ou reste de rs1 et rs2 | — |
+| `0xB`–`0xF` | *réservés* | | voir §9 | |
 
 *sext(x)* : extension de signe. On recopie le bit de poids fort de x vers la gauche jusqu'à 16 bits. Exemple : imm6 = `111111` → sext = 0xFFFF = −1.
 
@@ -149,6 +150,42 @@ Sous-fonction dans les bits [11:9], le reste à 0.
 | `0x9200`–`0x9E00` | *réservés* | futurs `EI`/`DI`/`RETI` (interruptions) |
 
 Remarque : le mot `0x0000` = `ADD R0, R0, R0` ne fait rien. C'est un **NOP** naturel.
+
+### 5.4 Multiplication et division (opcode `0xA`) — ISA v1.1 (phase M2, 05/12/2026)
+
+L'opcode `0xA`, réservé en v1.0, devient **`MUL`/`DIV`**. Un seul opcode, **format R** : le champ `fn` choisit l'opération. Les programmes v1.0 ne changent pas : aucun n'utilisait `0xA` (qui arrêtait le CPU).
+
+```
+ 15      12 11    9 8     6 5     3 2    0
+┌─────────┬───────┬───────┬───────┬───────┐
+│  1010   │  rd   │  rs1  │  rs2  │  fn   │     OP rd, rs1, rs2
+└─────────┴───────┴───────┴───────┴───────┘
+```
+
+| fn | Mnémonique | rd reçoit | Durée totale |
+|---|---|---|---|
+| `000` | `MUL`   | (rs1 × rs2)[15:0] : le même résultat, signé ou non | 3 cycles |
+| `001` | `MULHU` | (rs1 × rs2)[31:16], opérandes **non signés** | 3 cycles |
+| `010` | `MULH`  | (rs1 × rs2)[31:16], opérandes **signés** | 3 cycles |
+| `011` | *réservé* | → HALT | 3 cycles |
+| `100` | `DIVU`  | quotient non signé | **20 cycles** |
+| `101` | `REMU`  | reste non signé | 20 cycles |
+| `110` | `DIV`   | quotient signé, **arrondi vers 0** (comme en C) | 20 cycles |
+| `111` | `REM`   | reste signé, **signe du dividende** (comme en C) | 20 cycles |
+
+Dans `fn` d'une division : le bit 1 dit « signé », le bit 0 dit « je veux le reste ».
+
+**Règles à retenir**
+- **Les drapeaux Z N C V ne changent pas** (décision D5). Fais un `CMP` ou un `TST` après si tu en as besoin.
+- **Division par 0** (jamais d'erreur, jamais de blocage, convention RISC-V) : quotient = `0xFFFF`, reste = dividende. Et la durée n'est que de 3 cycles.
+- **−32768 ÷ −1** : quotient = −32768 (`0x8000`), reste = 0 (le vrai résultat, +32768, ne tient pas sur 16 bits).
+- `DIV` et `REM` vérifient toujours : `a = (a DIV b) × b + (a REM b)`. Exemple : −9 ÷ 2 → quotient −4, reste −1.
+- **Produit sur 32 bits** : `MUL rd1, a, b` donne le mot bas, `MULHU rd2, a, b` (ou `MULH`) le mot haut.
+- Comme toujours : si `rd` = R0, le résultat est jeté ; `rd` peut être égal à `rs1` ou `rs2`.
+
+**Encodages vérifiés** : `MUL R1, R2, R3` = **`0xA298`** · `DIV R4, R1, R2` = `0xA856` · `REMU R5, R5, R6` = `0xAB75`.
+
+**Pourquoi 20 cycles ?** Le diviseur fait **un bit de quotient par cycle** : 16 cycles de calcul, plus 1 cycle pour écrire `rd`, en plus des 3 cycles habituels (voir rapport 02 §3, état `DIV`). Le multiplieur est un bloc DSP 18×18 du FPGA : il calcule pendant `EXEC`, donc aucune attente.
 
 ---
 
@@ -212,7 +249,7 @@ Lecture : Patterson & Hennessy 2.8 (*Supporting Procedures*), même idée en RIS
 
 | Opcode réservé | Idée |
 |---|---|
-| `0xA` | `MUL` / `MULH` avec un bloc DSP 18×18 du FPGA |
+| `0xA` | ✅ **fait (ISA v1.1, §5.4)** : `MUL`, `MULH`, `MULHU`, `DIV`, `DIVU`, `REM`, `REMU` |
 | `0xB` | accès octet (`LB`/`SB`), si tu passes un jour à l'adressage octet |
 | `0xC` | interruptions : `EI`, `DI`, `RETI`, registre EPC |
 | `0xD`–`0xF` | libres |
