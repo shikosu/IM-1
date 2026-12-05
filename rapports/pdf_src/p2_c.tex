@@ -1,0 +1,187 @@
+% ============================================================ CHAPITRE 16
+\chapter{Lire un film avec le son}
+\section{Pourquoi on ne lit pas le \code{.mp4} directement}
+Un fichier \code{.mp4} est compressé en H.264 : le décoder demande des calculs bien trop lourds pour un processeur à 8 millions d'instructions par seconde. La conversion est donc faite \textbf{sur le Mac}, une seule fois, avec l'outil \code{outils/mkimv.py} et le logiciel ffmpeg. Elle produit un fichier \code{.IMV} que l'IM-1 sait lire presque sans calcul : il suffit de recopier des mots dans la mémoire d'écran et dans la FIFO du son.
+
+\begin{analogie}[Analogie : le flip-book]
+Un film en \code{.IMV} ressemble à un flip-book. Au lieu de redessiner chaque page en entier, on note seulement ce qui change d'une page à la suivante. Si seule la main du personnage bouge, la page n'est que quelques mots.
+\end{analogie}
+
+\section{La conversion en cinq étapes}
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=3.5mm,every node/.style={font=\sffamily\scriptsize},scale=1.12,transform shape]
+ \node[bx=imblue,text width=22mm] (a) {1.\ cadence\\{\fontsize{5.5}{6}\selectfont\mdseries 30 images par seconde}};
+ \node[bx=imgreen,text width=22mm,right=of a] (b) {2.\ taille\\{\fontsize{5.5}{6}\selectfont\mdseries tient dans 256\,$\times$\,192, bandes noires}};
+ \node[bx=imorange,text width=22mm,right=of b] (c) {3.\ couleurs\\{\fontsize{5.5}{6}\selectfont\mdseries gris (ou paire par case)}};
+ \node[bx=imviolet,text width=22mm,right=of c] (d) {4.\ 1 bit\\{\fontsize{5.5}{6}\selectfont\mdseries seuil ou tramage de Bayer}};
+ \node[bx=imblue,text width=22mm,right=of d] (e) {5.\ jetons\\{\fontsize{5.5}{6}\selectfont\mdseries seulement ce qui change}};
+ \draw[ar](a)--(b);\draw[ar](b)--(c);\draw[ar](c)--(d);\draw[ar](d)--(e);
+\end{tikzpicture}
+\caption{De la vidéo du Mac au fichier \code{.IMV}.}
+\end{figure}
+
+\begin{table}[H]\centering\small
+\begin{tabularx}{\linewidth}{@{}lYY@{}}
+\toprule
+ & \textbf{Source} (\code{.mp4}) & \textbf{Ce que l'IM-1 affiche}\\
+\midrule
+Taille & 640\,$\times$\,360 (16:9) & 256\,$\times$\,192 (4:3) : réduit à 256\,$\times$\,144, avec 24 lignes noires en haut et en bas\\
+Couleurs & 16 millions & 2 par écran, ou 2 par case de 8\,$\times$\,8 (chapitre 14)\\
+Cadence & 30 images par seconde & 30 images par seconde : exactement 2 balayages d'écran par image\\
+Son & AAC stéréo 44,1 kHz & 8 bits mono, 15\,750 Hz\\
+Codage & H.264 & jetons maison (voir plus bas)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Du gris au noir et blanc.} Réduire chaque point à une seule couleur est l'étape délicate. Trois méthodes sont possibles : le \emph{seuil} (tout ce qui est plus clair que 128 devient blanc, silhouettes dures), la \emph{diffusion d'erreur} (fin, mais le bruit change à chaque image, donc tout est à réécrire) et le \emph{tramage de Bayer} (les gris deviennent des motifs de points \emph{fixes}). Le tramage de Bayer est préférable pour un fond gris, car un gris uniforme donne toujours le même motif et il n'y a rien à réécrire d'une image à l'autre.
+
+\section{Le format \code{.IMV}}
+Tous les nombres sont des mots de 16 bits, octet haut d'abord (comme les \code{.IMX} et les secteurs de la carte).
+
+\textbf{L'en-tête} occupe le premier secteur (256 mots) : signature \code{'IM' 'V1'}, largeur, hauteur, images par seconde, fréquence du son (15\,750), nombre d'images, puis des drapeaux (bit 0 : il y a du son ; bit 1 : couleur par case) et la couleur du fond et de l'encre.
+
+\textbf{Chaque image} est un enregistrement : le nombre $n$ de mots de son, ces $n$ mots, puis les jetons de l'image, terminés par \code{0x0000}.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Jeton} & \textbf{Bits} & \textbf{Effet}\\
+\midrule
+SAUTE $n$ & \code{00nn nnnn nnnn nnnn} & les $n$ mots suivants de l'écran ne changent pas\\
+COPIE $n$ & \code{01nn nnnn nnnn nnnn} & les $n$ mots qui suivent dans le fichier vont à l'écran\\
+REMPLIT $n$ & \code{10nn nnnn nnnn nnnn} & le mot qui suit est écrit $n$ fois\\
+fin d'image & \code{0x0000} & le reste de l'écran ne change pas\\
+fin du fichier & \code{0xC000} & après la dernière image\\
+\bottomrule
+\end{tabular}
+\end{table}
+Exemple : si seule la ligne 10 de l'image change, avec 4 mots modifiés au milieu, l'enregistrement est \code{SAUTE 166, COPIE 4, w1, w2, w3, w4, 0x0000} : 7 mots au lieu de 3\,072. C'est l'idée des vieux formats d'animation FLI/FLC. Pour Bad Apple, la moyenne est de 1\,670 octets par image au lieu de 6\,144.
+
+\textbf{Le son est avancé d'une image.} Si l'enregistrement $k$ contenait le son de l'image $k$, la FIFO serait vide au moment où l'image $k$ commence : le temps de lire ce son sur la carte, l'ampli manquerait d'échantillons. L'encodeur place donc dans l'enregistrement $k$ le son de l'image $k+1$. Quand l'image $k$ s'affiche, le son de la suivante est déjà dans la FIFO, qui ne déborde jamais (entre 263 et 788 mots sur 1\,024).
+
+\textbf{En couleur par case}, chaque enregistrement contient en plus les jetons des 384 mots d'attributs, \emph{avant} ceux de l'image. Ils sont ainsi en place avant que le balayage atteigne les lignes qui changent : jamais de case à moitié colorée. Un fichier sans le bit 1 est lu exactement comme avant.
+
+\section{Lire la carte vite : \code{CMD18} et \code{SD\_WORD}}
+Le lecteur n'utilise pas l'API de fichiers du moniteur (qui charge un fichier entier en RAM, trop gros ici). Il demande seulement où commence le fichier, parcourt lui-même la FAT pour le découper en morceaux contigus, puis lit chaque morceau d'un seul trait avec la commande \code{CMD18} (« lire plusieurs secteurs ») : la carte envoie les secteurs à la suite, sans commande ni attente entre deux secteurs.
+
+Avec le registre \code{SD\_DATA} d'avant, le processeur lançait chaque échange, attendait environ 33 cycles, lisait et recommençait : environ 135 cycles par mot, dont la moitié à attendre. Le nouveau registre \code{SD\_WORD} (adresse \code{0xF053}) confie cela à un petit séquenceur : \textbf{lire un mot relance aussitôt l'échange du suivant}. Pendant que le processeur range le mot dans la VRAM, les 16 bits suivants arrivent déjà. Un échange de 16 bits dure 66 cycles, limité par le SPI à 6,3\,MHz ; avec le rangement du mot, un mot coûte 70 à 80 cycles. Pour les deux octets de CRC en fin de secteur, \code{SD\_WLAST} (\code{0xF055}) rend le dernier mot reçu sans rien relancer.
+
+\begin{analogie}[Analogie : le serveur du restaurant]
+Avant, le client allait chercher chaque assiette à la cuisine. Maintenant, un serveur lui en apporte une nouvelle dès qu'il prend la précédente : il mange pendant que la suivante arrive.
+\end{analogie}
+
+\section{Le budget temps et la course avec le balayage}
+À 30 images par seconde, une image dure $1/30\ \text{s} = 840\,000$ cycles. Même la pire image de Bad Apple (4\,608 octets, 2\,304 mots) tient largement : environ 200\,000 cycles pour l'image et 24\,000 pour le son, soit environ 27\,\% du temps. En moyenne, le processeur travaille 10\,\% du temps et attend le reste.
+
+Mais il y a un piège. On n'a \textbf{qu'une seule image en mémoire} (un deuxième tampon coûterait 3 blocs de plus). Le processeur dessine donc \emph{pendant} que l'écran s'affiche, et il doit toujours rester en avance sur le faisceau : si le balayage atteint une ligne avant qu'elle soit réécrite, on voit une moitié d'ancienne image pendant 1/60\,s.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[x=0.84cm,y=-0.017cm]
+ \fill[lgray] (0,0) rectangle (2.9,192);
+ \node[lab,rotate=90] at (1.45,96) {2,9 ms de marge};
+ \draw[->,line width=0.5pt] (0,0)--(17.2,0) node[right,lab]{temps (ms)};
+ \draw[->,line width=0.5pt] (0,0)--(0,208) node[below,lab]{ligne de l'image};
+ \foreach \t in {0,2,...,16}{\draw (\t,0)--(\t,-3) node[above,lab]{\t};}
+ \foreach \r in {0,96,192}{\draw (0,\r)--(-0.1,\r) node[left,lab]{\r};}
+ \draw[imorange,line width=1.2pt] (2.9,0)--(15.1,192);
+ \draw[imblue,line width=1.2pt] (0,0)--(8.2,192);
+ \draw[imblue,line width=1.2pt] (9.4,22)--(10.2,22); \node[lab,anchor=west,text=imblue] at (10.4,22) {écriture (pire image : 8,2 ms)};
+ \draw[imorange,line width=1.2pt] (9.4,48)--(10.2,48); \node[lab,anchor=west,text=imorange] at (10.4,48) {le faisceau atteint la ligne};
+\end{tikzpicture}
+\caption{Pour chaque ligne de l'image, l'écriture (en bleu) doit arriver avant le faisceau (en orange). La zone grise est la marge de départ.}
+\end{figure}
+
+Le lecteur se cale sur \code{VID\_FRAME} (le début du blanking vertical) et commence à écrire la ligne 0 de l'image avec 2,9\,ms d'avance. Il avance en moyenne plus vite que le balayage (pire image : environ 40\,µs par ligne d'image contre 63,5\,µs pour le faisceau), donc il ne se fait jamais rattraper. L'émulateur vérifie cette règle \emph{mot par mot} : toute écriture d'image doit précéder le passage du balayage sur sa ligne.
+
+\section{Ce qui a été mesuré}
+\begin{table}[H]\centering\small
+\begin{tabularx}{\linewidth}{@{}l Y Y@{}}
+\toprule
+\textbf{Film (émulateur, cycle par cycle)} & \textbf{Résultat} & \textbf{Détail}\\
+\midrule
+Bad Apple, noir et blanc & 6\,572 images sur 6\,572, 0 en retard, 0 coupure du son & pire dessin 8,2 ms, marge minimale 2,9 ms ; 3\,450\,300 échantillons joués sans trou\\
+Film d'essai, couleur par case & 5\,221 images, 0 en retard, 0 coupure du son & 8,56 Mo contre 7,10 Mo en noir et blanc ; pire dessin 7,72 ms ; marge 3,55 ms\\
+\bottomrule
+\end{tabularx}
+\end{table}
+Chaque image dessinée est \textbf{identique} à celle du décodeur Python de référence. La lecture par mots (\code{SD\_WORD}) était nécessaire : avec la lecture octet par octet, le pire dessin durait 16,1\,ms et une écriture arrivait 1,4\,ms \emph{après} le passage du balayage.
+
+\textbf{Sur la vraie carte}, le premier essai (noir et blanc) a donné une image propre et un son de très bonne qualité (chapitre 15).
+
+\section{Mode d'emploi}
+\begin{enumerate}[label=\textbf{\arabic*.},leftmargin=18pt]
+ \item Sur le Mac (ffmpeg doit être installé) : \code{python3 outils/mkimv.py film.mp4 FILM.IMV}. Options : \code{--couleur-case} pour la couleur par case, \code{--debut} et \code{--duree} pour un extrait, \code{--verifier} pour relire le fichier avec le décodeur de référence.
+ \item Copier \code{FILM.IMV} et \code{exemples/PLAY.IMX} sur la carte microSD en FAT32.
+ \item Sur l'IM-1 : \code{run play.imx film.imv}. Une touche arrête. À la fin, un bilan : nombre d'images, images en retard, coupures du son.
+\end{enumerate}
+Pour tester la chaîne sans carte ni vidéo, \code{exemples/tone.asm} joue une note pure de 492\,Hz (une touche l'arrête) ; \code{python3 outils/im1send.py exemples/tone.asm} l'envoie par le câble USB.
+
+% ============================================================ CHAPITRE 17
+\chapter{Les 16 couleurs : trois options, une seule tient dans la puce}
+\section{Trois façons d'avoir de la couleur}
+Le mode graphique du chapitre 14 donne 1 bit par point, soit deux couleurs. Pour la couleur, trois solutions ont été étudiées.
+
+\begin{table}[H]\centering\small
+\begin{tabularx}{\linewidth}{@{}l Y Y Y@{}}
+\toprule
+ & \textbf{A : couleur par case} & \textbf{B : 4 bits par point} & \textbf{C : 4 bits par point}\\
+\midrule
+Résolution & 256\,$\times$\,192 & 128\,$\times$\,96 & 256\,$\times$\,144\\
+Couleurs & 2 par case de 8\,$\times$\,8 & 16 par point & 16 par point\\
+Mémoire en plus & 1 bloc & 0 bloc & 6 blocs\\
+Texte fin & net & trop grossier & un peu plus grossier\\
+\textbf{Verdict} & \textbf{retenue} & écartée (résolution) & écartée (puce pleine)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{L'option C : 4 bits par point}
+256\,$\times$\,144 points à 4 bits donnent 9\,216 mots, soit trois « pages » de 3\,072 mots. La page 0 est la VRAM existante ; les pages 1 et 2 sont une nouvelle mémoire (\code{im1r\_fbx}, 6\,144 mots, 6 blocs). Le processeur y accède par une fenêtre de 3\,072 mots en \code{0xE000}--\code{0xEBFF}, dont un registre (\code{FB\_PAGE}) choisit la page. Le bit 2 de \code{VID\_MODE} l'active ; l'image, doublée, occupe 512\,$\times$\,288 points au centre de l'écran ; 4 bits par point donnent 16 couleurs directes, sans « colour clash ».
+
+En simulation, tout a fonctionné : les bancs de test (\code{tb\_gfx\_fb4\_ref}, \code{tb\_core\_fb4\_ref}) passent, et le film d'essai en 4 bits (5\,221 images) est lu sans image en retard ni coupure. Comme l'écriture de tous les mots dépasserait le temps disponible, l'encodeur choisit, image par image, au plus 2\,800 mots, ceux dont la mise à jour apporte le plus : la marge sur le balayage descend à 1,07\,ms (avec un budget de 3\,500 mots, elle devenait négative, $-1{,}42$\,ms, donc inacceptable).
+
+\section{Le verdict de la puce}
+Sur la carte, la synthèse Gowin s'est arrêtée sur l'erreur suivante :
+
+\begin{piege}[Erreur Gowin IF0008]
+\code{The number(32768) of LUT4 used to infer "font" exceeds the resource limit(20736) of current device}
+\end{piege}
+
+Le message parle de la \emph{police}, pas de la mémoire manquante. La police est un tableau de 4\,096 octets, soit 32\,768 bits, normalement rangé dans 2 blocs mémoire. Quand la puce n'a plus assez de blocs, le synthétiseur essaie de fabriquer cette mémoire avec des portes logiques, ce qui demanderait 32\,768 LUT alors que la puce en compte 20\,736. La cause la plus probable est donc que l'option C demande 46 blocs sur 46 (une marge de zéro) : le calcul est juste, mais une marge nulle n'est pas viable. Le compte est le suivant.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[x=0.29cm,y=-0.62cm]
+ \def\bar#1#2#3#4#5{% y, x0, w, couleur, texte
+   \fill[#4!25,draw=#4!70!black,line width=0.4pt] (#2,#1) rectangle (#2+#3,#1+0.7);
+   \node[font=\sffamily\fontsize{5.5}{6}\selectfont] at (#2+#3/2,#1+0.35) {#5};}
+ % v1 : 38
+ \node[lab,anchor=east] at (-0.3,0.35) {v1 (38)};
+ \bar{0}{0}{32}{imblue}{RAM 32}\bar{0}{32}{4}{imgreen}{4}\bar{0}{36}{2}{imviolet}{2}
+ \node[lab,anchor=west] at (38.3,0.35) {38};
+ % v2 A : 40
+ \node[lab,anchor=east] at (-0.3,1.55) {v2 option A (40)};
+ \bar{1.2}{0}{32}{imblue}{RAM 32}\bar{1.2}{32}{4}{imgreen}{4}\bar{1.2}{36}{2}{imviolet}{2}\bar{1.2}{38}{1}{imorange}{}\bar{1.2}{39}{1}{imorange}{}
+ \node[lab,anchor=west] at (40.3,1.55) {40};
+ % C : 46
+ \node[lab,anchor=east] at (-0.3,2.75) {option C (46)};
+ \bar{2.4}{0}{32}{imblue}{RAM 32}\bar{2.4}{32}{4}{imgreen}{4}\bar{2.4}{36}{2}{imviolet}{2}\bar{2.4}{38}{1}{imorange}{}\bar{2.4}{39}{1}{imorange}{}\bar{2.4}{40}{6}{imviolet!60!red}{6}
+ \node[lab,anchor=west] at (46.3,2.75) {46};
+ \draw[imorange,dashed,line width=0.8pt] (46,-0.35)--(46,3.4) node[pos=0,above,lab,text=imorange]{limite : 46 blocs};
+ \node[lab,anchor=west,align=left] at (0,4.3) {bleu : RAM du CPU\ \ vert : VRAM\ \ violet : police\ \ orange : FIFO audio et attributs\\ rouge : pages 1 et 2 de l'option C};
+\end{tikzpicture}
+\caption{Les blocs mémoire de la puce (46 au total) selon la version.}
+\end{figure}
+
+On ne peut pas récupérer de bloc ailleurs : la RAM est utilisée jusqu'à \code{0x7FFF} (la pile y descend) et le futur compilateur a besoin de ses 27\,K mots ; la police est entièrement utilisée (915 des 2\,048 octets de sa moitié haute sont non nuls : accents et symboles) ; les trois pages de l'image sont indispensables.
+
+Seule une résolution plus petite libérerait de la place : 224\,$\times$\,126 laisserait 2 blocs de marge, 192\,$\times$\,108 en laisserait 3. Mais l'image serait \emph{moins détaillée} que celle de l'option A, qui garde ses 256\,$\times$\,192 points. Ces variantes n'ont pas été réalisées.
+
+\section{Décision et leçon}
+\begin{statut}[Décision du 5 décembre 2026]
+Pour la carte, on garde l'\textbf{option A} (couleur par case, 40 blocs sur 46, résolution 256\,$\times$\,192). L'option C reste dans le dépôt, validée en simulation, mais ne se synthétise pas sur cette puce. Sur le film d'essai (fond gris uni, texte, personnage rouge), A donne aussi le rendu le plus propre : texte net, aplats propres ; C garde mieux les petits détails colorés mais devient « sale » quand l'image change beaucoup.
+\end{statut}
+
+\begin{retenir}[Ce qu'il faut retenir]
+(1) \textbf{Compter les blocs mémoire avant d'écrire le Verilog} : la mémoire, pas la logique, est la ressource rare de cette puce (46 blocs sur 46 contre 12\,\% des LUT). (2) Une erreur de synthèse sur la logique (« trop de LUT ») peut cacher un manque de mémoire : quand on lit \code{IF0008} sur une mémoire, il faut recompter les blocs. (3) Garder une copie de la version qui marche (le projet Gowin conserve \code{im1\_ref\_avant\_C.v}) permet de revenir en une commande.
+\end{retenir}

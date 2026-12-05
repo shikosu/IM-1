@@ -1,0 +1,32 @@
+\documentclass[a4paper]{report}
+\makeatletter\input{style.tex}\makeatother
+\pagestyle{empty}
+\newcounter{pn}\setcounter{pn}{0}
+\newcommand{\pnum}{\stepcounter{pn}\begin{tikzpicture}[remember picture,overlay]
+ \fill[white] ($(current page.north west)+(250pt,-786pt)$) rectangle ($(current page.north west)+(345pt,-812pt)$);
+ \node[font=\fontsize{9}{10}\selectfont,text=imdark] at ($(current page.north west)+(297.6pt,-798pt)$){\thepn};\end{tikzpicture}}
+\newcommand{\ribbon}[1]{\begin{tikzpicture}[remember picture,overlay]
+ \node[anchor=north west,inner sep=0pt] at ($(current page.north west)+(68pt,-7pt)$){\begin{tcolorbox}[enhanced,width=459.3pt,colback=bviolet,colframe=imviolet,boxrule=0.5pt,arc=2pt,left=5pt,right=5pt,top=2.5pt,bottom=2.5pt,before skip=0pt,after skip=0pt]\fontsize{7}{8.6}\selectfont\textbf{\color{imviolet}Mise à jour v2.} #1\end{tcolorbox}};\end{tikzpicture}}
+\begin{document}
+% couverture
+\includepdf[pages={1},pagecommand={\thispagestyle{empty}\stepcounter{pn}\begin{tikzpicture}[remember picture,overlay]
+\fill[white] ($(current page.north west)+(112pt,-766pt)$) rectangle ($(current page.north west)+(560pt,-784pt)$);
+\node[anchor=north west,inner sep=0pt,font=\fontsize{10}{12}\selectfont] at ($(current page.north west)+(114pt,-770pt)$){document « IM-1 architecture complète » (94 pages), version 2};
+\end{tikzpicture}}]{base/presentation_v1.pdf}
+% nouvelles pages 1 à 3
+\includepdf[pages={1-3},pagecommand={\thispagestyle{empty}\pnum}]{pres_new.pdf}
+% v1 p5 (chemin de données), p6 (machine à états), p7 (chronogrammes)
+\includepdf[pages={5},pagecommand={\thispagestyle{empty}\pnum}]{base/presentation_v1.pdf}
+\includepdf[pages={6},pagecommand={\thispagestyle{empty}\pnum\ribbon{l'opcode \texttt{0xA} ne mène plus à l'arrêt : la multiplication prend 3 cycles et la division 20 cycles, avec un état de plus, \texttt{S\_DIV} (section 3). Le schéma ci-dessous est celui de la version 1.}}]{base/presentation_v1.pdf}
+\includepdf[pages={7},pagecommand={\thispagestyle{empty}\pnum}]{base/presentation_v1.pdf}
+% v1 p8 : chronogramme suite + nouvelle section 7
+\includepdf[pages={8},pagecommand={\thispagestyle{empty}\pnum\begin{tikzpicture}[remember picture,overlay]
+\fill[white] ($(current page.north west)+(40pt,-512pt)$) rectangle ($(current page.north west)+(560pt,-786pt)$);
+\node[anchor=north west,inner sep=0pt] at ($(current page.north west)+(68pt,-516pt)$){\includegraphics[width=459pt]{memsec.pdf}};
+\end{tikzpicture}}]{base/presentation_v1.pdf}
+% v1 p9, p10
+\includepdf[pages={9},pagecommand={\thispagestyle{empty}\pnum}]{base/presentation_v1.pdf}
+\includepdf[pages={10},pagecommand={\thispagestyle{empty}\pnum}]{base/presentation_v1.pdf}
+% nouvelles pages 4 à 6
+\includepdf[pages={4-6},pagecommand={\thispagestyle{empty}\pnum}]{pres_new.pdf}
+\end{document}

@@ -1,0 +1,148 @@
+% ============================================================ PARTIE II : page de titre
+\thispagestyle{plain}
+\vspace*{70pt}
+{\fontsize{54}{54}\selectfont\bfseries\color{imviolet}II}\par\vspace{12pt}
+{\fontsize{24.8}{30}\selectfont\bfseries Évolutions de la version 2\par}\vspace{8pt}
+{\large\color{imgray}Ce qui a été ajouté après la rédaction des chapitres 1 à 11\par}\vspace{22pt}
+Les chapitres 1 à 11 décrivent l'IM-1 tel qu'il était dans la matinée du 5 décembre 2026 (ISA v1.0, écran texte, clavier USB, microSD, moniteur). Dans la même journée, le projet a beaucoup avancé. Cette seconde partie décrit les ajouts, dans l'ordre où ils ont été faits :
+
+\begin{itemize}
+ \item le \textbf{chapitre 12} fait le point : ce qui, dans les chapitres 1 à 11, n'est plus exact, et où trouver la version à jour ;
+ \item le \textbf{chapitre 13} décrit l'ISA v1.1 : multiplication et division ;
+ \item les \textbf{chapitres 14 et 15} décrivent le mode graphique, la couleur par case et le son I2S ;
+ \item le \textbf{chapitre 16} explique comment lire un film avec son, de l'\code{.mp4} du Mac à l'écran de l'IM-1 ;
+ \item le \textbf{chapitre 17} compare trois façons d'avoir 16 couleurs, et explique pourquoi une seule tient dans la puce ;
+ \item le \textbf{chapitre 18} fait le point sur la SDRAM et le compilateur C, qui sont encore au stade du plan ;
+ \item le \textbf{chapitre 19} donne le bilan : ressources, tests et suite.
+\end{itemize}
+
+\begin{retenir}[Comment lire cette partie]
+Chaque chapitre dit clairement ce qui est \textbf{fait et testé}, ce qui est \textbf{essayé sur la carte} et ce qui est \textbf{seulement prévu}. Ce n'est pas la même chose, et le document ne les mélange pas.
+\end{retenir}
+\clearpage
+
+% ============================================================ CHAPITRE 12
+\chapter{Ce qui a changé depuis les chapitres 1 à 11}
+\section{Les différences, point par point}
+Les chapitres 1 à 11 restent corrects pour tout ce qui concerne le processeur, la mémoire, l'écran texte, l'USB, l'UART et la carte microSD. Les points suivants ont changé. Sur les pages concernées de la partie I, un bandeau « Mise à jour v2 » renvoie vers ce tableau.
+
+\begin{table}[H]\centering\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.5cm}Y@{\hspace{6pt}}Y@{\hspace{6pt}}>{\raggedright\arraybackslash}p{1.5cm}@{}}
+\toprule
+\textbf{Où} & \textbf{Partie I (v1.0)} & \textbf{Maintenant (v2)} & \textbf{Voir}\\
+\midrule
+\S1.7 et \S11.2, statut & Pas encore essayé sur la carte. & Essayé sur la carte le 5 décembre : écran HDMI, microSD en FAT32, mode graphique, son, lecture d'un film. & \S12.2\\
+\S2.4, \S2.9, annexe A & Opcodes \code{0xA} à \code{0xF} réservés. & \code{0xA} = \code{MUL}/\code{DIV} (ISA v1.1). \code{0xB} à \code{0xF} restent réservés. & \S13.1\\
+\S3.3, \S3.4 & 3 cycles par instruction, 5 pour \code{LW}. & Idem, plus : \code{MUL} 3 cycles, division 20 cycles (état \code{S\_DIV}), entrée \code{d\_ready}. & \S13.2\\
+\S4.1, carte mémoire & VRAM en \code{0x8000}--\code{0x8BFF}, rien jusqu'à \code{0xF000}. & Même plan, plus la mémoire d'attributs de couleur en \code{0x8C00}--\code{0x8D7F}. & \S14.3\\
+\S4.5, annexe B & Registres d'E/S jusqu'à l'UART et la carte SD. & Nouveaux : \code{0xF012}--\code{0xF015} (vidéo), \code{0xF053}, \code{0xF055} (SD par mots), \code{0xF070}--\code{0xF072} (son). & annexe E\\
+Chapitre 5 & Écran texte 80\,$\times$\,30 seulement. & Texte, ou image 256\,$\times$\,192 (1 bit par pixel), avec couleur par case. & ch.\,14\\
+\S7.2, microSD & Un octet à la fois. & Aussi un mot de 16 bits à la fois (\code{SD\_WORD}) et lecture continue (\code{CMD18}). & \S16.3\\
+\S10.1, ressources & 38 blocs mémoire sur 46. & Environ 40 sur 46 (1 bloc pour le son, 1 pour les attributs). & \S19.1\\
+\S11.3, limites & Ni multiplication ni division. Pas de SDRAM. & Multiplication et division : faites. SDRAM : seulement dans l'émulateur. Compilateur : plan. & ch.\,18\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Où en est le projet, en toute honnêteté}
+\begin{statut}[Statut v2]
+\textbf{Essayé sur la carte (5 décembre 2026).} Écran HDMI avec le moniteur, carte microSD en FAT32, lancement de \code{PLAY.IMX}, lecture d'un film en noir et blanc : l'image est propre et le son est de très bonne qualité une fois le haut-parleur correctement branché (voir le chapitre 15). Les broches du son (54, 55, 56 et 51) sont confirmées.
+
+\textbf{Écrit et testé en simulation et dans l'émulateur, pas encore consigné sur la carte.} \code{MUL}/\code{DIV}, la couleur par case de 8\,$\times$\,8 pixels et le film en couleur. Les bancs de test Verilog et l'émulateur donnent les mêmes résultats, mais aucun relevé d'essai sur la carte n'est dans le dépôt.
+
+\textbf{Essayé sur la carte et refusé.} L'option « 4 bits par pixel » ne tient pas dans la puce : Gowin s'arrête sur l'erreur \code{IF0008} (chapitre 17).
+
+\textbf{Seulement prévu.} Le contrôleur de SDRAM sur la carte, le moniteur étendu, l'assembleur et le compilateur C sur l'IM-1 (chapitre 18).
+\end{statut}
+
+Le dépôt contient désormais, en plus des chapitres de ce document, les rapports 08 à 12 (SDRAM et compilateur, vidéo et son, conversion d'une vidéo, couleur par case, image à 4 bits). Ce sont les sources de la partie II.
+
+% ============================================================ CHAPITRE 13
+\chapter{ISA v1.1 : multiplication et division}
+\section{Le nouvel opcode \code{0xA}}
+Le chapitre 2 expliquait qu'une multiplication coûte cher sans instruction dédiée : le cube 3D du chapitre 8 la fait par décalages et additions. L'ISA v1.1 (5 décembre 2026) utilise l'opcode \code{0xA}, jusque-là réservé, pour sept opérations. Aucun programme v1.0 n'est touché, puisqu'aucun n'utilisait \code{0xA} (qui arrêtait le processeur).
+
+C'est le \textbf{format R} habituel : \code{op}\,=\,\code{1010}, puis \code{rd}, \code{rs1}, \code{rs2}, et le champ \code{fn} de 3 bits choisit l'opération.
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lll r@{}}
+\toprule
+\textbf{fn} & \textbf{Mnémonique} & \textbf{rd reçoit} & \textbf{Durée}\\
+\midrule
+\code{000} & \code{MUL}   & produit, 16 bits de poids faible (identique signé ou non signé) & 3 cycles\\
+\code{001} & \code{MULHU} & produit, 16 bits de poids fort, opérandes non signés & 3 cycles\\
+\code{010} & \code{MULH}  & produit, 16 bits de poids fort, opérandes signés & 3 cycles\\
+\code{011} & (réservé)   & arrête le processeur (HALT) & 3 cycles\\
+\code{100} & \code{DIVU}  & quotient non signé & 20 cycles\\
+\code{101} & \code{REMU}  & reste non signé & 20 cycles\\
+\code{110} & \code{DIV}   & quotient signé, arrondi vers 0 (comme en C) & 20 cycles\\
+\code{111} & \code{REM}   & reste signé, du signe du dividende (comme en C) & 20 cycles\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Règles à retenir.}
+\begin{itemize}
+ \item Les drapeaux Z, N, C, V \textbf{ne changent pas}. Pour tester un résultat, on fait un \code{CMP} ou un \code{TST} ensuite.
+ \item \textbf{Division par zéro} : pas d'erreur, pas de blocage. Le quotient vaut \code{0xFFFF} et le reste vaut le dividende (convention RISC-V). Dans ce cas, l'instruction ne dure que 3 cycles.
+ \item $-32\,768 \div -1$ : le vrai résultat ($+32\,768$) ne tient pas sur 16 bits. Le quotient vaut $-32\,768$ (\code{0x8000}) et le reste vaut 0.
+ \item \code{DIV} et \code{REM} vérifient toujours $a = (a \;\mathrm{DIV}\; b)\times b + (a \;\mathrm{REM}\; b)$. Exemple : $-9 \div 2$ donne le quotient $-4$ et le reste $-1$.
+ \item Pour un produit sur 32 bits, on écrit \code{MUL rd1,a,b} (mot bas) puis \code{MULHU rd2,a,b} (mot haut, ou \code{MULH} en signé).
+\end{itemize}
+
+\textbf{Encodages vérifiés} (à la main, puis par l'assembleur) : \code{MUL R1,R2,R3} = \code{0xA298}, \code{DIV R4,R1,R2} = \code{0xA856}, \code{REMU R5,R5,R6} = \code{0xAB75}.
+
+\begin{analogie}[Analogie : la calculatrice du bureau]
+La multiplication, c'est la calculatrice posée sur le bureau : on tape, le résultat sort tout de suite (le processeur ne perd aucun cycle). La division, c'est la division posée à l'école : on abaisse un chiffre à la fois, et pour 16 chiffres binaires il faut 16 étapes.
+\end{analogie}
+
+\section{Ce qui change dans le processeur}
+\subsection{La multiplication : un bloc DSP, aucune attente}
+Le FPGA contient des blocs « DSP » : des multiplieurs câblés de 18\,$\times$\,18 bits. Le processeur en utilise un (17\,$\times$\,17 bits signés) pour calculer le produit \emph{pendant l'état EXEC}. Une multiplication dure donc 3 cycles, comme une addition.
+
+\subsection{La division : un état de plus, \code{S\_DIV}}
+La division se fait par la méthode de l'école, en binaire, \emph{un bit de quotient par cycle}. À chaque étape, on abaisse un bit du dividende dans le reste, et on essaie de soustraire le diviseur : si ça passe, le bit de quotient vaut 1, sinon 0 (et on annule la soustraction, d'où le nom « restoring »). Exemple sur 4 bits, $13 \div 3$ :
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}cccll@{}}
+\toprule
+\textbf{Étape} & \textbf{Bit abaissé} & \textbf{Reste avant} & \textbf{Test} & \textbf{Bit de quotient}\\
+\midrule
+1 & 1 & 1 & $1 < 3$ : on garde & 0\\
+2 & 1 & 3 & $3 \ge 3$ : on soustrait, reste 0 & 1\\
+3 & 0 & 0 & $0 < 3$ : on garde & 0\\
+4 & 1 & 1 & $1 < 3$ : on garde & 0\\
+\bottomrule
+\end{tabular}
+\end{table}
+Le quotient est \code{0100} (4) et le reste est 1 : on a bien $13 = 4\times3 + 1$.
+
+Sur 16 bits, il faut 16 étapes plus un cycle pour écrire \code{rd}. Avec les 3 cycles habituels, on arrive à \textbf{20 cycles}. La machine d'états gagne donc un état, \code{S\_DIV}, où elle reste tant que le compteur d'étapes n'est pas à zéro.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[x=1cm,y=1cm,node distance=14mm,scale=1.3,transform shape]
+ \node[bx=imblue,minimum width=16mm] (f) at (0,0) {FETCH};
+ \node[bx=imblue,minimum width=16mm] (d) at (2.5,0) {DECODE};
+ \node[bx=imblue,minimum width=16mm] (e) at (5,0) {EXEC};
+ \node[bx=imviolet,minimum width=22mm] (v) at (8.6,0) {DIV\\[-1pt]{\fontsize{5.5}{6}\selectfont\mdseries 16 itérations + 1}};
+ \draw[ar] (f)--(d); \draw[ar] (d)--(e);
+ \draw[ar] (e)--node[above,lab]{\code{DIVU}\ldots\code{REM}}(v);
+ \draw[ar] (v.north) .. controls +(0.4,0.9) and +(-0.4,0.9) .. node[above,lab]{\code{dcnt}\,$\neq$\,0} (v.north west);
+ \draw[ar] (e.south) -- ++(0,-0.7) -| node[pos=0.25,below,lab]{ALU, \code{MUL}, saut, SW\ldots (3 cycles)} (f.south);
+ \draw[ar] (v.south) -- ++(0,-1.3) -| node[pos=0.2,below,lab]{\code{dcnt}\,=\,0 : écrit \code{rd}, 20 cycles en tout} (f.south west);
+\end{tikzpicture}
+\caption{La machine d'états de l'IM-1 avec l'état \code{S\_DIV} (la partie \code{LW}, \code{MEM} et \code{WB} du chapitre 3 n'est pas redessinée).}
+\end{figure}
+
+\subsection{L'entrée \code{d\_ready} : préparer l'arrivée de mémoires lentes}
+Le chapitre 3 supposait que la mémoire répond toujours en un cycle. Pour accueillir plus tard la SDRAM (chapitre 18), le processeur a reçu une entrée \code{d\_ready}. Quand elle vaut 0, le processeur \textbf{attend sans rien changer} (PC, IR, adresses, registres). Elle n'est lue que dans deux états : \code{MEM}, après un \code{LW}, et \code{FETCH}, après un \code{SW}.
+
+Dans le circuit actuel, \code{d\_ready} est câblée à 1 : \emph{aucun cycle de plus}, tous les chronogrammes du chapitre 3 restent exacts. La division n'utilise pas \code{d\_ready} : elle a son propre état.
+
+\section{Comment on a vérifié}
+\begin{itemize}
+ \item \textbf{4\,792 vecteurs} : toutes les paires des 16 valeurs « difficiles » (par exemple $0$, $-1$, $-32\,768$) pour les 7 opérations, plus 3\,000 paires tirées au hasard. Le modèle du banc de test, le processeur Verilog et l'émulateur Python donnent \textbf{le même résultat} pour chacun.
+ \item Le test aléatoire du chapitre 11 exécute aussi des \code{MUL} et des \code{DIV} : durées exactes (3 ou 20 cycles) et drapeaux inchangés.
+ \item \textbf{18 fautes injectées exprès} dans le processeur (par exemple une retenue oubliée, un signe inversé) : 17 sont détectées ; la 18\textsuperscript{e} est équivalente, car écrire dans \code{R0} n'a aucun effet.
+ \item Une mémoire lente simulée (1 à 20 cycles d'attente aléatoires, données bruitées pendant l'attente) donne le même résultat que la mémoire rapide, avec un nombre de cycles exact.
+\end{itemize}

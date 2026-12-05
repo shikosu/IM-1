@@ -1,0 +1,161 @@
+% ============================================================ CHAPITRE 14
+\chapter{Le mode graphique et la couleur par case}
+\section{Une image dans la mémoire d'écran}
+Jusqu'ici, l'écran était fait de 80\,$\times$\,30 cases de texte. Pour afficher un film, il faut un \emph{mode graphique} : l'écran est une grille de points, que le processeur allume ou éteint un à un.
+
+L'astuce du projet est de ne pas ajouter de mémoire. Une image de 256\,$\times$\,192 points à 1 bit par point contient
+\[256 \times 192 \times 1\ \text{bit} = 49\,152\ \text{bits} = 3\,072\ \text{mots de 16 bits},\]
+c'est \emph{exactement} la taille de la VRAM. La même feuille de papier quadrillé peut donc être lue soit comme une grille de lettres, soit comme une grille de points. Le registre \code{VID\_MODE} (bit 0) choisit.
+
+\begin{analogie}[Analogie : le papier quadrillé]
+En mode texte, on lit le papier par groupes de 8\,$\times$\,16 carreaux, chaque groupe étant une lettre. En mode graphique, on lit chaque carreau séparément, noir ou blanc. Le papier et le nombre de carreaux ne changent pas.
+\end{analogie}
+
+\section{La géométrie de l'écran}
+L'écran HDMI reste en 640\,$\times$\,480. Chaque point de l'image est \emph{doublé} dans les deux directions : l'image occupe 512\,$\times$\,384 points d'écran, centrée dans l'écran, avec une bordure autour. Le rapport 256\,:\,192 est du 4\,:\,3, comme l'écran lui-même.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[x=0.0125cm,y=-0.0125cm]
+ \draw[fill=lgray,draw=imgray] (0,0) rectangle (640,480);
+ \draw[fill=white,draw=imblue,line width=0.8pt] (64,48) rectangle (576,432);
+ \foreach \i in {1,...,7}{\draw[imblue!25,line width=0.3pt] (64+64*\i,48)--(64+64*\i,432);}
+ \foreach \i in {1,...,5}{\draw[imblue!25,line width=0.3pt] (64,48+64*\i)--(576,48+64*\i);}
+ \node[font=\sffamily\semibold\small,text=imblue] at (320,240) {image 256\,$\times$\,192};
+ \node[lab] at (320,282) {chaque point = 2\,$\times$\,2 points d'écran};
+ \node[lab,anchor=south] at (320,-6) {640 points};
+ \node[lab,rotate=90,anchor=south] at (-8,240) {480 lignes};
+ \node[lab] at (320,24) {bordure (couleur du fond, \code{VID\_COLORS})};
+ \draw[ar,imorange] (64,470)--(576,470) node[midway,below,lab,text=imorange]{512 points};
+ \node[lab,anchor=west] at (650,48) {$x = 64$, $y = 48$};
+ \node[lab,anchor=west] at (650,432) {$x = 575$, $y = 431$};
+\end{tikzpicture}
+\caption{L'image 256\,$\times$\,192 doublée occupe le centre de l'écran 640\,$\times$\,480.}
+\end{figure}
+
+\subsection{Comment un mot de mémoire devient 16 points}
+Une ligne de l'image fait 256 points, soit 16 mots de 16 bits. Le mot numéro $k$ contient les points $16\cdot(k \bmod 16)$ à $16\cdot(k \bmod 16)+15$ de la ligne $\lfloor k/16\rfloor$. Le bit 15 est le point de \emph{gauche}. Aucune multiplication n'est nécessaire dans le circuit : l'adresse est un simple collage de bits, \code{\{gy[8:1], gx[8:5]\}}, où \code{gx} et \code{gy} sont les coordonnées dans l'image.
+
+\subsection{Les nouveaux registres}
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Adresse} & \textbf{Nom} & \textbf{Contenu}\\
+\midrule
+\code{0xF012} & \code{VID\_MODE}   & bit 0 : 1 = graphique ; bit 1 : 1 = couleur par case\\
+\code{0xF013} & \code{VID\_COLORS} & bits 7 à 4 : couleur du fond et de la bordure ; bits 3 à 0 : couleur de l'encre ; reset \code{0x0F}\\
+\code{0xF014} & \code{VID\_FRAME}  & compteur, +1 au début de chaque blanking vertical (60 fois par seconde)\\
+\bottomrule
+\end{tabular}
+\end{table}
+\code{VID\_FRAME} sert à \emph{se caler sur l'écran} : un programme qui dessine une animation attend que le compteur change, puis dessine. Le curseur du texte est masqué en mode graphique.
+
+\subsection{Dans la chaîne vidéo}
+Le pipeline du chapitre 5 reste à trois étages. Le mode graphique ajoute un second chemin à côté du chemin texte, avec le même retard, et un multiplexeur choisit entre les deux selon \code{VID\_MODE}. Le coût est de quelques dizaines de LUT et de \textbf{zéro bloc mémoire}. Un banc de test décode une image entière pixel par pixel depuis les symboles TMDS : bordure, doublement 2\,$\times$\,2, couleurs, points hors image jamais affichés.
+
+\section{La couleur par case de 8\,$\times$\,8 points}
+Avec 1 bit par point, un point est soit de la couleur du fond, soit de la couleur de l'encre. Pour avoir plus de couleurs sans plus de mémoire, on emploie le principe du ZX Spectrum : l'image reste à 1 bit par point, mais \textbf{chaque case de 8\,$\times$\,8 points a sa propre paire \{fond, encre\}}, choisie parmi les 16 couleurs de la palette CGA.
+
+\subsection{Les attributs}
+L'image comporte 32\,$\times$\,24 = 768 cases. Il faut un octet par case, \code{\{fond[7:4], encre[3:0]\}}, comme dans le mode texte. Deux cases tiennent dans un mot, donc \textbf{384 mots} : un seul bloc de mémoire, la \emph{mémoire d'attributs}, en \code{0x8C00}--\code{0x8D7F}.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[x=1cm,y=1cm]
+ % grille 8x6 de cases
+ \foreach \i in {0,...,7}{\foreach \j in {0,...,5}{
+   \draw[imgray!60,fill=white,line width=0.3pt] (\i*0.42,-\j*0.42) rectangle ++(0.42,-0.42);}}
+ \draw[imblue,line width=1pt,fill=lblue] (2*0.42,-2*0.42) rectangle ++(0.42,-0.42);
+ \draw[imorange,line width=1pt,fill=lorange] (3*0.42,-2*0.42) rectangle ++(0.42,-0.42);
+ \node[lab,anchor=north] at (1.7,-2.6) {32\,$\times$\,24 cases de 8\,$\times$\,8 points};
+ % mot d'attribut
+ \begin{scope}[shift={(5.3,-0.6)}]
+  \node[lab,anchor=west] at (0,0.95) {mot d'attribut (1 mot = 2 cases)};
+  \draw[bx=imblue,fill=lblue] (0,0) rectangle (2.7,0.7); \node[font=\sffamily\scriptsize] at (1.35,0.35) {case de gauche};
+  \draw[bx=imorange,fill=lorange] (2.7,0) rectangle (5.4,0.7); \node[font=\sffamily\scriptsize] at (4.05,0.35) {case de droite};
+  \node[tt] at (0.0,-0.25) {15}; \node[tt] at (2.7,-0.25) {8\,|\,7}; \node[tt] at (5.4,-0.25) {0};
+  \draw[bx=imgreen,fill=lgreen] (0,-0.7) rectangle (1.35,-1.4); \node[font=\sffamily\scriptsize] at (0.68,-1.05) {fond};
+  \draw[bx=imviolet,fill=lviolet] (1.35,-0.7) rectangle (2.7,-1.4); \node[font=\sffamily\scriptsize] at (2.03,-1.05) {encre};
+  \node[lab,anchor=west] at (2.9,-1.05) {chaque octet = \code{\{fond[7:4], encre[3:0]\}}};
+ \end{scope}
+\end{tikzpicture}
+\caption{Deux cases voisines partagent un mot : l'octet de poids fort est la case de gauche.}
+\end{figure}
+
+\subsection{Le calcul de l'adresse et le choix de la couleur}
+Pour le point en train d'être affiché, le circuit lit la mémoire d'attributs \emph{en même temps} que la VRAM, par son deuxième port, au même étage du pipeline : \textbf{aucun étage de plus}. L'adresse de la case est \code{\{gy[8:4], gx[8:5]\}} (ligne de l'image divisée par 8, colonne divisée par 8, puis divisée par 2 pour choisir le mot). Le bit \code{gx[4]} choisit l'octet du mot, et le bit du point (0 ou 1) choisit entre l'encre et le fond de cet octet. La bordure, elle, garde la couleur du fond de \code{VID\_COLORS}.
+
+Quand le bit 1 de \code{VID\_MODE} vaut 0, rien n'est changé : tous les programmes et tous les tests d'avant continuent de fonctionner.
+
+\begin{piege}[Une limite à connaître : le « colour clash »]
+Deux couleurs au plus par case de 8\,$\times$\,8 points (16\,$\times$\,16 points à l'écran). Un dégradé ou un petit détail multicolore à l'intérieur d'une case perd des couleurs. La palette est la palette CGA : un gris-bleu pâle devient gris clair, un rose devient rouge clair ou blanc. Le circuit n'efface pas la mémoire d'attributs : un programme qui l'active doit la remplir (le lecteur du chapitre 16 la met à 0 au démarrage).
+\end{piege}
+
+\subsection{Vérification}
+Le banc \code{tb\_gfx\_attr\_ref} décode 196\,608 points avec des attributs aléatoires ; le banc \code{tb\_core\_attr\_ref} fait écrire les 384 attributs par le \emph{vrai processeur}, les relit et contrôle l'écran point par point ; l'émulateur donne les mêmes résultats avec le même programme. Les bancs précédents (\code{tb\_gfx\_ref}, \code{tb\_video\_ref}, \code{tb\_top\_ref}) passent sans changement.
+
+% ============================================================ CHAPITRE 15
+\chapter{Le son : un émetteur I2S}
+\section{Du processeur au haut-parleur}
+La Tang Nano 20K porte un petit amplificateur audio, le \textbf{MAX98357A}, relié à un haut-parleur. Il ne comprend pas des nombres envoyés par le processeur : il attend un flux série bien précis, le \textbf{I2S}, sur trois fils.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=7mm,scale=1.35,transform shape]
+ \node[bx=imblue] (cpu) {CPU\\[-1pt]{\fontsize{5.5}{6}\selectfont\mdseries \code{SW} sur \code{AUD\_DATA}}};
+ \node[bx=imgreen,right=of cpu] (fifo) {FIFO\\[-1pt]{\fontsize{5.5}{6}\selectfont\mdseries 1\,024 mots, 1 bloc}};
+ \node[bx=imviolet,right=of fifo] (ser) {sérialiseur I2S\\[-1pt]{\fontsize{5.5}{6}\selectfont\mdseries 16 bits, volume}};
+ \node[bx=imorange,right=of ser] (amp) {MAX98357A};
+ \node[bx=imgray,right=of amp,fill=lgray] (hp) {haut-parleur};
+ \draw[ar] (cpu)--(fifo); \draw[ar] (fifo)--(ser); \draw[ar] (ser)--(amp); \draw[ar] (amp)--(hp);
+ \node[tt,above=4.2mm of $(ser.east)!0.5!(amp.west)$] {DIN, BCLK, WS};
+ \node[lab,below=6mm of fifo,xshift=12mm] {horloge unique 25,2\,MHz : \code{÷\,50} donne BCLK = 504\,kHz, puis \code{÷\,32} donne WS = 15\,750\,Hz};
+\end{tikzpicture}
+\caption{La chaîne du son : le processeur remplit la FIFO, un sérialiseur lit les échantillons à cadence fixe.}
+\end{figure}
+
+\section{Une fréquence qui tombe juste}
+L'amplificateur accepte des fréquences d'échantillonnage proches de 16, 32, 44,1 ou 48 kHz. On cherche une fréquence qu'on obtient par des divisions \emph{entières} de l'horloge 25,2 MHz, sans quoi la gigue (un léger tremblement des fronts) se transforme en bruit :
+\begin{align*}
+25\,200\,000\ \text{Hz} \div 50 &= 504\,000\ \text{Hz} = \text{BCLK}\\
+504\,000\ \text{Hz} \div 32 &= 15\,750\ \text{Hz} = f_s
+\end{align*}
+32 coups de BCLK forment une \emph{trame} : 16 bits pour la voie gauche et 16 bits pour la voie droite. 15\,750\,Hz est à $-1{,}6\,\%$ de 16\,kHz, dans la plage tolérée. Autre propriété utile : $15\,750 \div 30\ \text{images/s} = 525$ échantillons par image, un nombre entier. Le \emph{même quartz} cadence l'image (60 Hz) et le son : ils ne peuvent jamais se décaler, même après 3 minutes 39 de film.
+
+\section{Les registres}
+\begin{table}[H]\centering\small
+\begin{tabularx}{\linewidth}{@{}ll Y@{}}
+\toprule
+\textbf{Adresse} & \textbf{Nom} & \textbf{Contenu}\\
+\midrule
+\code{0xF070} & \code{AUD\_CTRL} & bit 0 : PLAY ; bit 1 : AMP (broche \code{PA\_EN}, ampli allumé) ; bits 6 à 4 : volume (chaque pas divise par 2) ; bit 7 en écriture : vider la FIFO\\
+\code{0xF071} & \code{AUD\_DATA} & écrire = ajouter un mot de deux échantillons de 8 bits non signés (\code{0x80} = silence), l'octet haut est joué le premier\\
+\code{0xF072} & \code{AUD\_STAT} & bits 10 à 0 : mots dans la FIFO (0 à 1\,024) ; bit 14 : débordement ; bit 15 : sous-débit. Les bits 15 et 14 sont remis à 0 à la lecture\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Les échantillons sont stockés sur \textbf{8 bits}, deux par mot de 16 bits : 15,75\,Ko par seconde, la qualité d'un vieux jeu vidéo, suffisante pour un petit haut-parleur. La FIFO absorbe les irrégularités du processeur : si elle se vide alors que PLAY vaut 1, l'amplificateur reçoit du silence et le bit « sous-débit » passe à 1 (le lecteur du chapitre 16 s'en sert pour compter les coupures du son).
+
+\begin{piege}[BCLK et WS ne s'arrêtent jamais]
+La datasheet de l'amplificateur interdit de couper ces deux horloges quand il est allumé. Elles ne dépendent donc que de la PLL vidéo, pas du bouton S1. C'est le signal \code{PA\_EN} qui allume ou éteint l'ampli (il vaut 0 au reset).
+\end{piege}
+
+\section{Le premier essai sur la carte}
+Les broches du son sont \code{hp\_bck} (56), \code{hp\_ws} (55), \code{hp\_din} (54) et \code{pa\_en} (51). Elles ont été \textbf{confirmées sur la carte} le 5 décembre. Deux pièges rencontrés pendant l'essai :
+
+\begin{table}[H]\centering\small
+\begin{tabularx}{\linewidth}{@{}Y Y Y@{}}
+\toprule
+\textbf{Constat} & \textbf{Cause} & \textbf{Réglage}\\
+\midrule
+Gowin refuse les broches 54, 55 et 56 (erreurs \code{PR2017}) & Ces broches servent aussi à configurer le FPGA (mode SSPI) ; Gowin les réserve par défaut & \emph{Project → Configuration → Place \& Route → Dual-Purpose Pin} : cocher « Use SSPI as regular IO »\\
+Le moniteur affiche « v0.1 » et \code{run play.imx} n'existe pas & Le projet Gowin chargeait \code{monitor\_ref.hex}, sans carte SD & Charger \code{monitor\_uart.hex} dans \code{MONITOR\_HEX}, puis \textbf{resynthétiser} : le \code{.hex} est figé dans le bitstream\\
+Son bruité, quels que soient le fichier et le volume & \textbf{Le haut-parleur n'était pas branché correctement} : l'ampli est un pont, ses deux sorties vont aux deux bornes du haut-parleur & Relier les deux sorties. Le son devient alors de très bonne qualité\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{retenir}[Une leçon de méthode]
+Pour juger un chemin audio, il faut un signal qui \emph{ne se répète pas} (de la musique). Une note pure qui se répète fait entendre un défaut comme un timbre, pas comme du bruit. Toute la chaîne a été contrôlée avant de trouver la vraie cause (le câblage du haut-parleur) : le Verilog simulé sort exactement les échantillons de la mémoire (2\,460 échantillons de musique, 0 écart).
+\end{retenir}
+
+\section{Vérification}
+Le banc \code{tb\_audio\_ref} contient un décodeur I2S indépendant, qui joue le rôle de l'amplificateur : période de BCLK de 50 cycles, $f_s$\,=\,15\,750\,Hz, mots de 16 bits, voies gauche et droite égales, octet haut en premier, volume, FIFO vide sans PLAY, sous-débit, débordement à 1\,025 mots, vidage, flux continu, \code{PA\_EN}. Des fautes injectées exprès (octets du son inversés : 296 erreurs détectées) prouvent que le banc détecte bien les défauts.

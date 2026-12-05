@@ -1,0 +1,214 @@
+\documentclass[10pt,a4paper]{report}
+\def\@docname{IM-1 · présentation}
+\makeatletter\input{style.tex}\makeatother
+\geometry{top=64pt,bottom=70pt,left=68pt,right=68pt}
+\renewcommand{\thefigure}{\arabic{figure}}
+\pagestyle{empty}\fancyhf{}\renewcommand{\headrulewidth}{0pt}
+\newcommand{\ps}[2]{\par\vspace{2pt}{\bfseries\fontsize{14.3}{18}\selectfont\textcolor{imblue}{#1}\hspace{9pt}#2}\par\vspace{7pt}}
+\newcommand{\vi}[1]{\textcolor{imviolet}{#1}}
+\begin{document}
+\ps{1}{Le projet en une page}
+\textbf{Objectif.} Concevoir de bout en bout un petit ordinateur : définir son jeu d'instructions, écrire son processeur en Verilog, lui donner une mémoire, un écran, un clavier, une liaison série, un stockage et du son, puis écrire le logiciel qui le rend utilisable (moniteur, éditeur de texte, système de fichiers).
+
+\textbf{Démarche.} Chaque bloc a été écrit à la main, sans cœur de processeur ni contrôleur du commerce : le processeur, le contrôleur vidéo avec encodage HDMI, l'hôte USB, l'UART, le maître SPI et l'émetteur de son sont des modules Verilog du dépôt.
+
+\begin{tabularx}{\textwidth}{@{}>{\bfseries}p{3.1cm}Y@{}}\toprule
+Caractéristique & \bfseries Valeur\\\midrule
+Processeur & 16 bits, 8 registres (R0 = 0), drapeaux Z N C V, 5 formats d'instruction, opcodes \code{0x0} à \code{0xA}\\
+Microarchitecture & multicycle, contrôle câblé : 3 cycles par instruction, 5 pour \code{LW} ; multiplication en 3 cycles, division en 20\\
+Horloge & 25,2 MHz, soit environ 8,4 millions d'instructions par seconde au mieux\\
+Mémoire & 32 768 mots de 16 bits (64 Kio) + mémoire d'écran\\
+Écran & HDMI 640\,$\times$\,480 à 60 Hz ; texte 80\,$\times$\,30 en 16 couleurs, ou image 256\,$\times$\,192 avec deux couleurs par case de 8\,$\times$\,8 points\\
+Son & sortie I2S vers le haut-parleur de la carte, 15 750 échantillons par seconde\\
+Entrées/sorties & clavier USB \emph{low-speed}, UART 115 200 bauds, microSD (SPI, FAT32)\\
+Occupation du FPGA & 12 \% des LUT, 7 \% des registres ; 38 blocs mémoire sur 46 mesurés le 3 décembre, environ 40 avec la version 2 (calculé)\\\bottomrule
+\end{tabularx}
+
+\begin{statut}[Statut de validation au 5 décembre 2026]
+\textbf{Essayé sur la carte :} écran HDMI, carte microSD (FAT32), mode graphique, son, film en noir et blanc avec son. \textbf{Validé en simulation seulement :} multiplication et division, couleur par case, film en couleur. \textbf{Pas encore documenté sur la carte :} un vrai clavier USB. L'option « 4 bits par point » a été refusée par la synthèse Gowin (mémoire saturée).
+\end{statut}
+
+\ps{}{\normalsize Ce qui s'est ajouté depuis la première version}
+\vspace{-6pt}
+\begin{tabularx}{\textwidth}{@{}p{4.6cm}p{1.3cm}Y@{}}\toprule
+\bfseries Fonction & \bfseries Section & \bfseries État\\\midrule
+Multiplication et division (ISA v1.1) & 3 & simulation : 4\,792 vecteurs, 17 fautes sur 18 détectées\\
+Mode graphique 256\,$\times$\,192 & 11 & essayé sur la carte\\
+Couleur par case de 8\,$\times$\,8 & 11 & simulation\\
+Son I2S & 12 & essayé sur la carte\\
+Film \code{.IMV} avec son & 12 & noir et blanc essayé ; couleur en simulation\\
+SDRAM et compilateur C & 14 & émulateur seulement ; compilateur = plan\\\bottomrule
+\end{tabularx}
+\newpage
+\ps{2}{Vue d'ensemble du système}
+\begin{figure}[H]\centering
+\includegraphics[page=3,trim=50 54 45 428,clip,width=\textwidth]{base/presentation_v1.pdf}
+\end{figure}
+\begin{retenir}[Ce que le schéma ne montre pas encore]
+Il date du 3 décembre. Depuis, deux blocs se sont ajoutés autour de la mémoire d'écran : une mémoire d'attributs de couleur (384 mots) et, à côté du processeur, une FIFO audio suivie d'un sérialiseur I2S à trois fils. Le décodeur d'adresses envoie vers eux les registres \code{0xF012} à \code{0xF015} (vidéo) et \code{0xF070} à \code{0xF072} (son).
+\end{retenir}
+
+\textbf{Principe directeur : tout est une adresse.} Le processeur ne connaît que \code{LW} et \code{SW}. Écrire un caractère à l'écran, allumer une LED, lire une touche ou envoyer un échantillon de son sont des accès mémoire vers des adresses réservées ; un décodeur d'adresses aiguille chaque accès vers le bon bloc.
+
+Une seule horloge de 25,2 MHz (obtenue par PLL à partir du quartz de 27 MHz) cadence le processeur, la mémoire, la vidéo, l'UART, le SPI et le son. Seul l'hôte USB tourne à 12 MHz ; le passage d'une horloge à l'autre est traité explicitement (chapitre 6 du document complet).
+\newpage
+\ps{3}{Le jeu d'instructions}
+Toutes les instructions font 16 bits. L'opcode (bits 15 à 12) choisit l'opération, les champs suivants désignent les registres. Cinq formats suffisent : R (registre-registre), I (immédiat), L (chargement d'octet), B (branchement), J (saut).
+\begin{figure}[H]\centering
+\includegraphics[page=4,trim=50 317 45 240,clip,width=0.9\textwidth]{base/presentation_v1.pdf}
+\end{figure}
+\vspace{-8pt}
+{\small\begin{tabularx}{\textwidth}{@{}>{\ttfamily}p{0.7cm}>{\ttfamily}p{3.9cm}Y>{\ttfamily}p{0.7cm}>{\ttfamily}p{3.1cm}Y@{}}\toprule
+\textrm{\bfseries Op.} & \textrm{\bfseries Mnémonique} & \bfseries Rôle & \textrm{\bfseries Op.} & \textrm{\bfseries Mnémonique} & \bfseries Rôle\\\midrule
+0 & ADD SUB AND OR XOR SLL SRL SRA & ALU & 5 & LUI rd,imm8 & octet haut\\
+1 & ADDI rd,rs1,imm6 & addition immédiate & 6 & Bcc imm9 & branchement\\
+2 & LW rd,imm6(rs1) & lecture mémoire & 7 & JAL imm12 & appel\\
+3 & SW rs,imm6(rs1) & écriture mémoire & 8 & JALR rd,rs1,imm6 & appel indirect\\
+4 & LLI rd,imm8 & octet bas & 9 & HALT & arrêt\\
+\rowcolor{bviolet}\textrm{\bfseries\vi{A}} & \vi{MUL MULH MULHU DIV DIVU REM REMU} & \vi{\textrm{nouveau (ISA v1.1)}} & B--F & \textrm{réservés} & \textrm{arrêt}\\\bottomrule
+\end{tabularx}}
+
+\begin{statut}[Nouveau : multiplication et division]
+L'opcode \code{0xA} est une instruction de format R dont le champ \code{fn} choisit l'opération. La multiplication (\code{MUL}, \code{MULH}, \code{MULHU}) prend 3 cycles, comme les autres instructions. La division et le reste (\code{DIV}, \code{DIVU}, \code{REM}, \code{REMU}) prennent 20 cycles : la machine à états gagne un état \code{S\_DIV} qui répète 16 fois « décaler, soustraire, garder si ça passe ». Les drapeaux ne changent pas. Diviser par zéro donne \code{0xFFFF} pour le quotient et le dividende pour le reste, sans bloquer. Exemples d'encodage : \code{MUL R1,R2,R3} = \code{0xA298}, \code{DIV R4,R1,R2} = \code{0xA856}.
+\end{statut}
+Une entrée \code{d\_ready} permet à une mémoire lente de faire attendre le processeur ; elle est reliée à 1, donc sans cycle de plus. Huit conditions de branchement lisent les drapeaux Z, N, C, V.
+
+\begin{piege}[Un piège connu]
+Le drapeau C est une retenue pour ADD/ADDI mais un emprunt pour SUB/CMP. Ainsi \code{ADDI R1,R1,-1} met C à 1 : on teste Z, pas C, pour boucler.
+\end{piege}
+\newpage
+\ps{11}{Mode graphique et couleur}
+\textbf{Une image dans la mémoire d'écran.} Le mode graphique réutilise la mémoire d'écran : 256\,$\times$\,192 points à 1 bit font 3\,072 mots, soit 16 mots par ligne, et le point de gauche est le bit 15. L'image est doublée (chaque point fait 2\,$\times$\,2 points d'écran) et centrée dans l'écran de 640\,$\times$\,480 ; le reste est une bordure.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[x=0.0094cm,y=-0.0094cm]
+ \draw[fill=lgray,draw=imgray] (0,0) rectangle (640,480);
+ \draw[fill=white,draw=imblue,line width=0.8pt] (64,48) rectangle (576,432);
+ \foreach \i in {1,...,7}{\draw[imblue!25,line width=0.3pt] (64+64*\i,48)--(64+64*\i,432);}
+ \foreach \i in {1,...,5}{\draw[imblue!25,line width=0.3pt] (64,48+64*\i)--(576,48+64*\i);}
+ \node[font=\sffamily\semibold\small,text=imblue] at (320,240) {image 256\,$\times$\,192};
+ \node[lab] at (320,282) {chaque point = 2\,$\times$\,2 points d'écran};
+ \node[lab,anchor=south] at (320,-6) {640 points};
+ \node[lab,rotate=90,anchor=south] at (-8,240) {480 lignes};
+ \node[lab] at (320,24) {bordure (couleur du fond, \code{VID\_COLORS})};
+ \draw[ar,imorange] (64,470)--(576,470) node[midway,below,lab,text=imorange]{512 points};
+ \node[lab,anchor=west] at (650,48) {$x = 64$, $y = 48$};
+ \node[lab,anchor=west] at (650,432) {$x = 575$, $y = 431$};
+\end{tikzpicture}
+\caption*{L'image 256\,$\times$\,192 doublée occupe le centre de l'écran.}
+\end{figure}
+\vspace{-6pt}
+\begin{tabularx}{\textwidth}{@{}>{\ttfamily}p{1.6cm}>{\ttfamily}p{2.4cm}Y@{}}\toprule
+\textrm{\bfseries Adresse} & \textrm{\bfseries Nom} & \bfseries Contenu\\\midrule
+0xF012 & VID\_MODE & bit 0 : graphique ; bit 1 : couleur par case\\
+0xF013 & VID\_COLORS & fond (bits 7 à 4) et encre (bits 3 à 0) ; au reset \code{0x0F}\\
+0xF014 & VID\_FRAME & compteur, +1 à chaque blanking vertical (60 fois par seconde)\\\bottomrule
+\end{tabularx}
+
+\textbf{La couleur par case, comme sur le ZX Spectrum.} L'image reste à 1 bit par point, mais chaque case de 8\,$\times$\,8 points reçoit sa propre paire fond/encre parmi 16 couleurs. Ces paires vivent dans 384 mots d'attributs à partir de \code{0x8C00} : un octet \{fond, encre\} par case, deux cases par mot. Le coût est un seul bloc mémoire de plus. La contrepartie : deux couleurs par case, pas davantage.
+
+\textbf{L'essai du 4 bits par point (option C).} Pour avoir 16 couleurs par point, il faut 4 bits par point : 256\,$\times$\,144 points occupent 9\,216 mots, soit 6 blocs mémoire de plus. En simulation, tout fonctionne. À la synthèse, Gowin répond \code{IF0008} : la police de caractères ne trouve plus de bloc mémoire et se rabat sur 32\,768 LUT, alors que la puce n'en a que 20\,736.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[x=0.36cm,y=-0.62cm]
+ \def\bar#1#2#3#4#5{% y, x0, w, couleur, texte
+   \fill[#4!25,draw=#4!70!black,line width=0.4pt] (#2,#1) rectangle (#2+#3,#1+0.7);
+   \node[font=\sffamily\fontsize{5.5}{6}\selectfont] at (#2+#3/2,#1+0.35) {#5};}
+ % v1 : 38
+ \node[lab,anchor=east] at (-0.3,0.35) {v1 (38)};
+ \bar{0}{0}{32}{imblue}{RAM 32}\bar{0}{32}{4}{imgreen}{4}\bar{0}{36}{2}{imviolet}{2}
+ \node[lab,anchor=west] at (38.3,0.35) {38};
+ % v2 A : 40
+ \node[lab,anchor=east] at (-0.3,1.55) {v2 option A (40)};
+ \bar{1.2}{0}{32}{imblue}{RAM 32}\bar{1.2}{32}{4}{imgreen}{4}\bar{1.2}{36}{2}{imviolet}{2}\bar{1.2}{38}{1}{imorange}{}\bar{1.2}{39}{1}{imorange}{}
+ \node[lab,anchor=west] at (40.3,1.55) {40};
+ % C : 46
+ \node[lab,anchor=east] at (-0.3,2.75) {option C (46)};
+ \bar{2.4}{0}{32}{imblue}{RAM 32}\bar{2.4}{32}{4}{imgreen}{4}\bar{2.4}{36}{2}{imviolet}{2}\bar{2.4}{38}{1}{imorange}{}\bar{2.4}{39}{1}{imorange}{}\bar{2.4}{40}{6}{imviolet!60!red}{6}
+ \node[lab,anchor=west] at (46.3,2.75) {46};
+ \draw[imorange,dashed,line width=0.8pt] (46,-0.35)--(46,3.4) node[pos=0,above,lab,text=imorange]{limite : 46 blocs};
+ \node[lab,anchor=west,align=left] at (0,4.3) {bleu : RAM du CPU\ \ vert : VRAM\ \ violet : police\ \ orange : FIFO audio et attributs\\ rouge : pages 1 et 2 de l'option C};
+\end{tikzpicture}
+\caption*{Blocs mémoire de la puce (46 au total) selon la version.}
+\end{figure}
+\begin{retenir}[Décision du 5 décembre]
+On garde l'\textbf{option A} (couleur par case : 40 blocs sur 46, résolution 256\,$\times$\,192). L'option C reste dans le dépôt, validée en simulation. Leçon : compter les blocs mémoire avant d'écrire le Verilog, car c'est la mémoire, pas la logique, qui est rare sur cette puce.
+\end{retenir}
+\newpage
+\ps{12}{Le son et le film}
+\textbf{Du processeur au haut-parleur.} L'amplificateur MAX98357A de la Tang Nano 20K attend un flux série à trois fils, le I2S. Le processeur écrit ses échantillons dans une FIFO ; un sérialiseur les lit à cadence fixe. Tout vient de l'horloge unique : 25,2 MHz $\div$ 50 donne l'horloge de bit BCLK = 504 kHz, puis $\div$ 32 donne la fréquence d'échantillonnage de 15\,750 Hz (soit 525 échantillons par image à 30 images par seconde).
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=7mm,scale=1.35,transform shape]
+ \node[bx=imblue] (cpu) {CPU\\[-1pt]{\fontsize{5.5}{6}\selectfont\mdseries \code{SW} sur \code{AUD\_DATA}}};
+ \node[bx=imgreen,right=of cpu] (fifo) {FIFO\\[-1pt]{\fontsize{5.5}{6}\selectfont\mdseries 1\,024 mots, 1 bloc}};
+ \node[bx=imviolet,right=of fifo] (ser) {sérialiseur I2S\\[-1pt]{\fontsize{5.5}{6}\selectfont\mdseries 16 bits, volume}};
+ \node[bx=imorange,right=of ser] (amp) {MAX98357A};
+ \node[bx=imgray,right=of amp,fill=lgray] (hp) {haut-parleur};
+ \draw[ar] (cpu)--(fifo); \draw[ar] (fifo)--(ser); \draw[ar] (ser)--(amp); \draw[ar] (amp)--(hp);
+ \node[tt,above=4.2mm of $(ser.east)!0.5!(amp.west)$] {DIN, BCLK, WS};
+ \node[lab,below=6mm of fifo,xshift=12mm] {horloge unique 25,2\,MHz : \code{÷\,50} donne BCLK = 504\,kHz, puis \code{÷\,32} donne WS = 15\,750\,Hz};
+\end{tikzpicture}
+\caption*{La chaîne du son : le processeur remplit la FIFO, un sérialiseur lit les échantillons.}
+\end{figure}
+\vspace{-6pt}
+\begin{tabularx}{\textwidth}{@{}>{\ttfamily}p{1.6cm}>{\ttfamily}p{2.4cm}Y@{}}\toprule
+\textrm{\bfseries Adresse} & \textrm{\bfseries Nom} & \bfseries Contenu\\\midrule
+0xF070 & AUD\_CTRL & commande (marche, volume)\\
+0xF071 & AUD\_DATA & écrire un échantillon dans la FIFO de 1\,024 mots\\
+0xF072 & AUD\_STAT & état de la FIFO\\\bottomrule
+\end{tabularx}
+\textbf{Sur la carte :} le son marche. Le piège était matériel : le haut-parleur doit être relié aux deux sorties de l'amplificateur.
+
+\textbf{Lire un film.} Un \code{.mp4} (H.264) est trop lourd à décoder pour un processeur à 8 millions d'instructions par seconde. La conversion se fait donc sur le Mac, une seule fois, avec \code{mkimv.py} et ffmpeg.
+\begin{figure}[H]\centering
+\begin{tikzpicture}[node distance=3.5mm,every node/.style={font=\sffamily\scriptsize},scale=1.12,transform shape]
+ \node[bx=imblue,text width=22mm] (a) {1.\ cadence\\{\fontsize{5.5}{6}\selectfont\mdseries 30 images par seconde}};
+ \node[bx=imgreen,text width=22mm,right=of a] (b) {2.\ taille\\{\fontsize{5.5}{6}\selectfont\mdseries tient dans 256\,$\times$\,192, bandes noires}};
+ \node[bx=imorange,text width=22mm,right=of b] (c) {3.\ couleurs\\{\fontsize{5.5}{6}\selectfont\mdseries gris (ou paire par case)}};
+ \node[bx=imviolet,text width=22mm,right=of c] (d) {4.\ 1 bit\\{\fontsize{5.5}{6}\selectfont\mdseries seuil ou tramage de Bayer}};
+ \node[bx=imblue,text width=22mm,right=of d] (e) {5.\ jetons\\{\fontsize{5.5}{6}\selectfont\mdseries seulement ce qui change}};
+ \draw[ar](a)--(b);\draw[ar](b)--(c);\draw[ar](c)--(d);\draw[ar](d)--(e);
+\end{tikzpicture}
+\caption*{De la vidéo du Mac au fichier \code{.IMV} sur la carte microSD.}
+\end{figure}
+Le fichier \code{.IMV} ressemble à un flip-book : pour chaque image, un nombre d'échantillons audio puis des \emph{jetons} qui disent seulement ce qui change (\code{SAUTE}, \code{COPIE}, \code{REMPLIT}, fin d'image). Le lecteur \code{PLAY.IMX} lit la carte par secteurs en continu (commande \code{CMD18}) et reçoit les mots par \code{SD\_WORD}, 66 cycles pour 16 bits.
+
+\textbf{La course avec le balayage.} Une image dure $1/30\ \mathrm{s} = 840\,000$ cycles. Comme il n'y a qu'une image en mémoire, le processeur dessine \emph{pendant} que l'écran s'affiche et doit rester en avance sur le faisceau. Le lecteur démarre avec 2,9 ms de marge ; la pire image du film de test (Bad Apple) demande 8,2 ms d'écriture. L'émulateur vérifie la règle mot par mot : 6\,572 images sur 6\,572, 3\,450\,300 échantillons. Le film en couleur (5\,221 images) garde 3,55 ms de marge.
+
+\begin{statut}[Statut]
+Film en noir et blanc avec son : essayé sur la carte, image propre, son très bon. Film en couleur : validé par l'émulateur seulement.
+\end{statut}
+\newpage
+\ps{13}{Résultats : ressources et tests}
+\begin{figure}[H]\centering
+\includegraphics[page=11,trim=50 497 45 98,clip,width=0.95\textwidth]{base/presentation_v1.pdf}
+\end{figure}
+\vspace{-6pt}
+\begin{tabularx}{\textwidth}{@{}p{3.6cm}rrrY@{}}\toprule
+\bfseries Ressource & \bfseries Utilisé & \bfseries Disponible & \bfseries Taux & \bfseries Remarque\\\midrule
+Logique (LUT) & 2\,431 & 20\,736 & 12 \% & mesure du 3 décembre\\
+Registres & 1\,010 & 15\,750 & 7 \% & mesure du 3 décembre\\
+Blocs mémoire & 38 & 46 & 83 \% & version 1, mesuré\\
+Blocs mémoire & $\approx 40$ & 46 & 87 \% & version 2, \textit{calculé} (FIFO audio, attributs)\\\bottomrule
+\end{tabularx}
+
+Le bloc le plus coûteux reste l'hôte USB (864 LUT), devant le processeur avec son ALU (635 LUT). Ce qui limite est la mémoire, pas la logique ; la version 2 rapproche la puce de la saturation.
+
+\textbf{Tests.} Des bancs de test Verilog vérifient le processeur (test aléatoire contre un modèle de l'ISA), l'encodeur TMDS, la sortie vidéo (image décodée), l'hôte USB (contre un faux clavier), l'UART, la carte SD, le moniteur et le système de fichiers. Depuis le 3 décembre : multiplication et division (4\,792 vecteurs, 17 fautes injectées sur 18 détectées), émetteur de son (\code{tb\_audio\_ref}), chaîne image et son (\code{tb\_av\_ref}), lecteur de film et émulateur de SDRAM (17 fautes injectées détectées). Une commande (\code{./run\_tests.sh}) les lance.
+
+\ps{14}{Limites et suite}
+\textbf{Limites actuelles.}
+\begin{itemize}
+\item Multiplication, division, couleur par case, film en couleur et vrai clavier USB : pas encore documentés sur la carte.
+\item Pas d'interruptions (opcodes \code{0xB} à \code{0xF} réservés).
+\item Pas de 16 couleurs par point : l'option 4 bits est refusée par Gowin (mémoire saturée).
+\item RAM limitée à 32\,768 mots ; la SDRAM de la carte n'est pas encore branchée (seul l'émulateur existe).
+\end{itemize}
+\textbf{Prochaines étapes.}
+\begin{enumerate}[leftmargin=16pt,itemsep=1pt]
+\item Essais sur la carte : multiplication et division, couleur par case, film en couleur, clavier réel.
+\item Contrôleur de SDRAM (phase M3) puis intégration (M5) : fenêtres à \code{0xA000} et \code{0xC000}, 512 banques de 8\,192 mots. Les latences annoncées sont des estimations, à mesurer.
+\item Assembleur sur l'IM-1, puis compilateur C réduit (phases C1 à C4). Pour l'instant, c'est un plan.
+\end{enumerate}
+\end{document}

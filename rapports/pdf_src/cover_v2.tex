@@ -1,0 +1,9 @@
+\documentclass[a4paper]{report}
+\makeatletter\input{style.tex}\makeatother
+\begin{document}
+\includepdf[pages={1},pagecommand={\thispagestyle{empty}\begin{tikzpicture}[remember picture,overlay]
+\fill[white] ($(current page.north west)+(184pt,-753pt)$) rectangle ($(current page.north west)+(540pt,-782pt)$);
+\node[anchor=north west,inner sep=0pt,font=\fontsize{10}{12}\selectfont] at ($(current page.north west)+(185pt,-757pt)$){dépôt IM-1 : \texttt{im1\_ref.v}, rapports 00 à 12, outils Python};
+\node[anchor=north west,inner sep=0pt,font=\fontsize{10}{12}\selectfont] at ($(current page.north west)+(185pt,-771pt)$){5 décembre 2026 \textbf{\color{imviolet}(version 2 : partie II, chapitres 12 à 19)}};
+\end{tikzpicture}}]{base/architecture_v1.pdf}
+\end{document}

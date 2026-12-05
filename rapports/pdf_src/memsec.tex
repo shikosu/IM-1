@@ -1,0 +1,40 @@
+\documentclass[border=0pt,varwidth=459pt]{standalone}
+\makeatletter\input{style.tex}\makeatother
+\pagestyle{empty}\newcommand{\vi}[1]{\textcolor{imviolet}{#1}}
+\begin{document}
+{\bfseries\fontsize{14.3}{18}\selectfont\textcolor{imblue}{7}\hspace{9pt}Mémoire et entrées/sorties}\par\vspace{6pt}
+\noindent\begin{minipage}[t]{8.6cm}\vspace{0pt}
+\begin{tikzpicture}[x=0.82cm,y=-0.68cm]
+ \def\seg#1#2#3#4#5{% y0, y1, couleur, texte, style
+   \draw[#5,fill=#3!14,draw=#3!70!black,line width=0.5pt] (2.2,#1) rectangle (8.6,#2);
+   \node[font=\sffamily\semibold\scriptsize] at (5.4,{(#1+#2)/2}) {#4};}
+ \seg{0}{0.7}{imblue}{Moniteur (protégé en écriture)}{}
+ \seg{0.7}{1.1}{imblue}{variables}{}
+ \seg{1.1}{2.6}{imblue}{RAM utilisateur : programmes}{}
+ \seg{2.6}{3.1}{imblue}{tampons secteur, historique, pile}{}
+ \seg{3.1}{3.8}{imgreen}{VRAM : texte ou image}{}
+ \seg{3.8}{4.3}{imgreen}{attributs de couleur (v2)}{}
+ \seg{4.3}{5.1}{imviolet}{extension du moniteur, 4 K mots (prévue)}{dashed}
+ \seg{5.1}{6.2}{imorange}{fenêtre 0, SDRAM (prévue)}{dashed}
+ \seg{6.2}{7.3}{imorange}{fenêtre 1, SDRAM (prévue)}{dashed}
+ \seg{7.3}{7.8}{imgray}{réservé}{dashed}
+ \seg{7.8}{8.5}{imviolet}{registres d'E/S (+ \code{BANK0}, \code{BANK1})}{}
+ \foreach \y/\a in {0/0000,0.7/0F00,1.1/1000,2.6/7C00,3.1/8000,3.8/8C00,4.3/9000,5.1/A000,6.2/C000,7.3/E000,7.8/F000}{\node[tt,anchor=east] at (2.1,\y+0.12) {\a};}
+ \node[tt,anchor=east] at (2.1,8.5) {FFFF};
+ \node[lab,anchor=west] at (8.8,1.8) {BSRAM, 32 blocs};
+ \node[lab,anchor=west] at (8.8,3.6) {BSRAM};
+ \node[lab,anchor=west] at (8.8,6.2) {SDRAM par banques};
+\end{tikzpicture}
+\end{minipage}\hfill\begin{minipage}[t]{6.1cm}\vspace{0pt}\small\linespread{1.1}\selectfont
+Le processeur voit 65\,536 mots. Seule une partie est de la vraie mémoire :
+\begin{itemize}\setlength\itemsep{1pt}
+\item \code{0x0000}--\code{0x7FFF} : RAM, moniteur protégé, variables, programmes, pile ;
+\item \code{0x8000}--\code{0x8BFF} : mémoire d'écran (texte 80\,$\times$\,30 ou image) ;
+\item \code{0x8C00}--\code{0x8D7F} : attributs de couleur \vi{(nouveau)} ;
+\item \code{0xF000}--\code{0xF0FF} : registres d'E/S (clavier, curseur, timer, LEDs, UART, SD, vidéo, son).
+\end{itemize}
+Traits pointillés : prévu, pas encore construit (SDRAM par fenêtres de 8\,K mots, rapport 08).
+
+Le clavier arrive par une file de 16 événements : lire un événement le retire de la file.
+\end{minipage}
+\end{document}

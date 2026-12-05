@@ -1,0 +1,67 @@
+% Style commun aux deux documents IM-1 (reproduit celui de la version 1 : Inter, bleu #1d4ed8)
+\usepackage{fontspec}
+\setmainfont{Inter}[Path=/usr/share/fonts/opentype/inter/,Extension=.otf,
+  UprightFont=*-Regular,BoldFont=*-ExtraBold,ItalicFont=*-Italic,BoldItalicFont=*-ExtraBoldItalic]
+\newfontfamily\semibold{Inter}[Path=/usr/share/fonts/opentype/inter/,Extension=.otf,UprightFont=*-SemiBold]
+\setmonofont{DejaVu Sans Mono}[Scale=0.84]
+\usepackage{polyglossia}\setmainlanguage{french}
+\usepackage[a4paper,left=68pt,right=68pt,top=72pt,bottom=76pt,headheight=12pt,headsep=14pt,footskip=26pt]{geometry}
+\usepackage{xcolor,graphicx,booktabs,array,tabularx,longtable,enumitem,fancyhdr,titlesec,caption,microtype,tikz,pdfpages}
+\usetikzlibrary{arrows.meta,positioning,calc,fit,shapes.misc,decorations.pathreplacing,backgrounds}
+\usepackage{float}\usepackage{colortbl}
+\usepackage[most]{tcolorbox}
+\usepackage[hidelinks,pdfusetitle]{hyperref}
+\definecolor{imblue}{HTML}{1D4ED8}\definecolor{imviolet}{HTML}{6D28D9}
+\definecolor{imorange}{HTML}{C2410C}\definecolor{imgreen}{HTML}{15803D}
+\definecolor{imgray}{HTML}{99A4B3}\definecolor{imdark}{HTML}{0F172A}
+\definecolor{bgreen}{HTML}{F1F7F3}\definecolor{bviolet}{HTML}{F8F4FD}
+\definecolor{borange}{HTML}{FDF3EE}\definecolor{bblue}{HTML}{EEF3FD}
+\definecolor{lblue}{HTML}{DBE4FB}\definecolor{lviolet}{HTML}{E9DEFA}\definecolor{lorange}{HTML}{FADFD2}\definecolor{lgreen}{HTML}{D6EBDD}\definecolor{lgray}{HTML}{ECEFF3}
+\color{imdark}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt plus 1pt}
+\linespread{1.18}
+\raggedbottom
+\setlist{itemsep=1.5pt,topsep=3pt,parsep=0pt,leftmargin=14pt}
+\setlist[itemize]{label={\textcolor{imblue}{\textbullet}}}
+\renewcommand{\arraystretch}{1.25}
+\setlength{\tabcolsep}{5pt}
+\captionsetup{font={small,color=imgray},labelfont={bf,color=imdark},labelsep=space,justification=raggedright,singlelinecheck=false,skip=5pt}
+\renewcommand{\figurename}{Fig.}\renewcommand{\tablename}{Tab.}
+\renewcommand{\thefigure}{\thechapter.\arabic{figure}}
+% encadrés ---------------------------------------------------------------
+\newtcolorbox{im@box}[3]{enhanced,breakable,colback=#2,colframe=#2,boxrule=0pt,leftrule=2.2pt,
+  borderline west={2.2pt}{0pt}{#1},arc=0pt,left=7pt,right=7pt,top=6pt,bottom=5pt,before skip=17pt,after skip=7pt,
+  overlay unbroken and first={\node[anchor=south west,inner sep=1.5pt,font=\semibold\scriptsize,text=#1,fill=white] at ([xshift=2pt,yshift=-1pt]frame.north west){#3};}}
+\newenvironment{analogie}[1][Analogie]{\begin{im@box}{imgreen}{bgreen}{#1}\small}{\end{im@box}}
+\newenvironment{statut}[1][Statut]{\begin{im@box}{imviolet}{bviolet}{#1}\small}{\end{im@box}}
+\newenvironment{piege}[1][Un piège connu]{\begin{im@box}{imorange}{borange}{#1}\small}{\end{im@box}}
+\newenvironment{retenir}[1][À retenir]{\begin{im@box}{imblue}{bblue}{#1}\small}{\end{im@box}}
+% titres -----------------------------------------------------------------
+\newcommand{\imnum}[1]{\textcolor{imblue}{#1}}
+\titleformat{\section}{\bfseries\fontsize{14.3}{18}\selectfont}{\imnum{\thesection}}{9pt}{}
+\titlespacing*{\section}{0pt}{18pt}{7pt}
+\titleformat{\subsection}{\bfseries\fontsize{10.5}{14}\selectfont}{\imnum{\thesubsection}}{7pt}{}
+\titlespacing*{\subsection}{0pt}{12pt}{4pt}
+\titleformat{\chapter}[display]{\bfseries}{\fontsize{54}{54}\selectfont\textcolor{imblue}{\thechapter}}{12pt}{\fontsize{24.8}{30}\selectfont}
+\titlespacing*{\chapter}{0pt}{0pt}{16pt}
+\titleformat{name=\chapter,numberless}[display]{\bfseries}{}{0pt}{\fontsize{24.8}{30}\selectfont}
+% en-tête / pied ----------------------------------------------------------
+\pagestyle{fancy}\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\fancyhead[R]{\small\color{imgray}\@docname}
+\fancyfoot[C]{\small\thepage}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\small\thepage}\renewcommand{\headrulewidth}{0pt}}
+% utilitaires -------------------------------------------------------------
+\newcommand{\code}[1]{\texttt{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\figsrc}[1]{\par\vspace{2pt}{\scriptsize\color{imgray}#1}}
+\tikzset{
+ bx/.style={draw=#1!70!black,fill=#1!12,rounded corners=2pt,font=\sffamily\semibold\scriptsize,align=center,inner sep=3pt,minimum height=15pt,line width=0.5pt},
+ bx/.default=imblue,
+ ar/.style={-{Stealth[length=4pt]},line width=0.6pt,color=imdark!75},
+ lab/.style={font=\scriptsize,color=imdark!70,align=center},
+ tt/.style={font=\ttfamily\fontsize{6}{7}\selectfont}
+}
+\makeatletter
+\newcommand{\@docname}{IM-1 · architecture complète}
+\makeatother

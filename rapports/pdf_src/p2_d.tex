@@ -1,0 +1,171 @@
+% ============================================================ CHAPITRE 18
+\chapter{La SDRAM et le compilateur C : où en est-on}
+\section{Le projet, en une phrase}
+Le rapport 08 propose deux chantiers liés : brancher les \textbf{8\,Mo de SDRAM} intégrés dans le boîtier de la Tang Nano 20K, et écrire un \textbf{petit compilateur C qui tourne sur l'IM-1} (niveau Small-C avec \code{struct}, sans nombres flottants). Les décisions de départ sont prises : le compilateur tourne seulement sur l'IM-1 (le Mac ne sert qu'à le fabriquer), l'ISA gagne quelques instructions (fait : chapitre 13), et la SDRAM est vue par deux \emph{fenêtres de banques}.
+
+\begin{analogie}[Analogie : le bureau, le placard et la bibliothèque]
+La BSRAM est le bureau (rapide, petit) : le code qui s'exécute y reste. La SDRAM est le grand placard : le compilateur y range le texte source, la table des symboles et le code produit. La carte microSD est la bibliothèque : les fichiers qui restent quand on éteint.
+\end{analogie}
+
+\section{La carte mémoire prévue}
+La SDRAM de 8\,Mo contient 4\,194\,304 mots de 16 bits, soit \textbf{512 banques de 8\,192 mots}. Deux fenêtres de 8\,K mots montrent chacune une banque, choisie par un registre de 9 bits. Le processeur y accède avec des \code{LW} et des \code{SW} ordinaires, sans instruction nouvelle. Deux fenêtres (plutôt qu'une grande) permettent de copier d'une banque à l'autre sans passer par la BSRAM : le compilateur lit le source dans la fenêtre 0 pendant qu'il écrit le code produit dans la fenêtre 1.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[x=1cm,y=-1cm]
+ \def\seg#1#2#3#4#5{% y0, y1, couleur, texte, style
+   \draw[#5,fill=#3!14,draw=#3!70!black,line width=0.5pt] (2.2,#1) rectangle (8.6,#2);
+   \node[font=\sffamily\semibold\scriptsize] at (5.4,{(#1+#2)/2}) {#4};}
+ \seg{0}{0.7}{imblue}{Moniteur (protégé en écriture)}{}
+ \seg{0.7}{1.1}{imblue}{variables}{}
+ \seg{1.1}{2.6}{imblue}{RAM utilisateur : programmes, \code{cc.imx}, \code{as.imx}}{}
+ \seg{2.6}{3.1}{imblue}{tampons secteur, historique, pile}{}
+ \seg{3.1}{3.8}{imgreen}{VRAM : texte ou image}{}
+ \seg{3.8}{4.3}{imgreen}{attributs de couleur (v2)}{}
+ \seg{4.3}{5.1}{imviolet}{extension du moniteur, 4 K mots (prévue)}{dashed}
+ \seg{5.1}{6.2}{imorange}{fenêtre 0, SDRAM (prévue)}{dashed}
+ \seg{6.2}{7.3}{imorange}{fenêtre 1, SDRAM (prévue)}{dashed}
+ \seg{7.3}{7.8}{imgray}{réservé}{dashed}
+ \seg{7.8}{8.5}{imviolet}{registres d'E/S (+ \code{BANK0}, \code{BANK1})}{}
+ \foreach \y/\a in {0/0000,0.7/0F00,1.1/1000,2.6/7C00,3.1/8000,3.8/8C00,4.3/9000,5.1/A000,6.2/C000,7.3/E000,7.8/F000}{\node[tt,anchor=east] at (2.1,\y+0.12) {\a};}
+ \node[tt,anchor=east] at (2.1,8.5) {FFFF};
+ \node[lab,anchor=west] at (8.8,1.8) {BSRAM, 32 blocs};
+ \node[lab,anchor=west] at (8.8,3.6) {BSRAM};
+ \node[lab,anchor=west] at (8.8,6.2) {SDRAM par banques};
+\end{tikzpicture}
+\caption{La carte mémoire de l'IM-1. Traits pleins : déjà réalisé. Pointillés : prévu (rapport 08).}
+\end{figure}
+
+\section{L'avancement par phases}
+Le rapport 08 découpe le travail en deux branches parallèles, matériel et logiciel : si on bloque sur la SDRAM sur la carte, on continue le compilateur dans l'émulateur.
+
+\begin{table}[H]\centering\small
+\begin{tabularx}{\linewidth}{@{}l Y l@{}}
+\toprule
+\textbf{Phase} & \textbf{Contenu} & \textbf{État (5 décembre)}\\
+\midrule
+M0 & Décisions & faites\\
+M1 & Le processeur sait attendre (\code{d\_ready}) & \textbf{fait}, testé (chap. 13)\\
+M2 & ISA v1.1 : \code{MUL}/\code{DIV} & \textbf{fait}, testé (chap. 13)\\
+M3 & Contrôleur de SDRAM (Verilog, test sur la carte) & à faire\\
+M4 & Émulateur et outils Mac : fenêtres, \code{BANK0}/\code{BANK1} & \textbf{fait}\\
+M5 & Intégration sur la carte & à faire (après M3)\\
+M6 & Moniteur étendu, API de fichiers en flux & à faire\\
+C1 & Assembleur sur l'IM-1 (\code{as.imx}) & à faire\\
+C2--C4 & Compilateur : noyau, \code{struct}/\code{switch}/\code{\#define}, finition & à faire\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Ce que l'émulateur a déjà prouvé (M4).} 512 banques indépendantes (des motifs écrits dans une fenêtre et relus par l'autre), les limites exactes des fenêtres, les durées (\code{LW} = 5 cycles plus l'attente, \code{SW} = 3 cycles plus l'attente, aucune attente en BSRAM, VRAM et E/S), et une copie de 1\,Mo (524\,288 mots tous justes) en 11\,274\,139 cycles, soit 447\,ms ou 2,3\,Mo/s avec l'attente par défaut. 17 fautes injectées dans l'émulateur sont toutes détectées.
+
+\begin{piege}[Attention : ceci est une estimation]
+La latence de la SDRAM (8 à 12 cycles pour un \code{LW}) est une \emph{estimation} tirée de la documentation, pas une mesure. Il n'existe aucun contrôleur de SDRAM dans le Verilog actuel. Le chiffre de 2,3\,Mo/s dépend de cette estimation, et sera remplacé par une mesure à la phase M3.
+\end{piege}
+
+\section{Le compilateur : le plan}
+Sur l'IM-1, on tapera \code{vi hello.c} (l'éditeur du chapitre 8), puis \code{run cc.imx hello.c} (le compilateur écrit \code{HELLO.S}), puis \code{run as.imx hello.s} (l'assembleur écrit \code{HELLO.IMX}), puis \code{run hello.imx}. Le langage visé comprend \code{int}, \code{char}, \code{unsigned}, les pointeurs, les tableaux, les fonctions, \code{struct}, \code{typedef}, \code{switch}, \code{\#define} simple et \code{\#include}. Les arguments des fonctions passent par la pile, avec \code{R5} comme pointeur de cadre. Le compilateur sera écrit en assembleur IM-1 sur le Mac, testé dans l'émulateur par un dossier d'environ 30 petits programmes C avec leur sortie attendue, puis copié sur la carte. L'objectif de démonstration est de réécrire le cube du chapitre 8 en C, et de le compiler devant le public, sur la carte.
+
+% ============================================================ CHAPITRE 19
+\chapter{Bilan : ressources, tests et suite}
+\section{Les ressources}
+Les chiffres du chapitre 10 datent du 3 décembre (rapport Gowin sur la version 1.0). Depuis, la seule ressource qui a bougé de façon sûre est la mémoire :
+
+\begin{table}[H]\centering\small
+\begin{tabular}{@{}lr l@{}}
+\toprule
+\textbf{Contenu des blocs mémoire} & \textbf{Blocs} & \textbf{Remarque}\\
+\midrule
+RAM du processeur (32\,768 mots)    & 32 & inchangé\\
+VRAM (texte ou image)               &  4 & inchangé : 3 blocs par le calcul, 4 d'après le rapport de synthèse\\
+Police de caractères (4\,096 octets) &  2 & inchangé\\
+\textbf{Total version 1.0}          & \textbf{38} & mesuré\\
+FIFO du son                         &  1 & ajouté (chap. 15)\\
+Attributs de couleur                &  1 & ajouté (chap. 14)\\
+\textbf{Total version 2}            & \textbf{40} & \emph{calculé}, à relire dans le rapport Gowin\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Le passage de 38 à 40 est un \emph{calcul} : le rapport de synthèse de la version 2 n'est pas consigné dans le dépôt. Le nombre de LUT a aussi augmenté (sérialiseur I2S, séquenceur \code{SD\_WORD}, multiplieur et diviseur, multiplexeurs vidéo) ; il est à relire dans le rapport Gowin. Les 6 blocs de l'option C auraient porté le total à 46 : chapitre 17.
+
+\section{Les tests}
+Un seul script lance tout : \code{./run\_tests.sh} (une dizaine de minutes ; tout doit afficher OK).
+
+\begin{table}[H]\centering\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{5.6cm} Y@{}}
+\toprule
+\textbf{Banc} & \textbf{Ce qu'il vérifie}\\
+\midrule
+\code{tb\_cpu\_ref} & processeur : tests dirigés et test aléatoire contre un modèle de l'ISA ; v2 : \code{MUL}/\code{DIV} (sections T19 à T22), mémoire lente (\code{d\_ready})\\
+\code{tb\_gfx\_ref}, \code{tb\_gfx\_attr\_ref} & image 256\,$\times$\,192 décodée point par point depuis le TMDS ; avec attributs de couleur aléatoires\\
+\code{tb\_audio\_ref} & décodeur I2S indépendant : trame, fréquence, FIFO, sous-débit, débordement\\
+\code{tb\_sdword\_ref} & lecture de la carte par mots contre un esclave SPI de test\\
+\code{tb\_core\_av\_ref}, \code{tb\_core\_attr\_ref} & le vrai processeur exécute un programme qui dessine, colore et joue du son\\
+\code{tb\_gfx\_fb4\_ref}, \code{tb\_core\_fb4\_ref} & option C (4 bits par point), validée en simulation seulement\\
+\code{tb\_tmds\_ref}, \code{tb\_video\_ref}, \code{tb\_uart\_ref}, \code{tb\_usb\_ref}, \code{tb\_top\_ref} & TMDS, image 640\,$\times$\,480, UART, hôte USB contre un faux clavier, sommet (PLL, reset, 2\,000 symboles sérialisés)\\
+\code{tb\_sd\_ref}, \code{tb\_sd\_img\_ref} & carte microSD virtuelle, image écrite par le Mac\\
+\code{tb\_system\_ref}, \code{tb\_monitor\_uart\_ref}, \code{tb\_send\_ref}, \code{tb\_rainbow\_ref} & moniteur complet, console série, envoi par le câble\\
+\code{test\_play\_emu}, \code{test\_sdram\_emu}, \code{test\_muldiv\_emu} & lecteur de film, SDRAM de l'émulateur, vecteurs de \code{MUL}/\code{DIV} (Python)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Une règle qui a servi.} Les bancs ont été eux-mêmes testés en leur injectant des fautes exprès (octets du son inversés, bits d'image inversés, retenue oubliée dans le processeur) : un banc qui ne détecte aucune faute ne prouve rien.
+
+\section{Ce qui reste à faire}
+\begin{enumerate}[label=\textbf{\arabic*.},leftmargin=18pt]
+ \item \textbf{Consigner les essais sur la carte} : \code{MUL}/\code{DIV}, la couleur par case et le film en couleur n'ont pas de relevé dans le dépôt. Relire aussi le rapport Gowin complet (LUT, BSRAM, timing avec le fichier de contraintes chargé).
+ \item \textbf{Essayer avec le vrai clavier USB} : l'hôte USB n'est testé que contre un faux clavier.
+ \item \textbf{La SDRAM} : écrire le contrôleur (M3), puis l'intégrer (M5) et étendre le moniteur (M6).
+ \item \textbf{L'assembleur et le compilateur C} sur l'IM-1 (C1 à C4).
+ \item \textbf{Les couleurs par point}, si on le souhaite un jour : une image plus petite (192\,$\times$\,108) tiendrait dans la puce, ou bien la SDRAM comme tampon d'image.
+ \item Pistes plus lointaines du rapport 09 : SPI à 12,6\,MHz (lecture deux fois plus rapide), son compressé en ADPCM, double tampon d'image dans la SDRAM, répartition du système sur plusieurs cartes.
+\end{enumerate}
+
+% ============================================================ ANNEXE E
+\appendix
+\renewcommand{\thechapter}{\Alph{chapter}}
+\setcounter{chapter}{4}
+\chapter{Registres d'E/S ajoutés par la version 2}
+Cette annexe complète l'annexe B. Les adresses sont des adresses de \emph{mots} ; les registres de \code{0xF000} à \code{0xF0FF} sont décodés sur 8 bits.
+
+\begin{table}[H]\centering\small
+\begin{tabularx}{\linewidth}{@{}l l l Y@{}}
+\toprule
+\textbf{Adresse} & \textbf{Nom} & \textbf{Accès} & \textbf{Contenu}\\
+\midrule
+\code{0xF012} & \code{VID\_MODE}   & L/É & bit 0 : image 256\,$\times$\,192 ; bit 1 : couleur par case ; bit 2 : 4 bits par point (option C, ne tient pas dans la puce)\\
+\code{0xF013} & \code{VID\_COLORS} & L/É & bits 7 à 4 : fond et bordure ; bits 3 à 0 : encre ; reset \code{0x0F}\\
+\code{0xF014} & \code{VID\_FRAME}  & L & compteur +1 à chaque blanking vertical (60 Hz)\\
+\code{0xF015} & \code{FB\_PAGE}    & L/É & option C : page visible par la fenêtre \code{0xE000} (0 = page 1, 1 = page 2)\\
+\code{0xF053} & \code{SD\_WORD}    & L/É & carte SD par mots de 16 bits : écrire lance un échange ; lire rend le mot reçu et lance le suivant\\
+\code{0xF055} & \code{SD\_WLAST}   & L & le dernier mot reçu, sans rien relancer\\
+\code{0xF070} & \code{AUD\_CTRL}   & L/É & bit 0 : PLAY ; bit 1 : AMP ; bits 6 à 4 : volume ; bit 7 : vider la FIFO\\
+\code{0xF071} & \code{AUD\_DATA}   & É & deux échantillons 8 bits non signés (\code{0x80} = silence), octet haut en premier\\
+\code{0xF072} & \code{AUD\_STAT}   & L & bits 10 à 0 : mots dans la FIFO ; bit 14 : débordement ; bit 15 : sous-débit\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\textbf{Mémoire ajoutée.} \code{0x8C00}--\code{0x8D7F} : mémoire d'attributs de couleur (384 mots, deux cases par mot, octet haut = case de gauche ; lisible et inscriptible par le processeur ; le circuit ne l'efface jamais). \code{0xE000}--\code{0xEBFF} : fenêtre de l'option C.
+
+\textbf{Registres réservés pour la SDRAM (non réalisés).} \code{0xF060} \code{BANK0} (banque de la fenêtre \code{0xA000}), \code{0xF061} \code{BANK1} (banque de la fenêtre \code{0xC000}), \code{0xF062} \code{SDRAM\_STAT} (bit 0 : initialisation terminée).
+
+% ============================================================ ANNEXE F
+\chapter{Glossaire complémentaire}
+\begin{description}[leftmargin=0pt,labelsep=8pt,itemsep=2pt,font=\bfseries\semibold]
+ \item[Attribut] octet \code{\{fond, encre\}} d'une case de 8\,$\times$\,8 points ; deux attributs par mot de la mémoire d'attributs.
+ \item[BCLK, WS] horloge de bit et horloge de trame (gauche/droite) du bus I2S ; ici 504\,kHz et 15\,750\,Hz.
+ \item[BSRAM] « block SRAM » : blocs de mémoire de 16\,Kbits du FPGA. La puce en compte 46 ; c'est la ressource rare du projet.
+ \item[Colour clash] défaut de la couleur par case : deux couleurs au plus dans une case de 8\,$\times$\,8.
+ \item[\code{CMD18}] commande de la carte SD « lire plusieurs secteurs » : la carte envoie les secteurs à la suite sans autre commande.
+ \item[\code{d\_ready}] entrée du processeur : 0 = la mémoire n'a pas fini, le processeur attend sans rien changer.
+ \item[DSP] bloc multiplieur câblé du FPGA (ici 18\,$\times$\,18 bits), utilisé par \code{MUL}.
+ \item[Fenêtre de banque] zone d'adresses de 8\,K mots qui montre une partie de la SDRAM, choisie par un registre.
+ \item[FIFO] file « premier entré, premier sorti » : sert au clavier, à l'UART et au son.
+ \item[\code{.IMV}] fichier de film de l'IM-1 : en-tête, puis par image des mots de son et des jetons de différence.
+ \item[I2S] bus série à trois fils (BCLK, WS, DIN) pour envoyer du son numérique à un amplificateur.
+ \item[Jeton] mot de 16 bits du film qui dit « saute », « copie » ou « remplis » un nombre de mots d'écran.
+ \item[Restoring] méthode de division binaire où l'on annule la soustraction quand elle échoue ; un bit de quotient par cycle.
+ \item[Tramage de Bayer] façon de simuler des gris avec des points noirs et blancs en motif fixe.
+\end{description}

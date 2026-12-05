@@ -1,0 +1,26 @@
+\documentclass[a4paper]{report}
+\makeatletter\input{style.tex}\makeatother
+\newcommand{\ribbon}[1]{\begin{tikzpicture}[remember picture,overlay]
+ \node[anchor=north west,inner sep=0pt] at ($(current page.north west)+(68pt,-7pt)$){\begin{tcolorbox}[enhanced,width=459.3pt,colback=bviolet,colframe=imviolet,boxrule=0.5pt,arc=2pt,left=5pt,right=5pt,top=2.5pt,bottom=2.5pt,before skip=0pt,after skip=0pt]\fontsize{7}{8.6}\selectfont\textbf{\color{imviolet}Mise à jour v2.} #1\end{tcolorbox}};\end{tikzpicture}}
+\begin{document}
+\includepdf[pages={7-7},pagecommand={\thispagestyle{empty}}]{base/architecture_v1.pdf}
+\includepdf[pages={8},pagecommand={\thispagestyle{empty}\ribbon{la ligne « opcodes 0xA à 0xF réservés » n'est plus exacte : 0xA = MUL/DIV (§13.1). Les « 38 blocs mémoire sur 46 » deviennent environ 40 sur 46 avec le son et les couleurs (§19.1).}}]{base/architecture_v1.pdf}
+\includepdf[pages={9-10},pagecommand={\thispagestyle{empty}}]{base/architecture_v1.pdf}
+\includepdf[pages={11},pagecommand={\thispagestyle{empty}\ribbon{la carte a été essayée le 5 décembre (écran HDMI, microSD, mode graphique, son, film). Le statut « pas encore essayé » est remplacé par celui du §12.2.}}]{base/architecture_v1.pdf}
+\includepdf[pages={12-16},pagecommand={\thispagestyle{empty}}]{base/architecture_v1.pdf}
+\includepdf[pages={17},pagecommand={\thispagestyle{empty}\ribbon{l'opcode 0xA n'est plus réservé : MUL, MULH, MULHU, DIV, DIVU, REM, REMU (ISA v1.1, §13.1). Les opcodes 0xB à 0xF restent réservés.}}]{base/architecture_v1.pdf}
+\includepdf[pages={18-22},pagecommand={\thispagestyle{empty}}]{base/architecture_v1.pdf}
+\includepdf[pages={23},pagecommand={\thispagestyle{empty}\ribbon{l'opcode 0xA ne mène plus à HALT : MUL dure 3 cycles, la division 20 cycles (état supplémentaire S\_DIV, §13.2). Nouvelle entrée d\_ready : §13.2.3.}}]{base/architecture_v1.pdf}
+\includepdf[pages={24-28},pagecommand={\thispagestyle{empty}}]{base/architecture_v1.pdf}
+\includepdf[pages={29},pagecommand={\thispagestyle{empty}\ribbon{cette carte mémoire est celle de la v1.0. La mémoire d'attributs de couleur occupe 0x8C00 à 0x8D7F (§14.3). Les nouveaux registres d'E/S sont listés dans l'annexe E.}}]{base/architecture_v1.pdf}
+\includepdf[pages={30-34},pagecommand={\thispagestyle{empty}}]{base/architecture_v1.pdf}
+\includepdf[pages={35},pagecommand={\thispagestyle{empty}\ribbon{l'écran n'est plus seulement un écran texte : il a aussi un mode graphique 256 × 192, avec une paire fond/encre par case de 8 × 8 points (chapitre 14).}}]{base/architecture_v1.pdf}
+\includepdf[pages={36-60},pagecommand={\thispagestyle{empty}}]{base/architecture_v1.pdf}
+\includepdf[pages={61},pagecommand={\thispagestyle{empty}\ribbon{ces chiffres datent du 3 décembre (v1.0). Avec la FIFO du son et les attributs de couleur, on compte environ 40 blocs mémoire sur 46 (§19.1).}}]{base/architecture_v1.pdf}
+\includepdf[pages={62-63},pagecommand={\thispagestyle{empty}}]{base/architecture_v1.pdf}
+\includepdf[pages={64},pagecommand={\thispagestyle{empty}\ribbon{le premier essai sur la carte a eu lieu le 5 décembre. Le statut à jour, avec ce qui est essayé, simulé ou seulement prévu, est au §12.2.}}]{base/architecture_v1.pdf}
+\includepdf[pages={65},pagecommand={\thispagestyle{empty}\ribbon{multiplication et division sont faites (chapitre 13). La SDRAM n'est pas encore branchée, le compilateur est un plan (chapitre 18). Essai sur la carte : §12.2.}}]{base/architecture_v1.pdf}
+\includepdf[pages={66},pagecommand={\thispagestyle{empty}\ribbon{l'opcode 0xA est MUL/DIV (ISA v1.1, §13.1). Les opcodes 0xB à 0xF restent réservés.}}]{base/architecture_v1.pdf}
+\includepdf[pages={67},pagecommand={\thispagestyle{empty}\ribbon{registres ajoutés par la v2 (vidéo, son, carte SD par mots) : voir l'annexe E.}}]{base/architecture_v1.pdf}
+\includepdf[pages={68-69},pagecommand={\thispagestyle{empty}}]{base/architecture_v1.pdf}
+\end{document}

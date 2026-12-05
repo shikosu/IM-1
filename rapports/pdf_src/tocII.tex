@@ -1,0 +1,52 @@
+\documentclass[a4paper]{report}
+\makeatletter\input{style.tex}\makeatother
+\pagestyle{empty}
+\newcommand{\toc}[3]{}
+\begin{document}
+\thispagestyle{empty}
+\noindent{\fontsize{24}{28}\selectfont\bfseries\color{imdark} Table des matières, partie II}\par\vspace{4pt}
+{\small\color{imgray} Chapitres 12 à 19 et annexes E et F, ajoutés le 5 décembre 2026. La table des matières précédente couvre les chapitres 1 à 11 et les annexes A à D.}\par\vspace{14pt}
+{\setlength{\parskip}{0pt}\linespread{1}\fontsize{8.5}{10.5}\selectfont
+\vspace{3pt}\noindent\textbf{12\hspace{1em}Ce qui a changé depuis les chapitres 1 à 11}\dotfill\textbf{65}\par\vspace{2pt}
+\noindent\hspace{1.4em}12.1\hspace{0.8em}Les différences, point par point\dotfill 65\par
+\noindent\hspace{1.4em}12.2\hspace{0.8em}Où en est le projet, en toute honnêteté\dotfill 66\par
+\vspace{3pt}\noindent\textbf{13\hspace{1em}ISA v1.1 : multiplication et division}\dotfill\textbf{67}\par\vspace{2pt}
+\noindent\hspace{1.4em}13.1\hspace{0.8em}Le nouvel opcode \texttt{0xA}\dotfill 67\par
+\noindent\hspace{1.4em}13.2\hspace{0.8em}Ce qui change dans le processeur\dotfill 68\par
+\noindent\hspace{1.4em}13.3\hspace{0.8em}Comment on a vérifié\dotfill 69\par
+\vspace{3pt}\noindent\textbf{14\hspace{1em}Le mode graphique et la couleur par case}\dotfill\textbf{70}\par\vspace{2pt}
+\noindent\hspace{1.4em}14.1\hspace{0.8em}Une image dans la mémoire d'écran\dotfill 70\par
+\noindent\hspace{1.4em}14.2\hspace{0.8em}La géométrie de l'écran\dotfill 70\par
+\noindent\hspace{1.4em}14.3\hspace{0.8em}La couleur par case de 8\,$\times $\,8 points\dotfill 71\par
+\vspace{3pt}\noindent\textbf{15\hspace{1em}Le son : un émetteur I2S}\dotfill\textbf{73}\par\vspace{2pt}
+\noindent\hspace{1.4em}15.1\hspace{0.8em}Du processeur au haut-parleur\dotfill 73\par
+\noindent\hspace{1.4em}15.2\hspace{0.8em}Une fréquence qui tombe juste\dotfill 73\par
+\noindent\hspace{1.4em}15.3\hspace{0.8em}Les registres\dotfill 74\par
+\noindent\hspace{1.4em}15.4\hspace{0.8em}Le premier essai sur la carte\dotfill 74\par
+\noindent\hspace{1.4em}15.5\hspace{0.8em}Vérification\dotfill 75\par
+\vspace{3pt}\noindent\textbf{16\hspace{1em}Lire un film avec le son}\dotfill\textbf{76}\par\vspace{2pt}
+\noindent\hspace{1.4em}16.1\hspace{0.8em}Pourquoi on ne lit pas le \texttt{.mp4} directement\dotfill 76\par
+\noindent\hspace{1.4em}16.2\hspace{0.8em}La conversion en cinq étapes\dotfill 76\par
+\noindent\hspace{1.4em}16.3\hspace{0.8em}Le format \texttt{.IMV}\dotfill 77\par
+\noindent\hspace{1.4em}16.4\hspace{0.8em}Lire la carte vite : \texttt{CMD18} et \texttt{SD\_WORD}\dotfill 77\par
+\noindent\hspace{1.4em}16.5\hspace{0.8em}Le budget temps et la course avec le balayage\dotfill 78\par
+\noindent\hspace{1.4em}16.6\hspace{0.8em}Ce qui a été mesuré\dotfill 79\par
+\noindent\hspace{1.4em}16.7\hspace{0.8em}Mode d'emploi\dotfill 79\par
+\vspace{3pt}\noindent\textbf{17\hspace{1em}Les 16 couleurs : trois options, une seule tient dans la puce}\dotfill\textbf{80}\par\vspace{2pt}
+\noindent\hspace{1.4em}17.1\hspace{0.8em}Trois façons d'avoir de la couleur\dotfill 80\par
+\noindent\hspace{1.4em}17.2\hspace{0.8em}L'option C : 4 bits par point\dotfill 80\par
+\noindent\hspace{1.4em}17.3\hspace{0.8em}Le verdict de la puce\dotfill 80\par
+\noindent\hspace{1.4em}17.4\hspace{0.8em}Décision et leçon\dotfill 81\par
+\vspace{3pt}\noindent\textbf{18\hspace{1em}La SDRAM et le compilateur C : où en est-on}\dotfill\textbf{82}\par\vspace{2pt}
+\noindent\hspace{1.4em}18.1\hspace{0.8em}Le projet, en une phrase\dotfill 82\par
+\noindent\hspace{1.4em}18.2\hspace{0.8em}La carte mémoire prévue\dotfill 82\par
+\noindent\hspace{1.4em}18.3\hspace{0.8em}L'avancement par phases\dotfill 83\par
+\noindent\hspace{1.4em}18.4\hspace{0.8em}Le compilateur : le plan\dotfill 84\par
+\vspace{3pt}\noindent\textbf{19\hspace{1em}Bilan : ressources, tests et suite}\dotfill\textbf{85}\par\vspace{2pt}
+\noindent\hspace{1.4em}19.1\hspace{0.8em}Les ressources\dotfill 85\par
+\noindent\hspace{1.4em}19.2\hspace{0.8em}Les tests\dotfill 85\par
+\noindent\hspace{1.4em}19.3\hspace{0.8em}Ce qui reste à faire\dotfill 86\par
+\vspace{3pt}\noindent\textbf{E\hspace{1em}Registres d'E/S ajoutés par la version 2}\dotfill\textbf{87}\par\vspace{2pt}
+\vspace{3pt}\noindent\textbf{F\hspace{1em}Glossaire complémentaire}\dotfill\textbf{88}\par\vspace{2pt}
+}
+\end{document}
