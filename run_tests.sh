@@ -22,6 +22,9 @@ case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_sdram_emu
 out=$(python3 outils/test_sdram_emu.py 2>&1 | tail -1); echo "$out"   # SDRAM de l'emulateur : fenetres, banques, durees, extension 0x9000, copie de 1 Mo
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+printf '%-21s ' test_sdram_prog_emu
+out=$(python3 outils/test_sdram_prog_emu.py 2>&1 | tail -1); echo "$out"   # sdram_test.asm : OK sur SDRAM juste, ECHEC sur 4 pannes (bit colle, banque repliee, mot 0x1FFF, registres 10 bits)
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 run tb_cpu_ref    tb_cpu_ref.v
 run tb_gfx_ref    tb_av_ref.v          # mode graphique 256x192 : image decodee pixel par pixel, VID_FRAME (rapport 09)
 run tb_gfx_fb4_ref tb_av_ref.v         # image 4 bits par pixel 256x144 (pages 0, 1, 2) decodee pixel par pixel (rapport 12)
@@ -41,6 +44,8 @@ run tb_usb_ref    tb_system_ref.v
 run tb_top_ref    tb_system_ref.v
 run tb_top_kbd    tb_system_ref.v      # sommet complet + faux clavier USB (LED_MODE 3)
 run tb_top_noise  tb_system_ref.v      # idem avec des parasites sur D+ (filtre de la ligne J)
+run tb_top_health tb_system_ref.v      # reglages par defaut (LED_MODE 4) : 6 LEDs allumees quand tout va bien ; WS2812 eteinte (pixel noir en boucle)
+run tb_leds_sante tb_system_ref.v      # LED_MODE 4 au niveau du coeur : 111111, prise de main par W F030, retour apres reset
 run tb_monitor_uart_ref tb_system_ref.v # console UART du moniteur de mise en route
 run tb_sd_ref     tb_system_ref.v      # carte microSD : init, S, L, erreurs
 rm -f build/sd.img; python3 outils/im1sd.py put build/sd.img 3 exemples/hello.asm > /dev/null
@@ -55,6 +60,10 @@ printf '%-21s ' test_im1send
 out=$(python3 outils/test_im1send.py | tail -1); echo "$out"   # im1send.py contre un faux moniteur (pty)
 case "$out" in OK*) ;; *) status=1 ;; esac
 python3 outils/mk_monitor_uart.py > build/mk_monitor.log || { echo "ECHEC : generation du moniteur (build/mk_monitor.log)"; status=1; }
+python3 outils/mk_monitor_ext.py >> build/mk_monitor.log || { echo "ECHEC : generation de l'extension du moniteur (build/mk_monitor.log)"; status=1; }   # monitor_ext.hex (ROM 0x9000, phase M6) : apres mk_monitor_uart.py
+printf '%-21s ' test_stream_emu
+out=$(python3 outils/test_stream_emu.py 2>&1 | tail -1); echo "$out"   # M6 : API fichiers en flux (ops 6 a 10), copie de 100 Ko carte -> SDRAM -> fichier + fsck.fat, commandes BK et MT (sans mtools : outils/fat_img.py)
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 for sc in flat1 mbr8 far frag full run; do   # systeme de fichiers FAT32 du moniteur (emulateur Python + fsck.fat/mtools)
     printf '%-21s ' "fat32_$sc"
     out=$(python3 outils/test_fs_emu.py $sc 2>&1 | grep -c '^ECHEC')
@@ -84,6 +93,17 @@ case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_cube_mv_emu
 out=$(python3 outils/test_cube_mv_emu.py 2>&1 | tail -1); echo "$out"   # cube_mv.asm : 3 axes, vitesses, touches UART et USB
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+python3 outils/gen_sdram_test.py --start 509 --nb 3 --nw 512 -o build/sdram_test_rtl.asm > /dev/null
+python3 outils/im1send.py build/sdram_test_rtl.asm --words-out build/sdram_test_rtl_words.hex > /dev/null
+for tbm in tb_sdram_ok tb_sdram_fault; do   # IM-1 complet (im1r_core) + modele de la puce SDRAM (sdram/sdram_model.v) : sdram_test.asm par les fenetres (environ 30 s chacun)
+    printf '%-21s ' "$tbm"
+    if ! iverilog -g2005 -DIM1_SIM -s "$tbm" -o "build/$tbm" tb_sdram_sys.v sdram/sdram_model.v im1_ref.v 2> "build/$tbm.log"; then
+        echo "ECHEC de compilation (voir build/$tbm.log)"; status=1; continue
+    fi
+    out=$(vvp -n "build/$tbm" | tee -a "build/$tbm.log" | grep -E '^(OK|ECHEC)' | tail -1)
+    echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+done
 run tb_system_ref tb_system_ref.v      # le plus long (environ 1 minute)
 [ $status -eq 0 ] && echo "Tous les tests passent." || echo "Au moins un test a echoue."
 exit $status

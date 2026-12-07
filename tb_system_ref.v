@@ -1011,7 +1011,7 @@ module tb_top_ref;
     wire [5:0] led_n; wire utx, cp, cn; wire [2:0] dpp, dnn; wire dp, dm;
     assign (highz1, weak0) dp = 1'b0;
     assign (highz1, weak0) dm = 1'b0;
-    im1r_top #(.MONITOR_HEX("monitor_ref.hex"), .FONT_HEX("font_ref.hex")) dut (
+    im1r_top #(.MONITOR_HEX("monitor_ref.hex"), .FONT_HEX("font_ref.hex"), .LED_MODE(0)) dut (   // LED_MODE 0 : LEDs = registre (éteintes au repos)
         .clk27(clk27), .s1(s1), .s2(s2), .led_n(led_n), .uart_tx(utx), .uart_rx(urx),
         .sd_clk(), .sd_cmd(), .sd_dat0(1'b1), .sd_dat3(),
         .usb_dp(dp), .usb_dm(dm), .tmds_clk_p(cp), .tmds_clk_n(cn), .tmds_d_p(dpp), .tmds_d_n(dnn));
@@ -1814,4 +1814,129 @@ module tb_top_noise;
         else          $display("ECHEC tb_top_noise : %0d erreur(s)", err);
         $finish;
     end
+endmodule
+
+
+// =============================================================================
+//  tb_top_health : sommet complet avec les réglages PAR DÉFAUT (LED_MODE 4 : état de santé) + faux clavier.
+//  - quand tout fonctionne, les 6 LEDs sont allumées (led_n = 000000) ;
+//  - la LED RGB WS2812 (broche ws2812) reçoit en boucle UN pixel noir : 24 bits « 0 »
+//    (haut 10 cycles de clk_pix = 0,40 us, période 31 cycles = 1,23 us), séparés par un repos de plus de 280 us.
+// =============================================================================
+module tb_top_health;
+    reg clk27 = 0, s1 = 0, s2 = 0, urx = 1;
+    always #18.5185 clk27 = ~clk27;
+    wire [5:0] led_n; wire utx, cp, cn; wire [2:0] dpp, dnn; wire dp, dm; wire ws;
+    assign (highz1, weak0) dp = 1'b0;
+    assign (highz1, weak0) dm = 1'b0;
+    fake_keyboard kbd (.dp(dp), .dm(dm));
+    im1r_top #(.MONITOR_HEX("monitor_ref.hex"), .FONT_HEX("font_ref.hex")) dut (   // LED_MODE par défaut du sommet
+        .clk27(clk27), .s1(s1), .s2(s2), .led_n(led_n), .ws2812(ws), .uart_tx(utx), .uart_rx(urx),
+        .sd_clk(), .sd_cmd(), .sd_dat0(1'b1), .sd_dat3(),
+        .usb_dp(dp), .usb_dm(dm), .tmds_clk_p(cp), .tmds_clk_n(cn), .tmds_d_p(dpp), .tmds_d_n(dnn));
+    defparam dut.u_core.USB_MS_TICKS = 300;
+    defparam dut.u_core.USB_POLL_MS = 2;
+
+    // ---------- Mesures sur la ligne WS2812 ----------
+    integer nrise = 0, nfall = 0, nbad = 0, ngap = 0;
+    realtime t_rise = 0, t_prev = 0, d_hi, d_per, hi_min = 1.0e9, hi_max = 0, per_min = 1.0e9, per_max = 0, gap_min = 1.0e9;
+    always @(posedge ws) begin
+        if (nrise > 0) begin
+            d_per = $realtime - t_prev;
+            if (d_per < 20000.0) begin                         // dans une trame : période d'un bit
+                if (d_per < per_min) per_min = d_per;
+                if (d_per > per_max) per_max = d_per;
+            end else begin                                     // entre deux trames : repos
+                ngap = ngap + 1;
+                if (d_per < gap_min) gap_min = d_per;
+            end
+        end
+        t_prev = $realtime; t_rise = $realtime; nrise = nrise + 1;
+    end
+    always @(negedge ws) if (nrise > nfall) begin       // ignore le passage X -> 0 du démarrage
+        d_hi = $realtime - t_rise; nfall = nfall + 1;
+        if (d_hi < hi_min) hi_min = d_hi;
+        if (d_hi > hi_max) hi_max = d_hi;
+    end
+
+    integer err = 0, n;
+    initial begin
+        for (n = 0; n < 400 && led_n !== 6'b000000; n = n + 1) #50000;
+        if (led_n !== 6'b000000) begin $display("ECHEC : les 6 LEDs ne sont pas toutes allumees (led_n = %b)", led_n); err = err + 1; end
+        if (ws !== 1'b0) begin $display("ECHEC : ws2812 devrait etre bas au repos"); err = err + 1; end
+        // on attend au moins deux trames complètes (une trame toutes les 2,6 ms)
+        while ($realtime < 6800000.0) #50000;
+        if (nrise !== 48 || nfall !== 48) begin $display("ECHEC : %0d fronts montants / %0d descendants (attendu 48 = 2 trames de 24 bits)", nrise, nfall); err = err + 1; end
+        if (hi_min < 390.0 || hi_max > 405.0) begin $display("ECHEC : largeur du niveau haut %0f..%0f ns (attendu 397 ns = bit 0)", hi_min, hi_max); err = err + 1; end
+        if (per_min < 1220.0 || per_max > 1240.0) begin $display("ECHEC : periode d'un bit %0f..%0f ns (attendu 1230 ns)", per_min, per_max); err = err + 1; end
+        if (ngap !== 1 || gap_min < 280000.0) begin $display("ECHEC : repos entre trames : %0d repos, minimum %0f ns (attendu >= 280 us)", ngap, gap_min); err = err + 1; end
+        if (err == 0) $display("OK   tb_top_health : 6 LEDs allumees (LED_MODE 4 par defaut) ; WS2812 : 2 trames de 24 bits a 0 (0,40 us / 1,23 us), repos %0f us", gap_min / 1000.0);
+        else          $display("ECHEC tb_top_health : %0d erreur(s)", err);
+        $finish;
+    end
+endmodule
+
+
+// =============================================================================
+//  tb_leds_sante : LED_MODE 4 au niveau du cœur, avec le moniteur UART et un faux clavier.
+//  1) quand tout fonctionne : leds = 111111 ; 2) « W F030 0015 » : les LEDs appartiennent au programme (010101) ;
+//  3) « W F030 0000 » : toutes éteintes (le programme garde la main) ; 4) après un reset : l'état de santé revient.
+// =============================================================================
+module tb_leds_sante;
+    reg clk_pix = 0, clk_usb = 0, rst_n = 0;
+    always #19.8413 clk_pix = ~clk_pix;               // 25,2 MHz
+    always #41.6667 clk_usb = ~clk_usb;               // 12 MHz
+    wire dp, dm;
+    assign (highz1, weak0) dp = 1'b0;
+    assign (highz1, weak0) dm = 1'b0;
+    wire dp_o, dm_o, oe;
+    assign dp = oe ? dp_o : 1'bz;
+    assign dm = oe ? dm_o : 1'bz;
+    fake_keyboard kbd (.dp(dp), .dm(dm));
+
+    localparam CPB = 219;
+    localparam real BIT = CPB * 39.6826;
+    wire [5:0] leds; wire uart_tx, halted; reg uart_rx = 1;
+    wire [9:0] qr, qg, qb;
+    im1r_core #(.MONITOR_HEX("monitor_uart.hex"), .FONT_HEX("font_ref.hex"), .LED_MODE(4),
+                .CLK_HZ(25200000), .UART_CPB(CPB), .USB_MS_TICKS(300), .USB_POLL_MS(2)) dut (
+        .clk_pix(clk_pix), .rst_pix_n(rst_n), .rst_vid_n(rst_n), .clk_usb(clk_usb), .rst_usb_n(rst_n),
+        .btn_s2(1'b0), .leds(leds), .uart_tx(uart_tx), .uart_rx(uart_rx),
+        .sd_sck(), .sd_mosi(), .sd_cs(), .sd_miso(1'b1),
+        .usb_dp_i(dp), .usb_dm_i(dm), .usb_dp_o(dp_o), .usb_dm_o(dm_o), .usb_oe(oe),
+        .tmds_r(qr), .tmds_g(qg), .tmds_b(qb), .halted(halted));
+
+    task send_byte; input [7:0] v; integer i;
+        begin
+            uart_rx = 0; #(BIT);
+            for (i = 0; i < 8; i = i + 1) begin uart_rx = v[i]; #(BIT); end
+            uart_rx = 1; #(BIT);
+        end
+    endtask
+    task send_str; input [8*40-1:0] s; integer i, len;
+        begin
+            len = 0;
+            for (i = 0; i < 40; i = i + 1) if (s[8*i +: 8] != 0) len = i + 1;
+            for (i = len - 1; i >= 0; i = i - 1) send_byte(s[8*i +: 8]);
+        end
+    endtask
+
+    integer err = 0, k;
+    initial begin
+        #500 rst_n = 1;
+        for (k = 0; k < 600 && leds !== 6'b111111; k = k + 1) #50000;
+        if (leds !== 6'b111111) begin $display("ECHEC : etat de sante = %b (attendu 111111)", leds); err = err + 1; end
+        send_str("w f030 0015\015"); #(BIT*300);   // le moniteur répond (écho, exécution, invite) 
+        if (leds !== 6'b010101) begin $display("ECHEC : apres W F030 0015, LEDs = %b (attendu 010101)", leds); err = err + 1; end
+        send_str("w f030 0000\015"); #(BIT*300);   // le moniteur répond (écho, exécution, invite) 
+        if (leds !== 6'b000000) begin $display("ECHEC : apres W F030 0000, LEDs = %b (attendu 000000)", leds); err = err + 1; end
+        // reset : le programme perd la main, l'état de santé revient
+        rst_n = 0; #500; rst_n = 1;
+        for (k = 0; k < 600 && leds !== 6'b111111; k = k + 1) #50000;
+        if (leds !== 6'b111111) begin $display("ECHEC : apres reset, LEDs = %b (attendu 111111)", leds); err = err + 1; end
+        if (err == 0) $display("OK   tb_leds_sante : LED_MODE 4 : 111111 quand tout va bien, W F030 prend la main, le reset rend l'etat de sante");
+        else          $display("ECHEC tb_leds_sante : %0d erreur(s)", err);
+        $finish;
+    end
+    initial begin #600_000_000; $display("ECHEC tb_leds_sante : delai depasse (leds = %b)", leds); $finish; end
 endmodule

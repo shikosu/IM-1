@@ -17,6 +17,7 @@
 //    8. im1r_usb_phy      USB low-speed couche 1 (NRZI, bit stuffing, SYNC, EOP)
 //    9. im1r_usb_xact     USB couches 2-3 (paquets, CRC, transactions SETUP/IN/OUT)
 //   10. im1r_usb_kbd      USB couche 4 (énumération, scrutation, événements touches)
+//  10b. im1r_sdram        contrôleur de la SDRAM intégrée (8 Mo), fenêtres 0xA000–0xDFFF (phase M5, rapport 08)
 //   11. im1r_core         tout le système SANS primitive Gowin (simulable tel quel)
 //   12. im1r_top          sommet pour la Tang Nano 20K (rPLL, CLKDIV, OSER10, TLVDS_OBUF)
 //
@@ -32,7 +33,9 @@
 //    - microarchitecture EXACTEMENT celle du rapport 02 (3 cycles, 5 pour LW) ;
 //    - écritures interdites en 0x0000–0x0EFF (code et tables du moniteur),
 //      la zone variables 0x0F00–0x0FFF reste inscriptible ;
-//    - LEDs : paramètre LED_MODE (0 = registre 0xF030, 1 = debug USB + halted, 2 = mise en route) ;
+//    - LEDs : paramètre LED_MODE (0 = registre 0xF030, 1 = debug USB + halted, 2 = mise en route, 3 = diagnostic clavier,
+//      4 = état de santé : les 6 LEDs allumées = tout fonctionne ; valeur par défaut du sommet) ;
+//    - LED RGB WS2812 de la carte (broche 79) : maintenue éteinte par le module im1r_ws_off ;
 //    - bouton S1 = reset ; seul S2 reste lisible dans BUTTONS (bit 1).
 //
 //  Langage : Verilog-2001. Simulation : Icarus Verilog avec -DIM1_SIM
@@ -336,6 +339,36 @@ module im1r_ram #(
         if (b_we) mem[b_addr] <= b_wdata;
         else      b_q <= mem[b_addr];
     end
+endmodule
+
+// =============================================================================
+// 3 bis. ROM d'extension du moniteur : 4 K mots × 16 bits en 0x9000–0x9FFF (rapport 08, phase M6)
+// =============================================================================
+//  Deux ports de LECTURE, aucun port d'écriture : le contenu (monitor_ext.hex, 4096 mots bruts, sans « @ »)
+//  vient du fichier hex et ne peut pas être modifié par le programme (protection en écriture « de fait »).
+//  Port A : instructions (le CPU peut EXÉCUTER 0x9000–0x9FFF). Port B : données (LW dans cette zone).
+//  Lecture synchrone : la donnée arrive 1 cycle après l'adresse, comme la RAM. 4 blocs BSRAM.
+module im1r_extrom #(
+    parameter INIT = "monitor_ext.hex"
+) (
+    input  wire        clk,
+    input  wire [11:0] a_addr,
+    output reg  [15:0] a_q,
+    input  wire [11:0] b_addr,
+    output reg  [15:0] b_q
+);
+    reg [15:0] mem [0:4095];
+`ifdef IM1_SIM
+    integer i;
+`endif
+    initial begin
+`ifdef IM1_SIM
+        for (i = 0; i < 4096; i = i + 1) mem[i] = 16'h0000;   // simulation : 0 au lieu de X
+`endif
+        $readmemh(INIT, mem);
+    end
+    always @(posedge clk) a_q <= mem[a_addr];
+    always @(posedge clk) b_q <= mem[b_addr];
 endmodule
 
 
@@ -894,6 +927,10 @@ module im1r_audio #(
     wire        tick = (div == HALF - 1);
     wire        fall = tick & bclk;     // BCLK va passer de 1 à 0 : nouvelle période
     wire [4:0]  s_nx = slot + 5'd1;
+    // (déclarés ici, avant leur premier emploi : les iverilog récents refusent un fil utilisé avant sa déclaration)
+    reg  [7:0]  nxt8;                   // prochain échantillon, 8 bits non signé
+    wire [15:0] nxt_s = {~nxt8[7], nxt8[6:0], 8'h00};    // → signé 16 bits
+    wire [15:0] nxt16 = $signed(nxt_s) >>> vol;
     always @(posedge clk or negedge rst_clk_n) begin
         if (!rst_clk_n) begin
             div <= 6'd0; bclk <= 1'b0; slot <= 5'd31; ws <= 1'b0; din <= 1'b0;
@@ -916,9 +953,6 @@ module im1r_audio #(
     reg         half;                   // 1 = l'octet bas de « word » reste à jouer
     reg         got;                    // 1 = « word » vient d'être sorti pour cette trame
     reg  [1:0]  pop_st;                 // 0 rien, 1-2 : lecture de la FIFO en cours
-    reg  [7:0]  nxt8;                   // prochain échantillon, 8 bits non signé
-    wire [15:0] nxt_s = {~nxt8[7], nxt8[6:0], 8'h00};    // → signé 16 bits
-    wire [15:0] nxt16 = $signed(nxt_s) >>> vol;
     wire        flush = ctrl_we & ctrl_wdata[7];
     wire        pop_now = (pop_st == 2'd2);
     wire        push = data_we && level != 11'd1024;
@@ -1711,6 +1745,244 @@ endmodule
 
 
 // =============================================================================
+// 10b. Contrôleur de la SDRAM intégrée de la Tang Nano 20K (rapport 08, phases M3 et M5)
+// =============================================================================
+//  Fusionné ici depuis sdram/sdram_ctrl.v (validé en simulation et sur la carte, phase M3).
+//  Puce : EtronTech EM638325, 64 Mbit = 2M mots de 32 bits = 4 banques x 2048 lignes x 256 colonnes.
+//  Une seule requête à la fois, un mot de 16 bits, pas de rafale (BL = 1), accès avec auto-précharge.
+//  Horloge SDRAM = horloge du CPU (25,2 MHz) ; la puce reçoit l'horloge INVERSÉE (fait par le sommet).
+//
+//  Adresse (mot de 16 bits, 22 bits) :
+//      bit :  21 ........... 11 | 10  9 | 8 ......... 1 | 0
+//             ligne (11 bits)    | banque | colonne (8)   | moitié (0 = bits [15:0], 1 = bits [31:16])
+//
+//  Protocole côté CPU :
+//    - `req` = IMPULSION d'un cycle, accompagnée de req_we, req_addr, req_wdata (valables ce cycle-là) ;
+//    - `busy` monte au front qui suit l'impulsion et retombe quand l'accès est fini ;
+//    - une lecture rend sa donnée dans `rdata`, valide dès que `busy` est retombé et stable jusqu'à la lecture suivante ;
+//    - une requête envoyée avant la fin de l'initialisation (ou pendant un rafraîchissement) est MÉMORISÉE et servie
+//      dès que possible : le CPU n'a qu'à attendre `busy` ; on n'envoie PAS de `req` tant que busy = 1.
+//  Réglage de la lecture : `rd_extra` ajoute 0 à 3 cycles à l'instant où la donnée est échantillonnée.
+//  Sur la carte (essai du 06/12/2026) : les valeurs 0, 1 et 2 marchent, 3 échoue ; on prend 1 (milieu).
+//  Aucune primitive Gowin : ce module se simule directement avec Icarus (modèle de la puce : sdram/sdram_model.v).
+module im1r_sdram #(
+    parameter integer CLK_HZ       = 25_200_000,
+    parameter integer CAS_LAT      = 2,          // 2 ou 3 (tCK minimal de la puce : 10 ns à CL = 2)
+    parameter integer SDCLK_INV    = 1,          // 1 : la puce reçoit ~clk ; 0 : la puce reçoit clk
+    // Délais de la puce, grade -7 de la fiche EM638325 Rev 1.4 (en picosecondes). Le -6 est plus rapide :
+    // prendre le -7 est donc sûr pour les deux.
+    parameter integer TRC_PS       = 70_000,     // ACTIVE -> ACTIVE (même banque) et REFRESH -> commande
+    parameter integer TRAS_PS      = 49_000,     // ACTIVE -> PRECHARGE
+    parameter integer TRCD_PS      = 21_000,     // ACTIVE -> READ/WRITE
+    parameter integer TRP_PS       = 21_000,     // PRECHARGE -> commande
+    parameter integer TWR_CLK      = 2,          // dernière donnée écrite -> PRECHARGE (en cycles)
+    parameter integer TMRD_CLK     = 2,          // MODE REGISTER SET -> commande (en cycles)
+    parameter integer TAC_PS       = 6_000,      // front d'horloge de la puce -> donnée valide (CL = 2)
+    parameter integer RD_MARGIN_PS = 3_000,      // marge de lecture : établissement des bascules d'entrée + plots
+    parameter integer INIT_US      = 250,        // attente de mise en route (la fiche demande >= 200 us)
+    parameter integer REF_PS       = 14_000_000, // période de rafraîchissement : 64 ms / 4096 = 15,625 us, moins 10 %
+    parameter integer INIT_REFS    = 8           // nombre de rafraîchissements de l'initialisation (la fiche : >= 2)
+) (
+    input  wire        clk,
+    input  wire        rst_n,
+    // ---------------- côté CPU ----------------
+    input  wire        req,
+    input  wire        req_we,
+    input  wire [21:0] req_addr,
+    input  wire [15:0] req_wdata,
+    output reg         busy,
+    output reg  [15:0] rdata,
+    output reg         init_done,
+    input  wire [1:0]  rd_extra,
+    // ---------------- côté puce ----------------
+    output wire        sd_cke,
+    output reg         sd_cs_n,
+    output reg         sd_ras_n,
+    output reg         sd_cas_n,
+    output reg         sd_we_n,
+    output reg  [10:0] sd_addr,
+    output reg  [1:0]  sd_ba,
+    output reg  [3:0]  sd_dqm,
+    input  wire [31:0] sd_dq_i,
+    output reg  [31:0] sd_dq_o,
+    output reg         sd_dq_oe
+);
+    // ---------------- Délais convertis en cycles (arrondis vers le haut) ----------------
+    localparam integer PERIOD_PS = 1_000_000_000 / (CLK_HZ / 1000);          // 25,2 MHz -> 39 682 ps
+    localparam integer T_RC   = (TRC_PS  + PERIOD_PS - 1) / PERIOD_PS;
+    localparam integer T_RAS  = (TRAS_PS + PERIOD_PS - 1) / PERIOD_PS;
+    localparam integer T_RCD0 = (TRCD_PS + PERIOD_PS - 1) / PERIOD_PS;
+    localparam integer T_RCD  = (T_RCD0 < 1) ? 1 : T_RCD0;                  // au moins 1 cycle entre ACTIVE et READ
+    localparam integer T_RP   = (TRP_PS  + PERIOD_PS - 1) / PERIOD_PS;
+    localparam integer INIT_CYC = (INIT_US * 1_000_000) / PERIOD_PS + 1;
+    localparam integer REF_CYC  = REF_PS / PERIOD_PS;                       // arrondi vers le BAS : on rafraîchit plus tôt
+    // Cycle d'échantillonnage de la lecture, compté depuis le cycle de la commande READ.
+    //   La commande part d'un front de clk (+ retard de sortie). La puce la prend :
+    //     - horloge INVERSÉE : au front montant de la puce = milieu du cycle, soit T/2 plus tard ;
+    //     - horloge non inversée : le front de la puce tombe avant que la commande soit stable, elle est prise
+    //       au front suivant, soit T plus tard.
+    //   La donnée sort CL x T + tAC après ce front de la puce, et on l'échantillonne sur un front de clk,
+    //   avec une marge RD_MARGIN_PS. Valable tant que la fenêtre de donnée valide (T + tOH - tAC) contient
+    //   un front de clk : vrai jusqu'à environ 50 MHz avec l'horloge inversée. Au-delà, il faut décaler la
+    //   phase de l'horloge de la puce avec une PLL (rapport 08 §10).
+    localparam integer PHASE_PS = (SDCLK_INV != 0) ? (PERIOD_PS / 2) : PERIOD_PS;
+    localparam integer RD_S     = CAS_LAT + (PHASE_PS + TAC_PS + RD_MARGIN_PS + PERIOD_PS - 1) / PERIOD_PS;
+    // Registre de mode : A2-A0 = 000 (BL = 1), A3 = 0 (séquentiel), A6-A4 = CL, A9 = 0, reste 0.
+    localparam [10:0] MODE_REG = (CAS_LAT == 3) ? 11'h030 : 11'h020;
+
+    // Une commande = {RAS#, CAS#, WE#} avec CS# = 0 (fiche, table des commandes).
+    localparam [2:0] CMD_NOP = 3'b111, CMD_ACT = 3'b011, CMD_READ = 3'b101, CMD_WRITE = 3'b100,
+                     CMD_PRE = 3'b010, CMD_REF = 3'b001, CMD_MRS = 3'b000;
+
+    // ---------------- États ----------------
+    localparam [3:0] S_INIT = 4'd0,   // attente de mise en route
+                     S_PALL = 4'd1,   // PRECHARGE ALL
+                     S_IREF = 4'd2,   // rafraîchissements d'initialisation
+                     S_MRS  = 4'd3,   // MODE REGISTER SET
+                     S_IDLE = 4'd4,
+                     S_ACC  = 4'd5,   // accès en cours (compteur t)
+                     S_WAIT = 4'd6;   // attente de wcnt cycles puis état wnext
+
+    reg [3:0]  st, wnext;
+    reg [15:0] cnt;                   // attente d'initialisation ; compteur t d'un accès
+    reg [15:0] wcnt;
+    reg [3:0]  irefs;
+    reg [15:0] ref_acc;               // cycles écoulés depuis le dernier rafraîchissement dû
+    reg        pending, p_we;
+    reg [21:0] p_addr;
+    reg [15:0] p_wdata;
+
+    assign sd_cke = 1'b1;
+
+    wire ref_due = init_done && (ref_acc >= REF_CYC);
+
+    // Durées des accès (compteur t, voir le calcul détaillé dans le rapport) : le prochain ACTIVE part
+    // au plus tôt un cycle après la fin de l'état S_ACC.
+    //   écriture : ACTIVE -> ACTIVE >= max(tRC, tRAS + tRP, (tRCD + tWR + tRP))
+    //   lecture  : idem avec (tRCD + 1 + tRP), mais jamais avant l'échantillonnage de la donnée
+    localparam integer MAXA  = (T_RC > T_RAS + T_RP) ? T_RC : (T_RAS + T_RP);
+    localparam integer ENDW0 = T_RCD + TWR_CLK + T_RP;
+    localparam integer ENDR0 = T_RCD + 1 + T_RP;
+    localparam integer ENDW1 = (MAXA > ENDW0) ? MAXA : ENDW0;
+    localparam integer ENDR1 = (MAXA > ENDR0) ? MAXA : ENDR0;
+    localparam integer T_END_W = ENDW1 - 1;
+    localparam integer T_END_R = ENDR1 - 1;
+
+    // Attente générique après une commande émise à ce front : la commande suivante part N fronts plus tard.
+    //   N <= 1 : tout de suite (état suivant) ; N >= 2 : S_WAIT pendant N - 2 fronts.
+    task go_after;
+        input [3:0]  next;
+        input [15:0] n;
+        begin
+            if (n <= 1) st <= next;
+            else begin st <= S_WAIT; wnext <= next; wcnt <= n - 16'd2; end
+        end
+    endtask
+
+    task put_cmd;
+        input [2:0] c;
+        begin sd_cs_n <= 1'b0; sd_ras_n <= c[2]; sd_cas_n <= c[1]; sd_we_n <= c[0]; end
+    endtask
+
+    wire [1:0] bank = p_addr[10:9];
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            st <= S_INIT; wnext <= S_IDLE; cnt <= 16'd0; wcnt <= 16'd0; irefs <= 4'd0;
+            ref_acc <= 16'd0; pending <= 1'b0; p_we <= 1'b0; p_addr <= 22'd0; p_wdata <= 16'd0;
+            busy <= 1'b0; rdata <= 16'd0; init_done <= 1'b0;
+            sd_cs_n <= 1'b0; sd_ras_n <= 1'b1; sd_cas_n <= 1'b1; sd_we_n <= 1'b1;
+            sd_addr <= 11'd0; sd_ba <= 2'd0; sd_dqm <= 4'hF; sd_dq_o <= 32'd0; sd_dq_oe <= 1'b0;
+        end else begin
+            // ---- valeurs par défaut de chaque cycle : NOP, bus de données relâché ----
+            put_cmd(CMD_NOP);
+            sd_dq_oe <= 1'b0;
+            if (init_done) sd_dqm <= 4'h0;
+
+            // ---- mémorisation d'une requête (valable à tout moment, même pendant l'initialisation) ----
+            if (req && !busy) begin
+                pending <= 1'b1; busy <= 1'b1;
+                p_we <= req_we; p_addr <= req_addr; p_wdata <= req_wdata;
+            end
+
+            // ---- compteur de rafraîchissement : ne tourne qu'après l'initialisation ----
+            //  (un rafraîchissement émis en S_IDLE le diminue de REF_CYC : voir plus bas)
+            if (init_done && ref_acc != 16'hFFFF) ref_acc <= ref_acc + 16'd1;
+
+            case (st)
+                // ============ Initialisation ============
+                S_INIT: begin
+                    sd_dqm <= 4'hF;
+                    if (cnt >= INIT_CYC) begin cnt <= 16'd0; st <= S_PALL; end
+                    else cnt <= cnt + 16'd1;
+                end
+                S_PALL: begin                                    // PRECHARGE ALL : A10 = 1
+                    put_cmd(CMD_PRE); sd_addr <= 11'h400; sd_dqm <= 4'hF;
+                    irefs <= 4'd0;
+                    go_after(S_IREF, T_RP);
+                end
+                S_IREF: begin
+                    sd_dqm <= 4'hF;
+                    put_cmd(CMD_REF);
+                    irefs <= irefs + 4'd1;
+                    go_after((irefs + 4'd1 >= INIT_REFS) ? S_MRS : S_IREF, T_RC);
+                end
+                S_MRS: begin
+                    put_cmd(CMD_MRS); sd_addr <= MODE_REG; sd_ba <= 2'b00; sd_dqm <= 4'hF;
+                    go_after(S_IDLE, TMRD_CLK);
+                    init_done <= 1'b1;                           // vrai dès le front qui émet MRS ; les commandes
+                end                                              // suivantes attendent tMRD (go_after)
+
+                // ============ Repos ============
+                S_IDLE: begin
+                    if (ref_due) begin
+                        put_cmd(CMD_REF);
+                        ref_acc <= ref_acc - REF_CYC + 16'd1;    // +1 : ce front compte aussi
+                        go_after(S_IDLE, T_RC);
+                    end else if (pending) begin
+                        put_cmd(CMD_ACT); sd_addr <= p_addr[21:11]; sd_ba <= bank;
+                        cnt <= 16'd1; st <= S_ACC;
+                    end
+                end
+
+                // ============ Accès : cnt = nombre de fronts écoulés depuis l'ACTIVE ============
+                S_ACC: begin
+                    cnt <= cnt + 16'd1;
+                    // commande READ ou WRITE avec auto-précharge (A10 = 1), colonne = p_addr[8:1]
+                    if (cnt == T_RCD) begin
+                        sd_addr <= {3'b100, p_addr[8:1]}; sd_ba <= bank;
+                        if (p_we) begin
+                            put_cmd(CMD_WRITE);
+                            sd_dq_o  <= {p_wdata, p_wdata};
+                            sd_dq_oe <= 1'b1;
+                            sd_dqm   <= p_addr[0] ? 4'b0011 : 4'b1100;   // 1 = octet masqué
+                        end else begin
+                            put_cmd(CMD_READ);
+                            sd_dqm <= 4'h0;
+                        end
+                    end
+                    // échantillonnage de la donnée lue
+                    if (!p_we && cnt == T_RCD + RD_S + rd_extra)
+                        rdata <= p_addr[0] ? sd_dq_i[31:16] : sd_dq_i[15:0];
+                    // fin de l'accès
+                    if (p_we ? (cnt >= T_END_W) : (cnt >= T_END_R && cnt >= T_RCD + RD_S + rd_extra)) begin
+                        busy <= 1'b0; pending <= 1'b0; st <= S_IDLE;
+                    end
+                end
+
+                // ============ Attente ============
+                S_WAIT: begin
+                    if (wcnt == 16'd0) st <= wnext;
+                    else wcnt <= wcnt - 16'd1;
+                end
+                default: st <= S_IDLE;
+            endcase
+        end
+    end
+endmodule
+
+
+// =============================================================================
 // 11. Cœur du système : CPU + mémoires + bus + E/S + vidéo + USB + UART
 // =============================================================================
 //  Aucune primitive Gowin ici : ce module se simule directement avec Icarus.
@@ -1721,16 +1993,19 @@ endmodule
 //    0x0000–0x7FFF RAM (écriture interdite en 0x0000–0x0EFF)
 //    0x8000–0x8BFF VRAM (2 400 cases utiles, 0x8960–0x8BFF inutilisé)
 //    0x8C00–0x8D7F attributs de couleur par case 8 × 8 (384 mots, rapport 11)
+//    0xA000–0xBFFF fenêtre 0 sur la SDRAM (8 K mots, banque = BANK0 = 0xF060), 0xC000–0xDFFF fenêtre 1 (banque = BANK1 = 0xF061)
 //    0xE000–0xEBFF fenêtre sur les pages 1 et 2 de l'image 4 bits par pixel (rapport 12), page choisie par FB_PAGE (0xF015)
-//    0xF000–0xF0FF registres d'E/S (0xF050–0xF052 = carte microSD en SPI) ; tout le reste lit 0
+//    0xF000–0xF0FF registres d'E/S (0xF050–0xF052 = carte microSD en SPI ; 0xF060–0xF062 = BANK0, BANK1, SDRAM_STAT) ; tout le reste lit 0
 module im1r_core #(
     parameter MONITOR_HEX  = "monitor_ref.hex",
+    parameter EXT_HEX      = "monitor_ext.hex",   // extension du moniteur en ROM 0x9000–0x9FFF (phase M6)
     parameter FONT_HEX     = "font_ref.hex",
-    parameter LED_MODE     = 0,           // 0 : LEDS = registre 0xF030 ; 1 : debug USB ; 2 : mise en route ; 3 : diagnostic clavier USB
+    parameter LED_MODE     = 0,           // 0 : LEDS = registre 0xF030 ; 1 : debug USB ; 2 : mise en route ; 3 : diagnostic clavier USB ; 4 : état de santé
     parameter CLK_HZ       = 25200000,    // horloge CPU (pour TIMER_MS)
     parameter UART_CPB     = 219,         // cycles par bit UART (25,2 MHz / 115 200)
     parameter USB_MS_TICKS = 12000,       // cycles 12 MHz par ms (réduit en simulation)
-    parameter USB_POLL_MS  = 10           // période de scrutation du clavier
+    parameter USB_POLL_MS  = 10,          // période de scrutation du clavier
+    parameter SDRAM_RD_EXTRA = 1          // décalage de lecture de la SDRAM : 0, 1 ou 2 marchent sur la carte, 1 = milieu (rapport 08, M3)
 ) (
     input  wire       clk_pix,
     input  wire       rst_pix_n,          // reset CPU/E-S synchronisé sur clk_pix (PLL + S1)
@@ -1748,14 +2023,24 @@ module im1r_core #(
     output wire [9:0] tmds_r, tmds_g, tmds_b,
     output wire       i2s_bclk, i2s_ws, i2s_din,   // vers le MAX98357A (rapport 09)
     output wire       pa_en,                       // 1 = ampli allumé (SD_MODE)
+    // ---- SDRAM intégrée : côté puce (le sommet fait l'horloge inversée et le bus bidirectionnel) ----
+    output wire        sd_cke, sd_cs_n, sd_ras_n, sd_cas_n, sd_we_n,
+    output wire [10:0] sd_addr,
+    output wire [1:0]  sd_ba,
+    output wire [3:0]  sd_dqm,
+    input  wire [31:0] sd_dq_i,
+    output wire [31:0] sd_dq_o,
+    output wire        sd_dq_oe,
     output wire       halted
 );
     // ======================= CPU =======================
     wire [15:0] i_addr, i_data, d_addr, d_wdata, d_rdata;
     wire        d_we, d_re;
     // BSRAM, VRAM et E/S répondent toujours à temps : jamais d'attente (rapport 08, phase M1).
-    // La SDRAM (phase M5) baissera ce signal pendant ses accès.
-    wire        d_ready = 1'b1;
+    // La SDRAM baisse ce signal : dans le cycle même de la demande (impulsion d_re / d_we dans une fenêtre),
+    // puis tant que le contrôleur est occupé (rapport 08 §3.2).
+    wire        sdr_req, sdr_busy;
+    wire        d_ready = ~(sdr_req | sdr_busy);
     im1r_cpu u_cpu (
         .clk(clk_pix), .rst_n(rst_pix_n),
         .i_addr(i_addr), .i_data(i_data),
@@ -1769,7 +2054,19 @@ module im1r_core #(
     wire sel_attr = (d_addr[15:10] == 6'b100011) && (d_addr[9:0] < 10'd384);   // 0x8C00–0x8D7F (prioritaire sur la VRAM)
     wire sel_fb   = (d_addr[15:12] == 4'hE) && (d_addr[11:0] < 12'd3072);      // 0xE000–0xEBFF
     wire sel_io   = (d_addr[15:8]  == 8'hF0);
+    wire sel_win0 = (d_addr[15:13] == 3'b101);                                 // 0xA000–0xBFFF : fenêtre 0 sur la SDRAM
+    wire sel_win1 = (d_addr[15:13] == 3'b110);                                 // 0xC000–0xDFFF : fenêtre 1 sur la SDRAM
+    wire sel_sdr  = sel_win0 | sel_win1;
+    wire sel_ext  = (d_addr[15:12] == 4'h9);                                   // 0x9000–0x9FFF : ROM d'extension du moniteur (lecture seule)
     wire ram_we   = d_we & sel_ram & (d_addr >= 16'h0F00);   // protection 0x0000–0x0EFF
+    // Ecriture RAM retardee d'UN cycle (correctif « ecriture fantome », rapport 08) : sur la carte, d_we
+    // (combinatoire) montait au MEME front que d_addr / d_wdata ; sur quelques colonnes de BSRAM, l'ecriture
+    // etait alors prise avec l'ANCIENNE adresse et l'ANCIENNE donnee (bit 5 ou 7 allume dans la case lue juste
+    // avant). Ici l'ecriture n'est validee qu'un cycle apres : d_addr et d_wdata sont alors stables depuis un
+    // cycle entier et ne rebougent pas avant 2 cycles de plus (le CPU met 3 cycles par instruction).
+    reg  ram_we_q;
+    always @(posedge clk_pix or negedge rst_pix_n)
+        if (!rst_pix_n) ram_we_q <= 1'b0; else ram_we_q <= ram_we;
     wire vram_we  = d_we & sel_vram & ~sel_attr;
     wire attr_we  = d_we & sel_attr;
     wire fb_we    = d_we & sel_fb;
@@ -1777,25 +2074,41 @@ module im1r_core #(
     wire io_re    = d_re & sel_io;
 
     // La donnée revient 1 cycle après l'adresse : on mémorise QUI a été choisi
-    reg [2:0] rsel;                       // 0 RAM, 1 VRAM, 2 E/S, 3 rien (lit 0), 4 attributs, 5 fenêtre image 4 bits
+    reg [2:0] rsel;                       // 0 RAM, 1 VRAM, 2 E/S, 3 rien (lit 0), 4 attributs, 5 fenêtre image 4 bits, 6 SDRAM, 7 ROM d'extension
     always @(posedge clk_pix)
-        rsel <= sel_ram ? 3'd0 : sel_attr ? 3'd4 : sel_fb ? 3'd5 : sel_vram ? 3'd1 : sel_io ? 3'd2 : 3'd3;
+        rsel <= sel_ram ? 3'd0 : sel_attr ? 3'd4 : sel_fb ? 3'd5 : sel_sdr ? 3'd6 : sel_ext ? 3'd7 : sel_vram ? 3'd1 : sel_io ? 3'd2 : 3'd3;
 
+    wire [15:0] sdr_rdata;                // lecture de la SDRAM (contrôleur plus bas ; déclaré ici avant son emploi dans d_rdata)
+    wire [15:0] ext_q, ext_i_q;           // ROM d'extension : port données, port instructions
+    wire [15:0] ram_i_q;                  // instruction lue dans la RAM (avant le multiplexeur d'instructions)
     wire [15:0] ram_q, vram_q, attr_rd, fb_rd;
     reg  [15:0] io_q;
     assign d_rdata = (rsel == 3'd0) ? ram_q  :
                      (rsel == 3'd1) ? vram_q :
                      (rsel == 3'd2) ? io_q   :
                      (rsel == 3'd4) ? attr_rd :
-                     (rsel == 3'd5) ? fb_rd   : 16'h0000;
+                     (rsel == 3'd5) ? fb_rd   :
+                     (rsel == 3'd6) ? sdr_rdata :
+                     (rsel == 3'd7) ? ext_q : 16'h0000;
 
     // ======================= Mémoires =======================
     // Les instructions sont toujours lues dans la RAM (PC replié sur 15 bits)
     im1r_ram #(.AW(15), .INIT(MONITOR_HEX)) u_ram (
         .clk(clk_pix),
-        .a_addr(i_addr[14:0]), .a_q(i_data),
-        .b_addr(d_addr[14:0]), .b_wdata(d_wdata), .b_we(ram_we), .b_q(ram_q)
+        .a_addr(i_addr[14:0]), .a_q(ram_i_q),
+        .b_addr(d_addr[14:0]), .b_wdata(d_wdata), .b_we(ram_we_q), .b_q(ram_q)
     );
+
+    // ROM d'extension du moniteur (0x9000–0x9FFF, exécutable, jamais écrite par le CPU) et multiplexeur
+    // d'instructions : le choix est mémorisé UN cycle, comme l'adresse (lecture synchrone des deux mémoires).
+    im1r_extrom #(.INIT(EXT_HEX)) u_ext (
+        .clk(clk_pix),
+        .a_addr(i_addr[11:0]), .a_q(ext_i_q),
+        .b_addr(d_addr[11:0]), .b_q(ext_q)
+    );
+    reg ext_sel_q;
+    always @(posedge clk_pix) ext_sel_q <= (i_addr[15:12] == 4'h9);
+    assign i_data = ext_sel_q ? ext_i_q : ram_i_q;
 
     wire [11:0] vid_addr;
     wire [15:0] vid_q;
@@ -1818,6 +2131,20 @@ module im1r_core #(
         .clk(clk_pix),
         .a_addr(d_addr[8:0]), .a_wdata(d_wdata), .a_we(attr_we), .a_q(attr_rd),
         .b_addr(vid_attr_addr), .b_q(vid_attr_q)
+    );
+
+    // ======================= SDRAM : contrôleur, banques (rapport 08 §3.3, §3.4) =======================
+    // adresse SDRAM (22 bits, en mots) = { BANKn[8:0] , adresse_CPU[12:0] } : 512 banques de 8 192 mots = 8 Mo
+    reg  [8:0]  bank0, bank1;             // BANK0 (0xF060, reset 0), BANK1 (0xF061, reset 1)
+    assign      sdr_req = (d_re | d_we) & sel_sdr;         // la DEMANDE : impulsion d'un cycle (voir d_ready)
+    wire        sdr_init;
+    im1r_sdram #(.CLK_HZ(CLK_HZ)) u_sdram (
+        .clk(clk_pix), .rst_n(rst_pix_n),
+        .req(sdr_req), .req_we(d_we), .req_addr({sel_win1 ? bank1 : bank0, d_addr[12:0]}), .req_wdata(d_wdata),
+        .busy(sdr_busy), .rdata(sdr_rdata), .init_done(sdr_init), .rd_extra(SDRAM_RD_EXTRA[1:0]),
+        .sd_cke(sd_cke), .sd_cs_n(sd_cs_n), .sd_ras_n(sd_ras_n), .sd_cas_n(sd_cas_n), .sd_we_n(sd_we_n),
+        .sd_addr(sd_addr), .sd_ba(sd_ba), .sd_dqm(sd_dqm),
+        .sd_dq_i(sd_dq_i), .sd_dq_o(sd_dq_o), .sd_dq_oe(sd_dq_oe)
     );
 
     // ======================= Clavier : passage USB → CPU =======================
@@ -1874,6 +2201,7 @@ module im1r_core #(
     reg  [15:0] timer_ms;
     reg  [31:0] tdiv;
     reg  [5:0]  leds_reg;
+    reg         leds_set;                 // LED_MODE 4 : un programme a écrit LEDS depuis le reset
     reg  [1:0]  s2_s;
     wire        uart_ready, uart_valid;
     wire [7:0]  uart_rdata;
@@ -1907,8 +2235,8 @@ module im1r_core #(
     always @(posedge clk_pix or negedge rst_pix_n) begin
         if (!rst_pix_n) begin
             kbd_leds <= 16'd0; cursor_pos <= 12'd0; cursor_ctrl <= 2'b00;
-            timer_ms <= 16'd0; tdiv <= 32'd0; leds_reg <= 6'd0; s2_s <= 2'b00;
-            sd_cs_r <= 1'b0; sd_fast_r <= 1'b0;
+            timer_ms <= 16'd0; tdiv <= 32'd0; leds_reg <= 6'd0; leds_set <= 1'b0; s2_s <= 2'b00;
+            sd_cs_r <= 1'b0; sd_fast_r <= 1'b0; bank0 <= 9'd0; bank1 <= 9'd1;
             gfx_mode <= 1'b0; gfx_attr <= 1'b0; gfx_fb4 <= 1'b0; fb_page <= 1'b0; gfx_colors <= 8'h0F;          // texte ; graphique : encre blanche sur fond noir
         end else begin
             s2_s <= {s2_s[0], btn_s2};
@@ -1924,8 +2252,10 @@ module im1r_core #(
                     8'h12: begin gfx_mode <= d_wdata[0]; gfx_attr <= d_wdata[1]; gfx_fb4 <= d_wdata[2]; end
                     8'h15: fb_page <= d_wdata[0];
                     8'h13: gfx_colors  <= d_wdata[7:0];
-                    8'h30: leds_reg    <= d_wdata[5:0];
+                    8'h30: begin leds_reg <= d_wdata[5:0]; leds_set <= 1'b1; end   // un programme prend la main sur les LEDs (LED_MODE 4)
                     8'h50: begin sd_cs_r <= d_wdata[0]; sd_fast_r <= d_wdata[1]; end
+                    8'h60: bank0 <= d_wdata[8:0];        // BANK0
+                    8'h61: bank1 <= d_wdata[8:0];        // BANK1
                     default: ;
                 endcase
             end
@@ -1954,6 +2284,9 @@ module im1r_core #(
             8'h52: io_q <= {15'd0, sd_busy | (sw_st != 2'd0)};     // SD_STATUS
             8'h53: io_q <= sd_word;                                // SD_WORD (la lecture relance)
             8'h55: io_q <= sd_word;                                // SD_WLAST
+            8'h60: io_q <= {7'd0, bank0};                          // BANK0
+            8'h61: io_q <= {7'd0, bank1};                          // BANK1
+            8'h62: io_q <= {15'd0, sdr_init};                      // SDRAM_STAT : [0] initialisation terminée
             8'h70: io_q <= {8'd0, aud_ctrl_q};                     // AUD_CTRL
             8'h72: io_q <= aud_stat_q;                             // AUD_STAT
             default: io_q <= 16'h0000;
@@ -1987,7 +2320,13 @@ module im1r_core #(
     reg vram_seen;
     always @(posedge clk_pix or negedge rst_pix_n)
         if (!rst_pix_n) vram_seen <= 1'b0; else if (vram_we) vram_seen <= 1'b1;
-    assign leds = (LED_MODE == 0) ? leds_reg :
+    //   LED_MODE 4 (état de santé : TOUT ALLUMÉ = tout fonctionne ; une LED éteinte désigne le maillon qui manque) :
+    //   [0] PLL vidéo verrouillée, [1] PLL USB verrouillée, [2] CPU en marche (sorti du reset, pas en HALT),
+    //   [3] SDRAM initialisée, [4] le moniteur a écrit dans la VRAM (bannière affichée), [5] clavier USB énuméré.
+    //   Dès qu'un programme écrit dans LEDS (0xF030, ex. W F030 003F), les LEDs lui appartiennent jusqu'au prochain reset.
+    wire [5:0] leds_ok = {s_enum, vram_seen, sdr_init, rst_pix_n & ~halted, rst_usb_n, rst_vid_n};
+    assign leds = (LED_MODE == 4) ? (leds_set ? leds_reg : leds_ok) :
+                  (LED_MODE == 0) ? leds_reg :
                   (LED_MODE == 1) ? {halted, err_s[1], step_s2} :
                   (LED_MODE == 3) ? {j_glitch, s_enum, s_rst, s_conn, j_seen, rst_usb_n} :
                                     {vram_seen, halted, hb[24], rst_pix_n, rst_usb_n, rst_vid_n};
@@ -2105,13 +2444,15 @@ endmodule
 //  pendant un appui sur S1.
 module im1r_top #(
     parameter MONITOR_HEX = "monitor_ref.hex",
+    parameter EXT_HEX     = "monitor_ext.hex",
     parameter FONT_HEX    = "font_ref.hex",
-    parameter LED_MODE    = 0
+    parameter LED_MODE    = 4                // 0 : LEDS = registre ; 4 : état de santé (voir im1r_core)
 ) (
     input  wire       clk27,            // quartz 27 MHz (broche 4)
     input  wire       s1,               // bouton S1 = reset (actif haut)
     input  wire       s2,               // bouton S2 (actif haut)
     output wire [5:0] led_n,            // LEDs actives à l'état bas
+    output wire       ws2812,           // LED RGB WS2812 de la carte (broche 79) : maintenue éteinte
     output wire       uart_tx,          // vers le BL616 (USB-C de la carte)
     input  wire       uart_rx,
     output wire       sd_clk,           // microSD : horloge SPI (broche 83)
@@ -2125,7 +2466,18 @@ module im1r_top #(
     output wire       hp_bck,           // ampli MAX98357A de la carte : BCLK (broche 56)
     output wire       hp_ws,            //   LRCLK / WS (broche 55)
     output wire       hp_din,           //   DIN (broche 54)
-    output wire       pa_en             //   SD_MODE : 1 = ampli allumé (broche 51)
+    output wire       pa_en,            //   SD_MODE : 1 = ampli allumé (broche 51)
+    // ---- SDRAM intégrée à la puce : noms RÉSERVÉS par Gowin (ni .cst ni renommage), rapport 08 §3.1 ----
+    output wire        O_sdram_clk,
+    output wire        O_sdram_cke,
+    output wire        O_sdram_cs_n,
+    output wire        O_sdram_cas_n,
+    output wire        O_sdram_ras_n,
+    output wire        O_sdram_wen_n,
+    output wire [10:0] O_sdram_addr,
+    output wire [1:0]  O_sdram_ba,
+    output wire [3:0]  O_sdram_dqm,
+    inout  wire [31:0] IO_sdram_dq
 );
     // ---------------- PLL #1 : 126 MHz ----------------
     wire clk_ser, lock1;
@@ -2214,19 +2566,31 @@ module im1r_top #(
     wire       sd_cs;
     wire [9:0] q_r, q_g, q_b;
     wire       dp_o, dm_o, usb_oe;
-    im1r_core #(.MONITOR_HEX(MONITOR_HEX), .FONT_HEX(FONT_HEX), .LED_MODE(LED_MODE)) u_core (
+    wire [31:0] sdr_dq_i, sdr_dq_o;
+    wire        sdr_dq_oe;
+    im1r_core #(.MONITOR_HEX(MONITOR_HEX), .EXT_HEX(EXT_HEX), .FONT_HEX(FONT_HEX), .LED_MODE(LED_MODE)) u_core (
         .clk_pix(clk_pix), .rst_pix_n(rst_pix_n), .rst_vid_n(rst_vid_n),
         .clk_usb(clk_usb), .rst_usb_n(rst_usb_n),
         .btn_s2(s2), .leds(leds), .uart_tx(uart_tx), .uart_rx(uart_rx),
         .sd_sck(sd_clk), .sd_mosi(sd_cmd), .sd_cs(sd_cs), .sd_miso(sd_dat0),
         .usb_dp_i(usb_dp), .usb_dm_i(usb_dm), .usb_dp_o(dp_o), .usb_dm_o(dm_o), .usb_oe(usb_oe),
         .tmds_r(q_r), .tmds_g(q_g), .tmds_b(q_b),
-        .i2s_bclk(hp_bck), .i2s_ws(hp_ws), .i2s_din(hp_din), .pa_en(pa_en), .halted()
+        .i2s_bclk(hp_bck), .i2s_ws(hp_ws), .i2s_din(hp_din), .pa_en(pa_en),
+        .sd_cke(O_sdram_cke), .sd_cs_n(O_sdram_cs_n), .sd_ras_n(O_sdram_ras_n), .sd_cas_n(O_sdram_cas_n),
+        .sd_we_n(O_sdram_wen_n), .sd_addr(O_sdram_addr), .sd_ba(O_sdram_ba), .sd_dqm(O_sdram_dqm),
+        .sd_dq_i(sdr_dq_i), .sd_dq_o(sdr_dq_o), .sd_dq_oe(sdr_dq_oe), .halted()
     );
     assign led_n  = ~leds;
+    im1r_ws_off u_ws_off (.clk(clk_pix), .rst_n(rst_vid_n), .dout(ws2812));
     assign sd_dat3 = ~sd_cs;                 // CS actif bas ; repos = 1 (carte non sélectionnée)
     assign usb_dp = usb_oe ? dp_o : 1'bz;    // l'hôte parle, ou relâche la ligne
     assign usb_dm = usb_oe ? dm_o : 1'bz;
+
+    // ---------------- SDRAM : bus de données bidirectionnel et horloge de la puce ----------------
+    // La puce reçoit l'horloge INVERSÉE (décision D7, validée sur la carte le 06/12/2026 par le bitstream sdram/sdt_test).
+    assign IO_sdram_dq  = sdr_dq_oe ? sdr_dq_o : 32'bz;
+    assign sdr_dq_i     = IO_sdram_dq;
+    assign O_sdram_clk  = ~clk_pix;
 
     // ---------------- Sérialisation TMDS + sorties différentielles ----------------
     // OSER10 envoie D0 en premier : le TMDS part bit de poids faible en tête.
@@ -2246,4 +2610,37 @@ module im1r_top #(
     TLVDS_OBUF u_obuf_d1  (.I(ser[1]), .O(tmds_d_p[1]), .OB(tmds_d_n[1]));
     TLVDS_OBUF u_obuf_d2  (.I(ser[2]), .O(tmds_d_p[2]), .OB(tmds_d_n[2]));
     TLVDS_OBUF u_obuf_clk (.I(ser[3]), .O(tmds_clk_p),  .OB(tmds_clk_n));
+endmodule
+
+// =============================================================================
+//  im1r_ws_off : maintient éteinte la LED RGB WS2812 de la Tang Nano 20K (broche 79)
+// =============================================================================
+//  La WS2812 garde la dernière couleur reçue et peut s'allumer toute seule si sa ligne de données
+//  flotte ou reçoit des parasites. Ce module lui envoie en boucle UN pixel noir (24 bits à 0), puis
+//  laisse la ligne à 0 pendant 2,6 ms (le « reset » de la puce demande au moins 0,28 ms).
+//  Un bit dure 31 cycles de clk_pix (25,2 MHz) = 1,23 µs (800 kHz) ; un « 0 » = 10 cycles à 1 (0,40 µs)
+//  puis 21 cycles à 0 (0,83 µs), ce qui respecte le gabarit WS2812/WS2812B.
+module im1r_ws_off (
+    input  wire clk,
+    input  wire rst_n,
+    output reg  dout
+);
+    reg [15:0] idle;        // temps de repos entre deux trames
+    reg        sending;     // 1 pendant l'envoi des 24 bits
+    reg [4:0]  sub;         // position dans le bit (0..30)
+    reg [4:0]  nb;          // numéro du bit (0..23)
+    always @(posedge clk or negedge rst_n)
+        if (!rst_n) begin
+            idle <= 16'd0; sending <= 1'b0; sub <= 5'd0; nb <= 5'd0; dout <= 1'b0;
+        end else if (!sending) begin
+            dout <= 1'b0;
+            idle <= idle + 16'd1;
+            if (idle == 16'hFFFF) begin sending <= 1'b1; sub <= 5'd0; nb <= 5'd0; end
+        end else begin
+            dout <= (sub < 5'd10);                 // bit 0 : haut 10 cycles, bas 21 cycles
+            if (sub == 5'd30) begin
+                sub <= 5'd0;
+                if (nb == 5'd23) sending <= 1'b0; else nb <= nb + 5'd1;
+            end else sub <= sub + 5'd1;
+        end
 endmodule
