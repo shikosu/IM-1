@@ -17,13 +17,25 @@ Un IM-1 **complet et testé**, pour comparer avec ta version quand tu l'auras é
 | `tb_cpu_ref.v` | Banc de test du CPU (tests dirigés + test aléatoire comparé à un modèle de l'ISA) |
 | `tb_system_ref.v` | Bancs de test système : TMDS, vidéo, UART, USB (faux clavier), système complet, sommet |
 | `tb_av_ref.v` | Bancs du mode graphique et du son (rapport 09) : image décodée, trame I2S décodée, CPU complet qui dessine et joue |
+| `tb_sdram_sys.v` | Banc de la SDRAM dans l'IM-1 complet (modèle de puce `sdram/sdram_model.v`) : exécute `exemples/sdram_test.asm` par les fenêtres, avec et sans panne injectée |
+| `tb_prog_rtl.v`, `tb_run_fat.v` | Bancs **hors `run_tests.sh`** (ils demandent un fichier de mots ou une image de carte à fabriquer) : `tb_prog_rtl` lance un `.asm` (mots dans `build/prog_words.hex`, `.org 0x1000`) sur l'IM-1 complet avec la puce SDRAM simulée ; `tb_run_fat` lit `build/card_run.img` (FAT32 fabriquée par `im1sd.py`) et exécute une commande du moniteur (`vvp tb_run_fat +MS=250 +C1=run+clavier.imx`, `+` = espace) : c'est ce qui a permis de vérifier que le défaut du chargement depuis la carte n'est **pas** dans le RTL simulé |
 | `run_tests.sh` | Lance tous les bancs |
 | `outils/im1sd.py` | **Outil Mac pour la carte microSD** : écrit / lit des secteurs bruts (voir « Carte microSD ») |
 | `outils/im1send.py` | **Outil Mac : envoie un `.asm` dans la RAM par l'UART** et le lance (voir « Envoyer un programme par le câble USB ») ; `outils/test_im1send.py` le teste |
 | `outils/fs_fragment.asm` | Le système de fichiers FAT32 du moniteur (pilote, commandes `FS LS CAT RM RUN`, API `0x15`) |
+| `outils/monitor_ext.asm`, `outils/mk_monitor_ext.py` | **Extension du moniteur en ROM `0x9000`–`0x9FFF`** (rapport 08, M6) : commandes `BK` et `MT`, opérations 6 à 10 de l'API `0x15` (fichiers en flux). `mk_monitor_ext.py` fabrique `monitor_ext.hex` (+ `.lst`, `.sym`) et se lance **après** `mk_monitor_uart.py` |
+| `monitor_ext.hex` | Contenu de la ROM d'extension (4 096 mots bruts, sans `@`), lu par `im1r_extrom` (paramètre `EXT_HEX`). À copier à côté de `monitor_uart.hex` dans le projet Gowin |
+| `exemples/copiesd.asm` (+ `COPIESD.IMX` à copier sur la carte) | **Test de M6 sur la carte** : copie `GROS.BIN` (moins de 128 Ko) → SDRAM → `COPIE.BIN` avec les ops 6 à 10, puis relit les deux fichiers et compare chaque mot à la SDRAM ; affiche `RESULTAT : OK` et les durées. Préparer : `head -c 102400 /dev/urandom > GROS.BIN` à la racine de la carte ; lancer : `run copiesd.imx` |
+| `outils/fat_img.py`, `outils/test_stream_emu.py` | FAT32 en Python pur (sans `mtools`) et tests de M6 : API en flux, copie de 100 Ko carte → SDRAM → fichier + `fsck.fat`, `BK`/`MT` |
 | `outils/gen_cube.py`, `outils/cube_template.asm`, `outils/cube_mv_template.asm` | Génèrent `exemples/cube.asm` et `exemples/cube_mv.asm` (cube filaire qui tourne, voir « Exemple : le cube » et « Le cube piloté au clavier ») ; `exemples/CUBE.IMX` et `exemples/CUBE_MV.IMX` sont déjà construits |
 | `outils/mkimx.py` | Fabrique un `.IMX` à partir d'un `.asm` ; `exemples/vi.asm` = l'éditeur, `exemples/VI.IMX` = déjà construit |
 | `outils/test_muldiv_emu.py`, `outils/test_sdram_emu.py`, `outils/test_asm_include.py` | `MUL`/`DIV` (assembleur, émulateur, Python, et vecteurs relus par le banc Verilog), SDRAM de l'émulateur (fenêtres de banques, extension `0x9000`, copie de 1 Mo), directive `.include` |
+| `exemples/sdram_test.asm`, `outils/gen_sdram_test.py`, `outils/test_sdram_prog_emu.py` | **Test de la SDRAM sur la carte** (8 Mo, 512 banques) : `python3 outils/im1send.py exemples/sdram_test.asm -p /dev/cu.usbserial-…1` (fermer `screen` avant), compter environ 20 s, attendre `RESULTAT : OK` |
+| `archive/im1_ref_avant_C_M5.v` | `im1_ref.v` version **option A** (sans l'image 4 bits, 40/46 BSRAM) + SDRAM : c'est la base à mettre dans Gowin (identique à `FPGA/im1/src/im1_ref.v`) |
+| `exemples/fs_diag15.asm` (et `fs_diag.asm` … `fs_diag17.asm`) | **Diagnostic de la RAM sur la carte** (rapport 08, M5) : `fs_diag15` balaie des paires d'adresses voisines et doit afficher **`n=0000`** à chaque passe. À relancer après **chaque synthèse** (voir « Dépannage sur la carte »). Les autres sont les étapes de la recherche du défaut d'« écriture fantôme » |
+| `outils/im1verify.py` | Compare la RAM de l'IM-1 à un `.IMX` (ou `.asm`), mot par mot, avec la commande `D` du moniteur : sert à voir si `run X.imx` a chargé **tout** le programme depuis la carte. Ne modifie rien |
+| `outils/im1_mbr_repair.py` | Reconstruit le secteur 0 (table de partitions) d'une carte dont il a été écrasé ; **lit seulement** et écrit un fichier `mbr_nouveau.bin` que tu écris toi-même avec `dd` (voir « Dépannage sur la carte ») |
+| `sdram/` | **jalon M3** : contrôleur SDRAM `im1r_sdram`, modèle de puce, auto-test et projet Gowin de test séparé (`sdt_test.gprj`), `run_sdram_tests.sh` ; voir `sdram/README.md` (validé en simulation et sur la carte) |
 | `outils/test_fs_emu.py`, `outils/test_vi_emu.py`, `outils/test_readline_emu.py` | Tests FAT32, éditeur `vi` et édition de la ligne de commande dans l'émulateur `outils/im1emu.py` (`fsck.fat` et `mtools` vérifient la carte virtuelle) |
 | `outils/mkimv.py` | **Outil Mac : vidéo (.mp4…) → `.IMV`** (256 × 192, 1 bit ou **couleur par case de 8 × 8**, son 15 750 Hz) avec ffmpeg ; `exemples/play.asm` = le lecteur, `exemples/PLAY.IMX` = déjà construit (voir « Vidéo et son ») |
 | `outils/test_av_prog.py`, `outils/test_play_emu.py` | Registres vidéo/son (émulateur + programme pour le banc Verilog), lecteur vidéo en temps réel dans l'émulateur |
@@ -50,6 +62,8 @@ tb_uart_ref      OK   tb_uart_ref : 20 octets emis et recus
 tb_video_ref     OK   tb_video_ref : image 640x480 decodee, 307200 pixels justes, 525 hsync, vsync en ligne 490
 tb_usb_ref       OK   tb_usb_ref : enumeration, CRC du rapport 05, reessais, toggles, evenements, rebranchement
 tb_top_ref       OK   tb_top_ref : PLL/CLKDIV/resets, S1, LEDs, 2000 symboles TMDS serialises retrouves
+tb_top_health    OK   tb_top_health : 6 LEDs allumees (LED_MODE 4 par defaut) ; WS2812 : 2 trames de 24 bits a 0
+tb_leds_sante    OK   tb_leds_sante : LED_MODE 4 : 111111 quand tout va bien, W F030 prend la main, le reset rend l'etat de sante
 tb_monitor_uart_ref OK   tb_monitor_uart_ref : console UART (banniere UTF-8, W R H, effacement, LF, coller, LEDs de mise en route)
 tb_sd_ref        OK   tb_sd_ref : carte microSD (init SDHC, sauver 2 secteurs, octets sur la carte, recharger, erreurs, reinit)
 tb_sd_img_ref    OK   tb_sd_img_ref : image fabriquee par im1sd.py (Mac) -> L -> G affiche Hello, World!
@@ -77,13 +91,16 @@ vvp tb_cpu +trace        # +trace écrit trace_cpu_ref.txt : une ligne par instr
 
 1. Nouveau projet, puce **GW2AR-LV18QN88C8/I7, version C**.
 2. Ajouter `im1_ref.v` et `im1_ref.cst`. Module de tête : **`im1r_top`**.
-3. Fichiers `.hex` : les paramètres `MONITOR_HEX` et `FONT_HEX` de `im1r_top` valent `"monitor_ref.hex"` et `"font_ref.hex"`. **Gowin ne les trouve pas avec un nom seul** (WARN EX3988) : mets des **chemins absolus**.
+3. Fichiers `.hex` : les paramètres `MONITOR_HEX`, `EXT_HEX` (extension du moniteur, `monitor_ext.hex`, depuis M6) et `FONT_HEX` de `im1r_top` valent `"monitor_ref.hex"`, `"monitor_ext.hex"` et `"font_ref.hex"`. **Gowin ne les trouve pas avec un nom seul** (WARN EX3988) : mets des **chemins absolus**.
 4. Après la synthèse, vérifie dans le rapport de ressources que les mémoires sont bien en **BSRAM** (environ 37 blocs sur 46 : 32 pour la RAM, 3 pour la VRAM, 2 pour la police).
 5. Vérifie les réglages des deux **rPLL** avec l'IP Core Generator (126 MHz et 12 MHz à partir de 27 MHz, voir les commentaires de `im1r_top`).
 6. Si Gowin signale une broche « dual-purpose » : *Project → Configuration → Place & Route → Dual-Purpose Pin*.
+7. **LED RGB WS2812 de la carte** : elle est pilotée par le port `ws2812` (broche 79, déclarée dans `im1_ref.cst`) ; le module `im1r_ws_off` lui envoie en boucle un pixel noir pour la garder éteinte. La broche 79 vient de projets publics, pas du schéma Sipeed : si la LED reste allumée, vérifie ce numéro dans le schéma.
+8. **Après chaque synthèse, vérifie la RAM** : regarde la **date** de `impl/pnr/im1.fs` (elle doit être celle de ta compilation), charge-le, puis lance `exemples/fs_diag15.asm` avec `im1send` : il doit afficher `n=0000` à chaque passe. Un `n` non nul veut dire que la RAM de cette synthèse écrit parfois une case de trop (rapport 08, M5, « écriture fantôme ») ; le correctif `ram_we_q` est dans `im1_ref.v` et `archive/im1_ref_avant_C_M5.v`.
 
 LEDs : paramètre `LED_MODE` de `im1r_top`.
-- `0` (défaut) : les 6 LEDs suivent le registre `LEDS` (0xF030).
+- `4` (**défaut du sommet : état de santé**, 06/12/2026) : **les 6 LEDs allumées = tout fonctionne**. Une LED éteinte désigne le maillon qui manque : LED 0 = PLL vidéo verrouillée, LED 1 = PLL USB verrouillée, LED 2 = CPU en marche (sorti du reset, pas en HALT), LED 3 = SDRAM initialisée, LED 4 = le moniteur a écrit dans la VRAM (bannière affichée), LED 5 = clavier USB énuméré (clavier branché). Dès qu'un programme écrit dans `LEDS` (`W F030 003F`, ou un programme), les LEDs lui appartiennent jusqu'au prochain reset (S1). Tests : `tb_top_health` (sommet par défaut : 6 LEDs allumées) et `tb_leds_sante` (cœur : `W F030` prend la main, le reset rend l'état de santé).
+- `0` : les 6 LEDs suivent seulement le registre `LEDS` (0xF030) ; éteintes tant qu'aucun programme n'y écrit.
 - `1` (débogage) : LED 0-3 = étape USB (0 à 8), LED 4 = une erreur USB a eu lieu, LED 5 = CPU en HALT.
 
 - `3` (**diagnostic du clavier USB**, de la PLL jusqu'à l'énumération ; chaque LED reste allumée une fois l'étape atteinte, même brièvement) : LED 0 = PLL USB verrouillée, LED 1 = clavier vu (ligne à l'état J), LED 2 = J stable pendant 100 ms (le reset du bus commence), LED 3 = reset du bus terminé, LED 4 = clavier **énuméré** (prêt), LED 5 = la ligne a **quitté** l'état J pendant l'attente de connexion (parasites ou mauvais contact). La première LED qui manque dans l'ordre 0 → 4 indique où la chaîne casse. Tests : `tb_top_kbd` (sommet complet + faux clavier) et `tb_top_noise` (idem avec des parasites sur D+). La détection de connexion filtre la ligne (impulsions de moins de 0,67 µs ignorées, tolérance de 20 % de millisecondes « bruitées »).
@@ -217,6 +234,23 @@ Copie-le sur la carte avec le Finder (le nom doit finir par `.IMX`). `exemples/V
 | 3 | lire | R2 = destination, R3 = 0 mots packés / 1 caractères (CR supprimés), R4 = fin exclue | R1, R2 = mots écrits |
 | 4 | écrire (crée ou remplace) | R2 = source (1 caractère par mot), R4 = nombre d'octets | R1 |
 | 5 | supprimer | — | R1 |
+| 6 | ouvrir en lecture (flux) | nom choisi par l'op 1 | R1 |
+| 7 | lire la suite | R2 = destination, R3 = 0 mots packés / 1 caractères (CR supprimés), R4 = nombre max de mots | R1, R2 = mots lus (0 = fin) |
+| 8 | créer en écriture (flux) ; remplace le fichier du même nom | nom choisi par l'op 1 | R1 |
+| 9 | ajouter à la fin | R2 = source, R3 = 0 (2 octets par mot) / 1 (1 octet par mot), R4 = nombre d'**octets** | R1 |
+| 10 | fermer le flux d'écriture | — | R1 |
+
+**Fichiers en flux (ops 6 à 10, extension `0x9000`)** : pour les fichiers trop gros pour la RAM (on les passe par morceaux, par exemple via la SDRAM). Un flux de lecture et un flux d'écriture peuvent être ouverts **en même temps** (copie). Op 7, 9 ou 10 sans ouverture réussie : `E_STATE` = `0x1009`. Entre l'op 8 et l'op 10, **n'utilise pas** les ops 4 et 5. Exemple de copie : `outils/test_stream_emu.py` (programme `COPY_ASM`).
+
+### Commandes `BK` et `MT` (SDRAM, extension `0x9000`)
+
+| Commande | Rôle |
+|---|---|
+| `bk` | affiche `BANK0=xxxx BANK1=xxxx` |
+| `bk a [b]` | change `BANK0` (et `BANK1`) ; valeurs hexa de `0` à `1FF`, sinon `?` |
+| `mt [n] [s]` | teste *n* banques de la SDRAM (hexa, défaut `200` = 8 Mo), pause de *s* secondes (défaut 10) entre l'écriture et la relecture ; `MT : OK` ou `MT : ECHEC, erreurs : n`. **Détruit** la SDRAM. `mt 8 0` est rapide |
+
+Elles ne sont **pas** dans l'aide (`?`) : la zone du moniteur n'a plus de place. Majuscules ou minuscules, comme les autres commandes.
 
 Les tampons de secteur du moniteur sont en `0x7C00`–`0x7DFF` : un programme ne doit pas s'y installer.
 
@@ -349,6 +383,23 @@ python3 outils/im1send.py exemples/cube.asm -p /dev/cu.usbserial-XXXX --sd CUBE.
 
 Le moniteur répond `SD : CUBE.IMX ecrit (2524 octets)`. Ensuite, même après un redémarrage : `run cube.imx`. (Sans `--no-run`, le programme se lance aussi tout de suite.) La carte doit être formatée en **FAT32** (voir « Préparer la carte ») : sinon `SD ERREUR 1001`. Une carte qui a servi aux secteurs bruts (`s` / `l`) n'est **pas** en FAT32 : reformate-la (ça efface tout). Nom : 8.3, de préférence en `.IMX`. Test : `python3 outils/test_im1send_sd.py`.
 
+## Dépannage sur la carte
+
+**`run X.imx` revient aussitôt au prompt, alors que `im1send` du même programme marche.** Le programme n'a pas été chargé en entier depuis la carte. Fais `run X.imx`, **ferme `screen`**, puis sur le Mac :
+```
+python3 outils/im1verify.py exemples/X.IMX -p /dev/cu.usbserial-XXXX
+```
+Le script affiche `OK` ou le premier mot faux et leur nombre : les premiers mots justes puis une zone vide veulent dire que les secteurs suivants ont été lus au mauvais endroit. C'est ce qu'a révélé le défaut d'« écriture fantôme » de la RAM (rapport 08, M5), corrigé par `ram_we_q`. Après toute nouvelle synthèse, lance `exemples/fs_diag15.asm` (attendu : `n=0000`).
+
+**La carte ne se monte plus (`FS`/`LS` en erreur) après une commande `s`.** `s n aaaa [c]` **écrit** dans la carte : `s 0 0 …` écrase le secteur 0, qui contient la table de partitions. Les données FAT32 sont plus loin et restent intactes. Pour reconstruire la table (sur le Mac, carte démontée, **jamais le disque interne**) :
+```
+diskutil list
+diskutil unmountDisk /dev/diskN
+sudo python3 outils/im1_mbr_repair.py /dev/rdiskN        # lecture seule : écrit mbr_nouveau.bin
+sudo dd if=mbr_nouveau.bin of=/dev/rdiskN bs=512 count=1  # SEULE commande qui écrit, un seul secteur
+```
+Pour s'entraîner sans carte : `python3 outils/im1_mbr_repair.py image.img`.
+
 ## Décisions prises (03/12/2026) et choix de la référence
 
 Validées avec toi :
@@ -381,4 +432,5 @@ Choisis par la référence là où les rapports ne disaient rien (à toi de gard
 - Pas de répétition automatique des touches, pas de touches de fonction (les flèches, Début, Fin et Suppr servent à éditer la ligne de commande), Verr. Maj non géré (il faut tenir Maj).
 - Pas de caractères AltGr (@ # { } …).
 - USB low-speed seulement (ton clavier HP l'est).
+- **RAM sur la carte** : la marge de temps entre `d_we` et les BSRAM est faible. Le correctif `ram_we_q` (écriture validée un cycle plus tard) supprime l'« écriture fantôme » mesurée, mais un autre placement-routage peut changer les marges : relance `fs_diag15.asm` après chaque synthèse.
 - Avec la chaîne open source, Yosys découpe la RAM de 32 K mots en 64 blocs (trop pour la carte) ; avec une RAM de 16 K mots, le placement-routage passe : 18 % des LUT, horloge CPU/vidéo à 94 MHz max pour 25,2 MHz demandés. Gowin EDA devrait utiliser 32 blocs de 1 K × 16 : **à confirmer dans son rapport**.

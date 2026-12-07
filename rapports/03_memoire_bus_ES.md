@@ -24,8 +24,10 @@
  │ 0x8960      │               inutilisé (reste du 3e bloc VRAM)
  │ 0x8FFF      │
  ├─────────────┤
- │ 0x9000      │               réservé (lecture indéfinie)
- │ 0xEFFF      │               futur : fenêtre SDRAM, police modifiable…
+ │ 0x9000–0x9FFF │ 4 K mots    EXTENSION DU MONITEUR : ROM exécutable, lecture seule (`monitor_ext.hex`, rapport 08 M6) ; 0xE000–0xEBFF = fenêtre de l'image 4 bits (rapport 12)
+ │ 0xA000–0xBFFF │ 8 K mots    FENÊTRE 0 sur la SDRAM (banque BANK0)   SDRAM intégrée (rapport 08)
+ │ 0xC000–0xDFFF │ 8 K mots    FENÊTRE 1 sur la SDRAM (banque BANK1)
+ │ 0xEFFF      │               futur : police modifiable…
  ├─────────────┤
  │ 0xF000      │  256 mots     REGISTRES D'E/S                 bascules (logique)
  │ 0xF0FF      │
@@ -125,6 +127,8 @@ endmodule
 
 **Point subtil** : la donnée revient **un cycle après** l'adresse. Au moment où elle arrive, `d_addr` a peut-être déjà changé. Il faut donc **mémoriser la sélection** (`rsel`) au même rythme que la mémoire. C'est l'erreur classique : sans ça, le CPU lit parfois la mauvaise mémoire. Pour la même raison, les registres d'E/S doivent eux aussi répondre **avec un cycle de retard** (sortie `io_q` registrée), pour que tous les blocs aient le même comportement.
 
+**Extension du moniteur (`0x9000`–`0x9FFF`, rapport 08 M6)** : une ROM de 4 K mots (4 blocs BSRAM), sans port d'écriture, remplie depuis `monitor_ext.hex`. Elle a **deux** chemins : le port données (`sel_ext`, code `rsel = 7`, comme les autres mémoires) et le port instructions. Comme le CPU lit ses instructions dans la RAM, un petit multiplexeur choisit l'origine : `ext_sel_q` mémorise, avec le même retard d'un cycle que la mémoire, que `i_addr[15:12]` valait 9, et `i_data = ext_sel_q ? sortie de la ROM : sortie de la RAM`. Le CPU peut donc exécuter du code en `0x9000` sans qu'aucun cycle ne change (rapport 08 §3.6).
+
 ---
 
 ## 4. Registres d'entrées/sorties [PROPOSITION]
@@ -141,6 +145,9 @@ endmodule
 | `0xF031` | `BUTTONS` | L | [0] S1, [1] S2 | |
 | `0xF040` | `UART_STATUS` | L | [0] octet reçu, [1] émetteur libre | phase P5 (confirmée) |
 | `0xF041` | `UART_DATA` | L/É | [7:0] | phase P5 |
+| `0xF060` | `BANK0` | L/É | [8:0] banque SDRAM vue par la fenêtre `0xA000–0xBFFF` (reset 0) | adresse SDRAM = {BANK, adresse CPU[12:0]} : 512 banques × 8 192 mots = 8 Mo ; accès lent (`d_ready`) |
+| `0xF061` | `BANK1` | L/É | [8:0] banque vue par la fenêtre `0xC000–0xDFFF` (reset 1) | |
+| `0xF062` | `SDRAM_STAT` | L | [0] initialisation de la SDRAM terminée | |
 
 ### Le piège de la lecture « destructive » (`KBD_DATA`)
 
