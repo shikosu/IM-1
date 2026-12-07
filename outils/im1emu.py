@@ -208,12 +208,14 @@ AUD_FIRST = 8 * 50                 # le 1er échantillon est choisi ~8 périodes
 
 class IM1:
     """sdram_wait : cycles d'attente AJOUTÉS à chaque LW/SW dans une fenêtre SDRAM (0 = aussi rapide que la BSRAM).
-    La valeur par défaut (6) est une ESTIMATION du rapport 08 §3.1 (« LW dans une fenêtre : 8 à 12 cycles au lieu de 5 »),
-    à remplacer par la mesure faite sur la carte en phase M3. Elle ne change jamais les résultats, seulement la durée.
+    Par défaut (None) : 7 cycles par LW et 5 par SW, soit LW = 12 cycles et SW = 8, MESURÉS en simulation de l'IM-1 complet
+    avec le contrôleur (phase M5, rapport 08 : 6 à 8 cycles par lecture avec le réglage de lecture 0 de la simulation, +1 pour le
+    réglage 1 de la carte ; 5 à 6 par écriture ; un rafraîchissement en cours peut ajouter quelques cycles, ignorés ici).
+    Donner un entier impose la même attente aux deux (les tests s'en servent). Elle ne change jamais les résultats, seulement la durée.
     sdram_fill : valeur dont la SDRAM est remplie au départ. La vraie puce contient n'importe quoi à la mise sous tension :
     un programme qui compte sur des zéros marche ici avec 0 (défaut) mais pas sur la carte ; essaie 0xA5A5 pour le débusquer."""
 
-    def __init__(self, card=None, clk_hz=25200000, sdram_wait=6, sdram_fill=0, sd_timing=False):
+    def __init__(self, card=None, clk_hz=25200000, sdram_wait=None, sdram_fill=0, sd_timing=False):
         self.mem = [0] * 0x8000
         self.vram = [0] * 0x0C00
         self.fbx = [0] * 6144      # pages 1 et 2 de l'image 4 bits par pixel (fenêtre 0xE000-0xEBFF, FB_PAGE ; rapport 12)
@@ -241,6 +243,8 @@ class IM1:
         self.sdram = None          # créée à la première écriture (8 Mo) : la plupart des tests n'y touchent jamais
         self.sdram_fill = sdram_fill & MASK
         self.sdram_wait = sdram_wait
+        self.sdram_wait_r = 7 if sdram_wait is None else sdram_wait     # cycles de plus par LW dans une fenêtre
+        self.sdram_wait_w = 5 if sdram_wait is None else sdram_wait     # cycles de plus par SW dans une fenêtre
         self.bank = [0, 1]         # BANK0, BANK1 (9 bits) ; valeurs au reset : 0 et 1
         self.ext = [0] * EXT_WORDS
         self.history = []
@@ -285,6 +289,15 @@ class IM1:
         for i, w in enumerate(words):
             self.ext[offset + i] = w & MASK
 
+    def load_ext_hex(self, path):
+        """Charge l'extension depuis monitor_ext.hex (mots bruts, le mot n° 0 est en 0x9000 ; fabriqué par outils/mk_monitor_ext.py)."""
+        words = []
+        for line in open(path, encoding='utf-8', errors='replace'):
+            t = line.split('//', 1)[0].strip()
+            if t and not t.startswith('@'):
+                words.append(int(t, 16))
+        self.load_ext(words)
+
     # ---- SDRAM : accès direct pour les tests et les outils (adresse de mot sur 22 bits, 0 … 0x3FFFFF) ----
     def _sd(self):
         if self.sdram is None:
@@ -317,7 +330,7 @@ class IM1:
         if a < 0xA000:                                  # 0x9000-0x9FFF
             return self.ext[a - EXT_BASE]
         if a < 0xE000:                                  # fenêtres SDRAM
-            self.cycles += self.sdram_wait
+            self.cycles += self.sdram_wait_r
             return self.sdram_get((self.bank[(a >> 14) & 1] << 13) | (a & 0x1FFF))
         if (a >> 8) == 0xF0:
             return self.io_read(a & 0xFF)
@@ -339,7 +352,7 @@ class IM1:
         elif a < 0xA000:
             pass                                        # extension 0x9000-0x9FFF : protégée en écriture
         elif a < 0xE000:                                # fenêtres SDRAM
-            self.cycles += self.sdram_wait
+            self.cycles += self.sdram_wait_w
             self._sd()[(self.bank[(a >> 14) & 1] << 13) | (a & 0x1FFF)] = v
         elif (a >> 8) == 0xF0:
             self.io_write(a & 0xFF, v)
@@ -655,10 +668,16 @@ class IM1:
 #  Une session : le Mac qui parle au moniteur par l'UART
 # ----------------------------------------------------------------------------------------------
 class Session:
-    def __init__(self, hexpath, card=None, symbols=None):
+    def __init__(self, hexpath, card=None, symbols=None, ext=None):
+        """ext : fichier de l'extension 0x9000 (monitor_ext.hex). Par défaut : monitor_ext.hex à côté de monitor_uart.hex ; ext=False : aucune."""
         self.cpu = IM1(card)
         self.card = card
         self.cpu.load_hex(hexpath)
+        if ext is None and os.path.basename(hexpath) == 'monitor_uart.hex':
+            cand = os.path.join(os.path.dirname(hexpath), 'monitor_ext.hex')
+            ext = cand if os.path.exists(cand) else None
+        if ext:
+            self.cpu.load_ext_hex(ext)
         self.symbols = symbols or {}
         self.wait_prompt()
 

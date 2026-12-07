@@ -1102,6 +1102,11 @@ msg_sderr:
 .equ E_ISDIR,  0x1008
 .equ E_END,    0xFFFF         ; fin du répertoire (interne)
 
+; ---- extension du moniteur en BSRAM, 0x9000-0x9FFF (rapport 08, phase M6 ; code dans outils/monitor_ext.asm) ----
+.equ EXT_API,  0x9000         ; table d'entrée : API fichiers, opérations 6 et plus (appel par JALR R7)
+.equ EXT_BK,   0x9001         ; commande BK  (saut sans lien, R4 = reste de la ligne, retour par main)
+.equ EXT_MT,   0x9002         ; commande MT
+
 ; =============================================================================
 ;  1. Nombres de 32 bits (2 mots : poids faible, poids fort)
 ; =============================================================================
@@ -2537,6 +2542,8 @@ LW   R1, 0(R1)
         LI   R2, SECI   ; STV  R1, SECI, R2
         SW   R1, 0(R2)
         J    fw_sc
+; (fw_ent est aussi l'entrée de la FERMETURE d'un flux d'écriture, op 10 de l'extension : elle y saute après avoir
+;  empilé R7, R4, R5 comme fs_wr. Ne pas renommer ni changer ce qu'elle attend : W_DLBA, W_DOFF, W_NEW, W_FC, W_OCL, FS_LEN, FS_N.)
 fw_ent: LI   R1, LBA   ; fw_ent: CP32 LBA, W_DLBA        ; met à jour l'entrée de répertoire
 LI   R2, W_DLBA
 CALL m32cp
@@ -2921,6 +2928,7 @@ cmd_run:
         JAL  fp_main
 
 ; ---- API pour les programmes (jump table 0x15) : R1 = opération, R5 détruit ----
+;   6 à 10 : lecture et écriture EN FLUX, dans l'extension 0x9000 (outils/monitor_ext.asm, rapport 08 M6).
 ;   0 monter ; 1 nom (R2 = chaîne, 1 caractère par mot) ; 2 taille → R2 = octets (poids faible), R3 = poids fort ;
 ;   3 lire  (R2 = destination, R3 = mode 0/1, R4 = adresse haute exclusive) → R2 = mots écrits ;
 ;   4 écrire (R2 = source, R3 = mode 0/1, R4 = nombre d'octets) ; 5 supprimer. Résultat R1 = 0 ou code d'erreur.
@@ -2981,7 +2989,8 @@ ap_5:   ADDI R5, R1, -5
         BNE  ap_bad
         CALL fs_del
         J    ap_ret
-ap_bad: LI   R1, E_NAME
+ap_bad: LI   R5, EXT_API        ; opérations 6 à 10 (flux) : extension 0x9000 ; R1 et R2-R4 sont intacts ; code inconnu → E_NAME
+        JALR R7, R5, 0
 ap_ret: POP  R7
         RET
 
@@ -3065,6 +3074,10 @@ wc_tab: .string "FS"
         .word cmd_rm
         .string "RUN"
         .word cmd_run
+        .string "BK"
+        .word EXT_BK
+        .string "MT"
+        .word EXT_MT
         .word 0
 
 ; ---- sauts vers le début du moniteur (trop loin pour un CALL/JAL direct) ----

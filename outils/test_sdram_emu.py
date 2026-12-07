@@ -72,7 +72,7 @@ check('banque 1, dernier mot', m.sdram_get(1 * 0x2000 + 0x1FFF), 0x4444)
 check('limite basse : 0x9FFF n\'est pas la SDRAM', m.sdram_get(0x1FFF), 0x2222)   # inchangé par une écriture en 0x9FFF
 m.write(0x9FFF, 0xDEAD); m.write(0xE000, 0xBEEF); m.write(0xEFFF, 0xBEEF)
 check('0x9FFF ne touche pas la SDRAM', m.sdram_get(0x1FFF), 0x2222)
-check('0xE000 : rien (zone non utilisee)', m.read(0xE000), 0)
+check('0xEFFF : rien (zone non utilisee ; 0xE000-0xEBFF est la fenetre de l\'image 4 bits depuis le rapport 12)', m.read(0xEFFF), 0)
 check('0xE000 : la SDRAM n\'a pas bouge', [m.sdram_get(i) for i in (0, 0x1FFF, 0x2000, 0x3FFF)], [0x1111, 0x2222, 0x3333, 0x4444])
 m.write(0xF061, 0); m.write(0xF060, 0)
 check('BANK0 = BANK1 : meme donnee dans les 2 fenetres', (m.read(0xA000), m.read(0xC000)), (0x1111, 0x1111))
@@ -138,7 +138,10 @@ for w in (0, 6, 9):
     check(f'SW en BSRAM (attente SDRAM {w})', cycles_of(setup + "SW R5, 0(R2)\n", sdram_wait=w) - base, 3)
     check(f'SW en VRAM (attente SDRAM {w})', cycles_of(setup + "SW R5, 0(R3)\n", sdram_wait=w) - base, 3)
     check(f'LW registre d\'E/S (attente SDRAM {w})', cycles_of(setup + "LW R5, 0(R4)\n", sdram_wait=w) - base, 5)
-check('attente par defaut', IM1().sdram_wait, 6)
+check('attente par defaut : lecture', IM1().sdram_wait_r, 7)
+check('attente par defaut : ecriture', IM1().sdram_wait_w, 5)
+check('LW dans une fenetre par defaut = 12 cycles', cycles_of(setup + "LW R5, 0(R1)\n") - base, 5 + 7)
+check('SW dans une fenetre par defaut = 8 cycles', cycles_of(setup + "SW R5, 0(R1)\n") - base, 3 + 5)
 
 # ---------------------------------------------------------------------------------------------- 5. extension 0x9000
 ext_prog = Asm("""
