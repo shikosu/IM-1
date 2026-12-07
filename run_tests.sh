@@ -42,6 +42,7 @@ else
     echo "$out"
     case "$out" in OK*) ;; *) status=1 ;; esac
 fi
+run tb_core_pal_ref tb_av_ref.v       # le vrai CPU programme la palette (0xF016/0xF017, VID_MODE bit 3) : relectures, repli de PAL_ADDR, couleurs a l'ecran (rapport 12 v3)
 run tb_core_attr_ref tb_av_ref.v      # le vrai CPU ecrit les attributs de couleur par case (rapport 11)
 run tb_sdword_ref tb_av_ref.v          # lecture de la carte par mots (SD_WORD, SD_WLAST) contre un esclave SPI de test
 run tb_tmds_ref   tb_system_ref.v
@@ -83,7 +84,7 @@ printf '%-21s ' test_vi_emu
 out=$(python3 outils/test_vi_emu.py 2>&1 | tail -1); echo "$out"   # editeur vi : commandes, sauvegarde, terminal = HDMI
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_play_emu
-out=$(python3 outils/test_play_emu.py 2>&1 | tail -1); echo "$out"   # lecteur video PLAY.IMX : images, cadence, course avec le balayage, son, fragmentation, touche, erreurs (ffmpeg, mtools)
+out=$(python3 outils/test_play_emu.py 2>&1 | tail -1); echo "$out"   # lecteur video PLAY.IMX : images, cadence, course avec le balayage, palette programmable, double tampon (+ film sans son, film de bruit = pire cas), son, fragmentation, touche, erreurs (ffmpeg, mtools)
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_tone_emu
 out=$(python3 outils/test_tone_emu.py 2>&1 | tail -1); echo "$out"   # tone.asm : note pure 492 Hz sans trou, une touche = arret

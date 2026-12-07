@@ -1,6 +1,7 @@
-# Rapport 12 — 16 couleurs par pixel : image 256 × 144, 4 bits par pixel, **en SDRAM** (option C, version 2)
+# Rapport 12 — 16 couleurs par pixel : image 256 × 144, 4 bits par pixel, **en SDRAM** (option C, version 3 : palette programmable + double tampon)
 
 > Chaque pixel a sa propre couleur parmi les 16. Image **256 × 144** (le 16:9 de la vidéo), pixels doublés à l'écran (512 × 288), bandes noires en haut et en bas.
+> **Version 3 (7 décembre 2026)** : on ajoute (§11) une **palette programmable** (les 16 couleurs ne sont plus forcément celles du CGA : 4 096 couleurs possibles, 16 à la fois) et le **double tampon** dans le lecteur (on dessine dans l'image qu'on ne voit pas, puis on bascule : plus de course avec le balayage, donc des images beaucoup plus riches).
 > **Version 2 (7 décembre 2026)** : l'image n'est plus dans la BSRAM (la puce était pleine : refus IF0008, §9) mais dans la **SDRAM de la carte**. Coût matériel : **1 bloc BSRAM** (au lieu de 6) → environ **41 blocs sur 46**. Coût en temps : environ **20 %** du temps de la SDRAM, que le CPU partage avec la vidéo.
 
 ## 1. Où est l'image
@@ -37,10 +38,12 @@ Les banques 504 à 507 sont donc **réservées à l'image** tant qu'on l'affiche
 
 | Adresse | Nom | Rôle |
 |---|---|---|
-| `0xF012` | `VID_MODE` | bit 0 graphique, bit 1 couleur par case (rapport 11), **bit 2 image 4 bits** (valeur 5 = graphique + 4 bits) |
+| `0xF012` | `VID_MODE` | bit 0 graphique, bit 1 couleur par case (rapport 11), **bit 2 image 4 bits** (valeur 5 = graphique + 4 bits), **bit 3 palette programmable** (v3 : valeur 13 = graphique + 4 bits + palette) |
 | `0xF015` | `FB_SHOW` | lecture/écriture : bit 0 = image **demandée** (0 ou 1) ; en lecture, bit 1 = image **affichée** (voir §4) |
 | `0xF060`, `0xF061` | `BANK0`, `BANK1` | choisissent les banques vues par les fenêtres (rapport 08) |
 | `0xF013` | `VID_COLORS` | seulement la bordure (fond) |
+| `0xF016` | `PAL_ADDR` | **v3** : numéro (0 à 15) de l'entrée de palette visée par `PAL_DATA` |
+| `0xF017` | `PAL_DATA` | **v3** : écriture = entrée `PAL_ADDR` ← 12 bits `{R, V, B}`, puis `PAL_ADDR` + 1 (repasse à 0 après 15) ; lecture = l'entrée `PAL_ADDR` (sans avancer) |
 
 Disparus (version 1) : la fenêtre `0xE000–0xEBFF` et `FB_PAGE`. `0xE000–0xEFFF` est maintenant libre (lit 0).
 
@@ -89,11 +92,11 @@ att:    LW   R1, 0x15(R5)
         BNE  att
 ```
 
-Le lecteur `PLAY.IMX` n'utilise **pas** le double tampon : le format `.IMV` est un film « différentiel » (chaque image ne code que ce qui change par rapport à la précédente), il faut donc dessiner sur place, devant le balayage, comme avant.
+Jusqu'à la version 2, `PLAY.IMX` n'utilisait **pas** le double tampon : un film `.IMV` est « différentiel » (chaque image ne code que ce qui change par rapport à la précédente), il faut donc dessiner sur place, devant le balayage. **Depuis la version 3** il sait le faire (§11.2) : le fichier est alors encodé par rapport à l'image **k − 2** (celle que contient l'image mémoire cachée).
 
 ## 5. Format `.IMV` et lecteur
 
-* En-tête : hauteur = 144, mot 9 bit 2 = 1. **Inchangé** par rapport à la version 1 : les fichiers `TETO4.IMV` déjà fabriqués marchent tels quels.
+* En-tête : hauteur = 144, mot 9 bit 2 = 1. **Inchangé** par rapport à la version 1 : les fichiers `TETO4.IMV` déjà fabriqués marchent tels quels (v3 : mot 9 bit 3 = palette dans les mots 16-31, bit 4 = double tampon, §11).
 * Chaque image : `[n][son…]` puis **trois suites de jetons** (mots 0 à 3 071, 3 072 à 6 143, 6 144 à 9 215 de l'image, chacune terminée par 0x0000).
 * `PLAY.IMX` (nouvelle version) : à l'ouverture il règle `BANK0 = 504`, `BANK1 = 505`, **efface les 9 216 mots** (la SDRAM contient n'importe quoi à la mise sous tension), puis dessine les trois suites à partir de `0xA000`, `0xA000 + 3072` et `0xA000 + 6144`. À la fin il remet `BANK0 = 0`, `BANK1 = 1`.
 * Écrire dans la SDRAM coûte ≈ 5 cycles de plus par mot que dans la BSRAM ; le dessin le plus long de la vidéo de synthèse dure 11,2 ms et finit 2,2 ms **avant** le balayage (émulateur).
@@ -147,3 +150,87 @@ python3 outils/mkimv.py "~/Downloads/video.mp4" TETO4.IMV --couleur-pixel --veri
 | Texte fin | net | un peu plus grossier |
 | Scène qui bouge beaucoup | propre | mise à jour répartie sur plusieurs images (budget) |
 | Détails multicolores | perdus dans une case | conservés |
+
+## 11. Version 3 : palette programmable et double tampon
+
+### 11.1 Palette programmable
+
+Avant : les 16 valeurs d'un pixel étaient toujours les 16 couleurs du CGA (noir, bleu, vert, cyan, rouge, magenta, marron, gris clair, gris foncé, bleu clair, vert clair, cyan clair, rouge clair, magenta clair, jaune, blanc). Une vidéo de peau, de ciel ou de coucher de soleil en utilise très peu. Maintenant le matériel a une **table de 16 entrées de 12 bits `{R, V, B}`** (4 bits par couleur) et le programme choisit les 16 couleurs qui conviennent le mieux à la vidéo.
+
+```
+ pixel (4 bits) ──► table de 16 entrées ──► R V B (4 bits chacun) ──► doublés en 8 bits ──► TMDS
+                    écrite par le CPU          0x0 → 0x00   0xA → 0xAA   0xF → 0xFF
+                    (PAL_ADDR / PAL_DATA)
+```
+
+* Le quartet est **doublé** pour faire un octet : 0x5 devient 0x55, 0xA devient 0xAA, 0xF devient 0xFF. Les 16 couleurs CGA sont donc toutes exactement représentables (le marron CGA = `A50`).
+* Au démarrage la table contient la **palette CGA** ; elle n'est utilisée que si `VID_MODE` bit 3 = 1. Avec le bit 3 à 0 (texte, couleur par case, ancien film), rien ne change : un bit 3 = 1 s'applique à **tous** les modes graphiques (même le 1 bit : fond et encre de `VID_COLORS` sont alors des numéros de la table).
+* Écriture : `PAL_ADDR = 0` puis 16 écritures de `PAL_DATA` (le numéro avance tout seul). Seuls les 12 bits de poids faible comptent. Relire `PAL_DATA` ne fait pas avancer `PAL_ADDR` : on peut relire sans risque (c'est ce que fait le test).
+* **Coût matériel** : 16 × 12 bits en mémoire répartie (quelques dizaines de LUT, **pas de bloc BSRAM**) et un multiplexeur 2 → 1 devant l'encodeur TMDS. Le nombre de blocs BSRAM reste à estimer **≈ 41 sur 46** (à vérifier à la synthèse).
+
+**Programme d'exemple** (met un dégradé de gris dans la palette) :
+
+```
+        LI   R5, 0xF000
+        SW   R0, 0x16(R5)        ; PAL_ADDR = 0
+        LI   R1, 0x0000          ; entrée 0 = noir
+        LI   R3, 0x0111          ; pas du dégradé : +1 sur chaque couleur
+        ADDI R2, R0, 16          ; 16 entrées
+bou:    SW   R1, 0x17(R5)        ; PAL_DATA : entrée courante, PAL_ADDR avance
+        ADD  R1, R1, R3          ; couleur suivante (RVB = n n n : 0x000, 0x111 … 0xFFF)
+        ADDI R2, R2, -1
+        BNE  bou
+        ADDI R1, R0, 13          ; 1 + 4 + 8 : graphique + 4 bits + palette programmable
+        SW   R1, 0x12(R5)        ; VID_MODE
+```
+
+**Encodeur** : `mkimv.py --couleur-pixel --palette-auto`. On lit une image par seconde de la vidéo (600 au plus), on tire 300 000 pixels, on cherche 16 « centres » par **k-moyennes** (début « k-moyennes++ » : chaque nouveau centre est tiré loin des précédents ; on recommence « chaque centre = moyenne des pixels qui lui sont les plus proches » jusqu'à ce que ça ne bouge plus), puis on arrondit chaque couleur à 4 bits. Les 16 couleurs sont triées du plus sombre au plus clair et écrites dans les **mots 16 à 31 de l'en-tête** (drapeau bit 3). Le reste de l'encodage (plus proche couleur, tramage, stabilité) utilise cette palette au lieu du CGA. `PLAY.IMX` recopie ces 16 mots dans `PAL_DATA` avant d'allumer le mode graphique et le matériel revient à la palette CGA à la sortie (`VID_MODE = 0`).
+
+Mesure sur la vidéo de test de l'outil (mire `testsrc2`, très colorée, 90 images ; EQM = erreur quadratique moyenne entre la vidéo et l'image affichée) :
+
+| | EQM | PSNR |
+|---|---|---|
+| palette CGA | 1 786 | 15,6 dB |
+| palette choisie (`--palette-auto`) | 240 | **24,3 dB** |
+| palette choisie + double tampon | 179 | **25,6 dB** |
+
+(Une mire n'est pas une vraie vidéo : le gain d'une vidéo réelle est plus modeste, mais toujours visible sur les teintes qui ne sont pas dans le CGA. Une vidéo en noir et blanc ne gagne que la finesse des gris.)
+
+### 11.2 Double tampon dans le lecteur
+
+```
+ image k   ──────────────────────────────────────────►
+ image 0 :  [ affichée ] [ cachée : on dessine k+1 ] [ affichée ] …
+ image 1 :  [ cachée : on dessine k ] [ affichée ]   [ cachée ] …
+                        ▲ FB_SHOW
+```
+
+* Deux images en SDRAM (banques 504-505 et 506-507). L'image k est dessinée dans l'**image cachée** (`BANK0 = 504 + 2 × cachée`, `BANK1 = BANK0 + 1`), le balayage ne la lit pas : **plus de course**, plus de risque de déchirure.
+* Quand le dessin est fini, le lecteur attend le balayage prévu (`VID_FRAME`), écrit `FB_SHOW` puis attend que le bit 1 de `FB_SHOW` montre que le matériel a basculé (au début de l'image d'écran suivante : au plus **4,4 ms**). L'image affichée devient la cachée.
+* Conséquence pour le fichier : l'image cachée contient l'image **k − 2**. Le format ne change pas, mais `mkimv.py --double-tampon` calcule les jetons **par rapport à l'image k − 2** (mot 9 bit 4). Pour le choix des pixels, on garde comme avant la couleur de l'image **affichée** (k − 1) quand elle est assez bonne (pas de scintillement).
+* **Budget** : sans course avec le balayage, la seule limite est le temps de lecture de la carte et de dessin : **5 500 mots par image au lieu de 2 800** (`--budget` pour changer). Mesure dans l'émulateur avec un film de bruit (toutes les images changent, le budget est atteint à chaque image) : **20,1 ms** de lecture + dessin sur les 28,9 ms qui précèdent la bascule, soit environ 92 cycles par mot, 0 image en retard, 0 coupure du son.
+* Une image de plus de 5 500 mots (changement de plan) est répartie sur 2 images.
+
+### 11.3 Tests
+
+| Test | Ce qu'il vérifie | Résultat |
+|---|---|---|
+| `tb_gfx_fb4_ref` (étendu) | palette programmable : 16 entrées aléatoires écrites pendant une image d'écran, activées en fin de ligne ; les 2 images d'écran suivantes sont décodées **pixel par pixel** avec la bonne palette ; relecture de `PAL_DATA` | OK |
+| `tb_core_pal_ref` (nouveau) | le **vrai CPU** programme la palette (relectures, `PAL_ADDR` qui avance, repli de 15 à 0, 12 bits seulement), passe en `VID_MODE = 9`, 196 608 pixels vérifiés (encre et fond pris dans la palette) | OK |
+| `test_av_prog.py` | le même programme dans l'émulateur | OK |
+| `test_play_emu.py` | films de synthèse **palette** et **double tampon** : image affichée = décodeur de référence, 16 couleurs de l'en-tête dans la palette matérielle, jamais d'écriture dans l'image affichée, cadence, son ; film sans son (autre chemin du lecteur) ; film de bruit (pire cas du budget) | OK |
+| non-régression | `tb_gfx_ref`, `tb_gfx_attr_ref`, `tb_core_attr_ref`, `tb_core_av_ref`, `tb_video_ref`, `tb_top_ref`, `tb_monitor_uart_ref`, `tb_leds_sante` (puis la suite complète `run_tests.sh`) | OK |
+
+Un bug a été trouvé par ces tests : un enregistrement **sans son** (n = 0) sautait le dessin en double tampon (le branchement « pas de son » passait au-dessus). Corrigé, et le film sans son est maintenant un test.
+
+### 11.4 Pour l'essayer sur la carte
+
+1. Gowin : `python3 outils/vers_gowin.py` copie `im1_ref.v` dans `~/Documents/FPGA/im1/src/` **en gardant les trois chemins absolus** de `im1r_top` (`MONITOR_HEX`, `EXT_HEX`, `FONT_HEX` ; sans eux la carte démarre avec le mauvais moniteur) et sauvegarde l'ancienne version dans `FPGA/im1/im1_ref_avant_copie.v`. Resynthétiser, vérifier le nombre de blocs BSRAM (≈ 41 sur 46), relancer `fs_diag15.asm` (attendu `n=0000`).
+2. Carte SD : nouveau `PLAY.IMX` et un film fabriqué avec les nouvelles options :
+
+```bash
+python3 outils/mkimv.py "~/Downloads/video.mp4" TETO5.IMV --couleur-pixel --palette-auto --double-tampon --verifier
+```
+
+3. IM-1 : `run play.imx teto5.imv`. Les anciens films (`TETO4.IMV`, couleur par case, 1 bit) restent lisibles par le nouveau `PLAY.IMX`.
+4. Si l'image saccade, baisser `--budget` (par exemple 4 500) : le pire cas mesuré laisse 8,8 ms de marge sur le film de bruit, mais la vraie carte SD peut être plus lente que le modèle.

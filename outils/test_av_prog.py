@@ -383,4 +383,78 @@ check(cpu.fb_shown() == 1, 'image affichee a la fin = 1')
 c4 = cpu.screen_colors4(0)
 check(c4[0][:4] == [(0x5A5A >> 12) & 15, (0x5A5A >> 8) & 15, (0x5A5A >> 4) & 15, 0x5A5A & 15], 'screen_colors4, 1er mot de l\'image 0')
 print(f'image 4 bits en SDRAM : {cpu.cycles} cycles ; build/fb4_prog.hex écrit')
+
+# ---------------------------------------------------------------- palette programmable (rapport 12, v3)
+PAL = r"""
+.org 0x0000
+        LI   R5, 0xF000          ; base des E/S
+        LLI  R1, 0x35
+        SW   R1, 0x13(R5)        ; VID_COLORS : fond = couleur 3, encre = couleur 5
+        LLI  R1, 3
+        SW   R1, 0x16(R5)        ; PAL_ADDR = 3
+        LI   R1, 0x0123
+        SW   R1, 0x17(R5)        ; entree 3 = 0x123, PAL_ADDR passe a 4
+        LI   R1, 0x0FED
+        SW   R1, 0x17(R5)        ; entree 4 = 0xFED
+        LI   R1, 0x00A5
+        SW   R1, 0x17(R5)        ; entree 5 = 0x0A5, PAL_ADDR = 6
+        LI   R2, 0x0F80
+        LW   R1, 0x16(R5)
+        SW   R1, 0(R2)           ; 0x0F80 : PAL_ADDR = 6
+        LLI  R1, 3
+        SW   R1, 0x16(R5)
+        LW   R1, 0x17(R5)
+        SW   R1, 1(R2)           ; 0x0F81 : entree 3 = 0x123 (la relecture n'avance pas)
+        LW   R1, 0x16(R5)
+        SW   R1, 2(R2)           ; 0x0F82 : PAL_ADDR toujours 3
+        LLI  R1, 4
+        SW   R1, 0x16(R5)
+        LW   R1, 0x17(R5)
+        SW   R1, 3(R2)           ; 0x0F83 : entree 4 = 0xFED
+        LLI  R1, 15
+        SW   R1, 0x16(R5)
+        LI   R1, 0x0777
+        SW   R1, 0x17(R5)        ; entree 15 = 0x777, PAL_ADDR repasse a 0
+        LW   R1, 0x16(R5)
+        SW   R1, 4(R2)           ; 0x0F84 : PAL_ADDR = 0
+        LI   R1, 0xF123          ; bits hauts ignores : l'entree ne garde que 12 bits
+        SW   R1, 0x17(R5)        ; entree 0 = 0x123
+        SW   R0, 0x16(R5)
+        LW   R1, 0x17(R5)
+        SW   R1, 5(R2)           ; 0x0F85 : entree 0 = 0x123
+        LLI  R1, 9
+        SW   R1, 0x12(R5)        ; VID_MODE = graphique + palette programmable
+        LW   R1, 0x12(R5)
+        SW   R1, 6(R2)           ; 0x0F86 : 9
+        LI   R2, 0x8000          ; VRAM : mot k = k XOR 0x5A5A
+        MOV  R3, R0
+        LI   R6, 3072
+        LI   R7, 0x5A5A
+fill:   XOR  R1, R3, R7
+        SW   R1, 0(R2)
+        ADDI R2, R2, 1
+        ADDI R3, R3, 1
+        CMP  R3, R6
+        BNE  fill
+        HALT
+"""
+asmp = Asm(PAL)
+memp = asmp.assemble()
+with open('build/pal_prog.hex', 'w') as f:
+    f.write(asmp.hexfile('test_av_prog.py : palette programmable'))
+cpu = IM1()
+for a, w in memp.items():
+    cpu.mem[a] = w
+try:
+    while cpu.cycles < 8_000_000:
+        cpu.step()
+except Halt:
+    pass
+m = cpu.mem
+check([m[0x0F80 + i] for i in range(7)] == [6, 0x123, 3, 0xFED, 0, 0x123, 9],
+      f'palette relue : {[hex(m[0x0F80 + i]) for i in range(7)]}')
+check(cpu.pal[3] == 0x123 and cpu.pal[4] == 0xFED and cpu.pal[5] == 0x0A5 and cpu.pal[15] == 0x777, 'entrees de la palette')
+check(cpu.palette_rgb()[5] == (0x00, 0xAA, 0x55) and cpu.palette_rgb()[3] == (0x11, 0x22, 0x33), 'palette_rgb')
+check(IM1().palette_rgb()[6] == (0xAA, 0x55, 0x00), 'palette CGA par defaut')
+print(f'palette programmable : {cpu.cycles} cycles ; build/pal_prog.hex écrit')
 print(f'ECHECS : {fails}')

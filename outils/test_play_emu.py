@@ -90,6 +90,8 @@ def run_player(card, cmd, ref_path=None, key_after=None, fast_wait=True, max_cyc
     start_tx = len(cpu.uart_tx)
     a_fr_go, a_fr_dn, a_wl = SYM['fr_go'], SYM['fr_x'], SYM['fr_wl']      # fr_x : juste après le dessin complet de l'image
     frames = []                 # (vframe au début, cycle début, cycle fin)
+    draws, dstart = [], None    # double tampon : durée totale d'une image (lecture SD + dessin + attente de la bascule), en cycles
+    a_dd, a_fr_w = SYM['fr_dd'], SYM['fr_w']
     vram_ok = True
     colour_ok = None
     nbad = 0
@@ -97,6 +99,12 @@ def run_player(card, cmd, ref_path=None, key_after=None, fast_wait=True, max_cyc
     if ref_path:
         hdr, it = mkimv.read_imv(ref_path, with_attr=True)
         fps = hdr[5]
+        db = bool(hdr[9] & 16)                  # double tampon (rapport 12 v3)
+        pal_hdr = mkimv.header_palette(hdr)     # palette programmable de l'en-tête (ou None)
+    else:
+        db, pal_hdr = False, None
+    pal_ok = None
+    torn = [0]                                  # double tampon : écritures dans l'image qu'on est en train de voir
     cur = None
     seen_run = False
     t_start = time.time()
@@ -106,7 +114,10 @@ def run_player(card, cmd, ref_path=None, key_after=None, fast_wait=True, max_cyc
     orig_write = cpu.write
 
     def write(a, v):
-        if race['tick'] is not None and cpu.gfx_mode and (0x8000 <= a < 0x8D80 or (cpu.gfx_fb4 and 0xA000 <= a < 0xC400)):
+        if db and seen_run and cpu.gfx_fb4 and 0xA000 <= a < 0xC400:
+            if (cpu.bank[0] - cpu.fb_bank0) // 2 == cpu.fb_shown() and (cpu.bank[0] - cpu.fb_bank0) % 2 == 0:
+                torn[0] += 1
+        elif race['tick'] is not None and cpu.gfx_mode and (0x8000 <= a < 0x8D80 or (cpu.gfx_fb4 and 0xA000 <= a < 0xC400)):
             if cpu.gfx_fb4:                               # image 4 bits en SDRAM : 64 mots par ligne ; la ligne r est lue par le recuperateur
                 w = a - 0xA000 if a >= 0xA000 else 0      # pendant les 2 lignes d'ecran qui PRECEDENT son affichage (96 + 2r) : echeance = ligne 94 + 2r
                 row, y0 = w // 64, 94
@@ -130,6 +141,11 @@ def run_player(card, cmd, ref_path=None, key_after=None, fast_wait=True, max_cyc
                 nxt = im1emu.VFRAME_FIRST + (vf + need - 1) * im1emu.FRAME_CYCLES
                 if nxt > cpu.cycles:
                     cpu.cycles = nxt - 11
+        if pc == a_dd:
+            dstart = cpu.cycles
+        elif pc == a_fr_w and dstart is not None:
+            draws.append(cpu.cycles - dstart)           # lecture SD + dessin dans l'image cachée (avant l'attente du balayage)
+            dstart = None
         if pc == a_fr_go:
             cur = (cpu.vframe(), cpu.cycles)
             race['tick'] = im1emu.VFRAME_FIRST + (cur[0] - 1) * im1emu.FRAME_CYCLES
@@ -139,13 +155,16 @@ def run_player(card, cmd, ref_path=None, key_after=None, fast_wait=True, max_cyc
             if it is not None:
                 try:
                     scr, _, at = next(it)
-                    got = [cpu.fb4_word(w, 0) for w in range(9216)] if len(scr) == 9216 else cpu.vram[:3072]
+                    got = [cpu.fb4_word(w, cpu.fb_shown() if db else 0) for w in range(9216)] if len(scr) == 9216 else cpu.vram[:3072]
                     if got != scr or (at is not None and cpu.attr != at):
                         nbad += 1
+                        if os.environ.get("PLAYDBG"): print("   image differente :", len(frames) - 1, sum(1 for a_, b_ in zip(got, scr) if a_ != b_), "mots", cpu.fb_shown(), cpu.vframe(), flush=True)
                         vram_ok = False
                     if len(scr) == 9216 and len(frames) == 40:
                         exp4 = [[(scr[y * 64 + x // 4] >> (12 - 4 * (x % 4))) & 15 for x in range(256)] for y in range(144)]
-                        colour_ok = cpu.gfx_fb4 == 1 and cpu.screen_colors4() == exp4
+                        colour_ok = cpu.gfx_fb4 == 1 and cpu.screen_colors4(cpu.fb_shown() if db else 0) == exp4
+                        pal_ok = cpu.pal_en == (1 if pal_hdr is not None else 0) and \
+                            (pal_hdr is None or [tuple(c) for c in cpu.palette_rgb()] == [tuple(int(x) for x in c) for c in pal_hdr])
                     if at is not None and len(frames) == 40:                       # couleurs réellement affichées (cases de 8 x 8)
                         exp = [[((at[(y // 8 * 32 + x // 8) // 2] & 0xFF if (y // 8 * 32 + x // 8) & 1 else at[(y // 8 * 32 + x // 8) // 2] >> 8) >> (0 if (scr[y * 16 + x // 16] >> (15 - x % 16)) & 1 else 4)) & 15
                                 for x in range(256)] for y in range(192)]
@@ -168,7 +187,7 @@ def run_player(card, cmd, ref_path=None, key_after=None, fast_wait=True, max_cyc
             break
     cpu.audio_update()
     out = bytes(cpu.uart_tx[start_tx:]).decode('utf-8', errors='replace')
-    return dict(cpu=cpu, frames=frames, vram_ok=vram_ok, colour_ok=colour_ok, nbad=nbad, out=out, race=race['worst'])
+    return dict(cpu=cpu, frames=frames, vram_ok=vram_ok, colour_ok=colour_ok, pal_ok=pal_ok, torn=torn[0], draws=draws, nbad=nbad, out=out, race=race['worst'])
 
 
 def check_run(tag, r, imv, n_expected=None, stopped=False):
@@ -186,8 +205,12 @@ def check_run(tag, r, imv, n_expected=None, stopped=False):
     # course avec le balayage : chaque mot écrit avant que sa ligne ne soit affichée
     tick = lambda v: im1emu.VFRAME_FIRST + (v - 1) * im1emu.FRAME_CYCLES
     worst = max((c1 - tick(v) for v, c0, c1 in fr), default=0)
-    check(f'{tag}: pas de déchirure (dessin le plus long : {worst / 25200:.2f} ms ; marge minimale sur le balayage : '
-          f'{-r["race"] / 25200:.2f} ms)', r['race'] < 0)
+    if hdr[9] & 16:
+        # double tampon : on ne dessine jamais dans l'image affichée ; l'image est montrée au balayage prévu
+        check(f'{tag}: jamais d\'écriture dans l\'image affichée', r['torn'] == 0, f'({r["torn"]} écritures)')
+    else:
+        check(f'{tag}: pas de déchirure (dessin le plus long : {worst / 25200:.2f} ms ; marge minimale sur le balayage : '
+              f'{-r["race"] / 25200:.2f} ms)', r['race'] < 0)
     # son : tout le flux du fichier, dans l'ordre, sans trou entre le 1er et le dernier échantillon
     if hdr[9] & 1:
         words = []
@@ -252,6 +275,55 @@ def main():
     check('4 bits: image (3 pages) = décodeur de référence, couleurs affichées justes', r['colour_ok'] is True)
     check('4 bits: bilan affiché', 'synth4.imv : 90 images, 0 en retard, 0 coupure(s) du son' in r['out'], repr(r['out'][-120:]))
     check('4 bits: retour au mode texte', r['cpu'].gfx_mode == 0 and r['cpu'].gfx_fb4 == 0 and r['cpu'].gfx_attr == 0)
+
+    print('== palette programmable (rapport 12 v3)')
+    imvp = 'build/SYNTHP.IMV'
+    mkimv.build(synth, imvp, quiet=True, couleur_pixel=True, palette_auto=True, verifier=True)
+    hdrp, _ = mkimv.read_imv(imvp)
+    check('palette: en-tête (drapeaux bits 2 et 3, 16 couleurs aux mots 16-31)', hdrp[9] & 12 == 12 and any(hdrp[16:32]))
+    card = card_with({'PLAY.IMX': imx, 'SYNTHP.IMV': open(imvp, 'rb').read()}, 'build/play_p.img')
+    r = run_player(card, 'run play.imx synthp.imv', imvp)
+    check_run('palette', r, imvp)
+    check('palette: image juste, couleurs affichées justes', r['colour_ok'] is True)
+    check('palette: les 16 couleurs de l\'en-tête sont dans la palette matérielle (VID_MODE bit 3)', r['pal_ok'] is True)
+    check('palette: bilan affiché', 'synthp.imv : 90 images, 0 en retard, 0 coupure(s) du son' in r['out'], repr(r['out'][-120:]))
+    check('palette: retour au mode texte et à la palette CGA', r['cpu'].gfx_mode == 0 and r['cpu'].pal_en == 0
+          and r['cpu'].palette_rgb()[6] == (0xAA, 0x55, 0x00))
+
+    print('== double tampon (rapport 12 v3)')
+    imvd = 'build/SYNTHD.IMV'
+    mkimv.build(synth, imvd, quiet=True, couleur_pixel=True, palette_auto=True, double_tampon=True, verifier=True)
+    hdrd, _ = mkimv.read_imv(imvd)
+    check('double tampon: en-tête (drapeaux bits 2, 3 et 4)', hdrd[9] & 28 == 28)
+    card = card_with({'PLAY.IMX': imx, 'SYNTHD.IMV': open(imvd, 'rb').read()}, 'build/play_d.img')
+    r = run_player(card, 'run play.imx synthd.imv', imvd)
+    check_run('double tampon', r, imvd)
+    check('double tampon: chaque image affichée = décodeur de référence, couleurs justes', r['colour_ok'] is True and r['vram_ok'])
+    check('double tampon: bilan affiché', 'synthd.imv : 90 images, 0 en retard, 0 coupure(s) du son' in r['out'], repr(r['out'][-120:]))
+    check('double tampon: retour au mode texte', r['cpu'].gfx_mode == 0 and r['cpu'].gfx_fb4 == 0)
+    check('double tampon: les deux images ont servi', r['cpu'].fb_log[-1][0] > 0 and {v for _, v in r['cpu'].fb_log} == {0, 1})
+
+    # sans son : tous les enregistrements ont n = 0 (autre chemin dans le lecteur) ; bruit : toutes les images changent,
+    # le budget (5 500 mots par image) est atteint à chaque image : c'est le pire cas pour le temps
+    imvs = 'build/SYNTHS.IMV'
+    mkimv.build(synth, imvs, quiet=True, couleur_pixel=True, palette_auto=True, double_tampon=True, son=False, verifier=True)
+    card = card_with({'PLAY.IMX': imx, 'SYNTHS.IMV': open(imvs, 'rb').read()}, 'build/play_s.img')
+    r = run_player(card, 'run play.imx synths.imv', imvs)
+    check_run('double tampon sans son', r, imvs)
+    check('double tampon sans son: images justes', r['colour_ok'] is True and r['vram_ok'])
+    noise = 'build/noise.mp4'
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'nullsrc=s=256x144:r=30:d=1.5,geq=random(1)*255:random(2)*255:random(3)*255',
+                    '-f', 'lavfi', '-i', 'sine=frequency=330:duration=1.5:sample_rate=44100', '-shortest', '-pix_fmt', 'yuv420p', noise], check=True)
+    imvn = 'build/NOISE.IMV'
+    mkimv.build(noise, imvn, quiet=True, couleur_pixel=True, palette_auto=True, double_tampon=True, verifier=True)
+    hdrn, _ = mkimv.read_imv(imvn)
+    card = card_with({'PLAY.IMX': imx, 'NOISE.IMV': open(imvn, 'rb').read()}, 'build/play_n.img')
+    r = run_player(card, 'run play.imx noise.imv', imvn)
+    check_run('double tampon bruit', r, imvn)
+    check('double tampon bruit: images justes, 0 en retard, 0 coupure du son', r['colour_ok'] is True and r['vram_ok']
+          and ', 0 en retard, 0 coupure(s) du son' in r['out'], repr(r['out'][-100:]))
+    wmax = max(r['draws'])
+    check(f'double tampon bruit: image la plus longue (lecture SD + dessin) = {wmax / 25200:.1f} ms ; il reste {33.3 - 4.4 - wmax / 25200:.1f} ms avant la bascule (33,3 ms - 4,4 ms de bascule)', wmax < 0.8 * (840000 - 111200))
 
     print('== fichier fragmenté (clusters de 512 octets, ~12 morceaux)')
     card = card_with({'PLAY.IMX': imx, 'SYNTH.IMV': open(imv, 'rb').read()}, 'build/play_frag.img', frag=True)

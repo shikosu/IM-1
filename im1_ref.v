@@ -767,6 +767,11 @@ module im1r_video #(
     input  wire [15:0] ext_q,
     output wire        vf_go,           // impulsion : im1r_vfetch doit récupérer la ligne vf_line de l'image 4 bits
     output wire [7:0]  vf_line,
+    input  wire        pal_en,          // 1 = palette programmable (VID_MODE bit 3) ; 0 = palette CGA fixe
+    input  wire        pal_we,          // écriture de l'entrée pal_wa de la palette
+    input  wire [3:0]  pal_wa,
+    input  wire [11:0] pal_wd,          // {R, V, B} sur 4 bits chacun
+    output wire [11:0] pal_rq,          // entrée pal_wa (relecture par le CPU)
     output wire [8:0]  attr_addr,       // vers le port B de la mémoire d'attributs
     input  wire [15:0] attr_q,
     output reg  [15:0] vframe,          // compteur d'images : +1 au début de chaque blanking vertical (60 Hz)
@@ -885,20 +890,36 @@ module im1r_video #(
     wire [3:0] color    = gfx_mode ? gcolor
                                    : (pixel_on ? attr_d2[3:0] : attr_d2[7:4]);   // texte : fond
 
+    // Palette programmable (rapport 12, v3) : 16 entrées de 12 bits {R, V, B}, chaque quartet est doublé pour faire
+    // un octet (0x0 -> 0x00, 0xF -> 0xFF, 0xA -> 0xAA : les 16 couleurs CGA sont donc représentables exactement).
+    // Au démarrage elle contient la palette CGA ; VID_MODE bit 3 choisit la palette programmable.
+    reg [11:0] pal [0:15];
+    initial begin
+        pal[0]  = 12'h000; pal[1]  = 12'h00A; pal[2]  = 12'h0A0; pal[3]  = 12'h0AA;
+        pal[4]  = 12'hA00; pal[5]  = 12'hA0A; pal[6]  = 12'hA50; pal[7]  = 12'hAAA;
+        pal[8]  = 12'h555; pal[9]  = 12'h55F; pal[10] = 12'h5F5; pal[11] = 12'h5FF;
+        pal[12] = 12'hF55; pal[13] = 12'hF5F; pal[14] = 12'hFF5; pal[15] = 12'hFFF;
+    end
+    always @(posedge clk) if (pal_we) pal[pal_wa] <= pal_wd;
+    assign pal_rq = pal[pal_wa];
+    wire [11:0] pal_c = pal[color];
+    wire [23:0] rgb_p = {pal_c[11:8], pal_c[11:8], pal_c[7:4], pal_c[7:4], pal_c[3:0], pal_c[3:0]};
+
     // Palette CGA 16 couleurs (rapport 04 §5)
-    reg [23:0] rgb;
+    reg [23:0] rgb_c;
     always @(*) begin
         case (color)
-            4'h0: rgb = 24'h000000;  4'h1: rgb = 24'h0000AA;
-            4'h2: rgb = 24'h00AA00;  4'h3: rgb = 24'h00AAAA;
-            4'h4: rgb = 24'hAA0000;  4'h5: rgb = 24'hAA00AA;
-            4'h6: rgb = 24'hAA5500;  4'h7: rgb = 24'hAAAAAA;
-            4'h8: rgb = 24'h555555;  4'h9: rgb = 24'h5555FF;
-            4'hA: rgb = 24'h55FF55;  4'hB: rgb = 24'h55FFFF;
-            4'hC: rgb = 24'hFF5555;  4'hD: rgb = 24'hFF55FF;
-            4'hE: rgb = 24'hFFFF55;  default: rgb = 24'hFFFFFF;
+            4'h0: rgb_c = 24'h000000;  4'h1: rgb_c = 24'h0000AA;
+            4'h2: rgb_c = 24'h00AA00;  4'h3: rgb_c = 24'h00AAAA;
+            4'h4: rgb_c = 24'hAA0000;  4'h5: rgb_c = 24'hAA00AA;
+            4'h6: rgb_c = 24'hAA5500;  4'h7: rgb_c = 24'hAAAAAA;
+            4'h8: rgb_c = 24'h555555;  4'h9: rgb_c = 24'h5555FF;
+            4'hA: rgb_c = 24'h55FF55;  4'hB: rgb_c = 24'h55FFFF;
+            4'hC: rgb_c = 24'hFF5555;  4'hD: rgb_c = 24'hFF55FF;
+            4'hE: rgb_c = 24'hFFFF55;  default: rgb_c = 24'hFFFFFF;
         endcase
     end
+    wire [23:0] rgb = pal_en ? rgb_p : rgb_c;
 
     // ---------------- Encodeurs TMDS ----------------
     im1r_tmds_encoder u_enc_r (.clk(clk), .rst_n(rst_n), .d(rgb[23:16]), .c(2'b00),
@@ -2295,7 +2316,10 @@ module im1r_core #(
     //                 0xF053 SD_WORD, 0xF055 SD_WLAST (lecture par mots, rapport 09)
     reg         sd_cs_r, sd_fast_r;
     // vidéo graphique (rapport 09) : 0xF012 VID_MODE, 0xF013 VID_COLORS, 0xF014 VID_FRAME
-    reg         gfx_mode, gfx_attr, gfx_fb4;                    // VID_MODE : [0] graphique, [1] couleur par case (rapport 11), [2] image 4 bits (rapport 12)
+    reg         gfx_mode, gfx_attr, gfx_fb4, pal_en;            // VID_MODE : [0] graphique, [1] couleur par case (rapport 11), [2] image 4 bits (rapport 12), [3] palette programmable
+    reg  [3:0]  pal_wa;                                         // PAL_ADDR (0xF016) : entrée de la palette visée par PAL_DATA
+    wire [11:0] pal_rq;
+    wire        pal_we = io_we & (d_addr[7:0] == 8'h17);        // PAL_DATA (0xF017) : écrit l'entrée PAL_ADDR puis PAL_ADDR + 1
     reg  [7:0]  gfx_colors;
     wire [15:0] vframe;
     // son (rapport 09) : 0xF070 AUD_CTRL, 0xF071 AUD_DATA, 0xF072 AUD_STAT
@@ -2321,7 +2345,7 @@ module im1r_core #(
             kbd_leds <= 16'd0; cursor_pos <= 12'd0; cursor_ctrl <= 2'b00;
             timer_ms <= 16'd0; tdiv <= 32'd0; leds_reg <= 6'd0; leds_set <= 1'b0; s2_s <= 2'b00;
             sd_cs_r <= 1'b0; sd_fast_r <= 1'b0; bank0 <= 9'd0; bank1 <= 9'd1;
-            gfx_mode <= 1'b0; gfx_attr <= 1'b0; gfx_fb4 <= 1'b0; fb_show <= 1'b0; gfx_colors <= 8'h0F;          // texte ; graphique : encre blanche sur fond noir
+            gfx_mode <= 1'b0; gfx_attr <= 1'b0; gfx_fb4 <= 1'b0; pal_en <= 1'b0; pal_wa <= 4'd0; fb_show <= 1'b0; gfx_colors <= 8'h0F;          // texte ; graphique : encre blanche sur fond noir
         end else begin
             s2_s <= {s2_s[0], btn_s2};
             // compteur de millisecondes
@@ -2333,7 +2357,9 @@ module im1r_core #(
                     8'h02: kbd_leds    <= d_wdata;      // mémorisé seulement (SET_REPORT : plus tard)
                     8'h10: cursor_pos  <= d_wdata[11:0];
                     8'h11: cursor_ctrl <= d_wdata[1:0];
-                    8'h12: begin gfx_mode <= d_wdata[0]; gfx_attr <= d_wdata[1]; gfx_fb4 <= d_wdata[2]; end
+                    8'h12: begin gfx_mode <= d_wdata[0]; gfx_attr <= d_wdata[1]; gfx_fb4 <= d_wdata[2]; pal_en <= d_wdata[3]; end
+                    8'h16: pal_wa <= d_wdata[3:0];
+                    8'h17: pal_wa <= pal_wa + 4'd1;                    // (l'entrée est écrite dans la vidéo : pal_we)
                     8'h15: fb_show <= d_wdata[0];
                     8'h13: gfx_colors  <= d_wdata[7:0];
                     8'h30: begin leds_reg <= d_wdata[5:0]; leds_set <= 1'b1; end   // un programme prend la main sur les LEDs (LED_MODE 4)
@@ -2354,7 +2380,9 @@ module im1r_core #(
             8'h02: io_q <= kbd_leds;
             8'h10: io_q <= {4'd0, cursor_pos};
             8'h11: io_q <= {14'd0, cursor_ctrl};
-            8'h12: io_q <= {13'd0, gfx_fb4, gfx_attr, gfx_mode};   // VID_MODE
+            8'h12: io_q <= {12'd0, pal_en, gfx_fb4, gfx_attr, gfx_mode};   // VID_MODE
+            8'h16: io_q <= {12'd0, pal_wa};                        // PAL_ADDR
+            8'h17: io_q <= {4'd0, pal_rq};                         // PAL_DATA : relit l'entrée PAL_ADDR (sans avancer)
             8'h15: io_q <= {14'd0, show_l, fb_show};                // FB_SHOW : [0] demandée, [1] affichée
             8'h13: io_q <= {8'd0, gfx_colors};                     // VID_COLORS
             8'h14: io_q <= vframe;                                 // VID_FRAME
@@ -2449,6 +2477,7 @@ module im1r_core #(
         .vram_addr(vid_addr), .vram_q(vid_q),
         .cursor_pos(cursor_pos), .cursor_ctrl(cursor_ctrl),
         .gfx_mode(gfx_mode), .gfx_colors(gfx_colors), .gfx_attr(gfx_attr), .gfx_fb4(gfx_fb4), .ext_addr(vid_ext_addr), .ext_q(vid_ext_q), .vf_go(vf_go), .vf_line(vf_line),
+        .pal_en(pal_en), .pal_we(pal_we), .pal_wa(pal_wa), .pal_wd(d_wdata[11:0]), .pal_rq(pal_rq),
         .attr_addr(vid_attr_addr), .attr_q(vid_attr_q), .vframe(vframe),
         .tmds_r(tmds_r), .tmds_g(tmds_g), .tmds_b(tmds_b)
     );

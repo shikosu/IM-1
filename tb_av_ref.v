@@ -31,7 +31,7 @@ module tb_gfx_ref;
     wire [9:0]  qr, qg, qb;
     wire [15:0] vframe;
     reg  [7:0]  colors = 8'h1E;                 // fond bleu (1), encre jaune (E)
-    im1r_video #(.FONT_HEX("font_ref.hex")) dut (.clk(clk), .rst_n(rst_n), .vram_addr(va), .vram_q(vq),
+    im1r_video #(.FONT_HEX("font_ref.hex")) dut (.pal_en(1'b0), .pal_we(1'b0), .pal_wa(4'd0), .pal_wd(12'd0), .pal_rq(), .clk(clk), .rst_n(rst_n), .vram_addr(va), .vram_q(vq),
         .cursor_pos(12'd0), .cursor_ctrl(2'b01),            // curseur « visible » : doit rester masqué
         .gfx_mode(1'b1), .gfx_colors(colors), .gfx_attr(1'b0), .gfx_fb4(1'b0), .ext_addr(), .ext_q(16'h0000), .attr_addr(), .attr_q(16'h0000), .vframe(vframe),
         .tmds_r(qr), .tmds_g(qg), .tmds_b(qb));
@@ -132,7 +132,7 @@ module tb_gfx_attr_ref;
     reg  [7:0]  colors = 8'h1E;                 // fond bleu (1), encre jaune (E) : ici seulement la bordure
     wire [8:0]  aa; reg [15:0] aq; reg [15:0] amem [0:511];     // mémoire d'attributs (rapport 11)
     always @(posedge clk) aq <= amem[aa];
-    im1r_video #(.FONT_HEX("font_ref.hex")) dut (.clk(clk), .rst_n(rst_n), .vram_addr(va), .vram_q(vq),
+    im1r_video #(.FONT_HEX("font_ref.hex")) dut (.pal_en(1'b0), .pal_we(1'b0), .pal_wa(4'd0), .pal_wd(12'd0), .pal_rq(), .clk(clk), .rst_n(rst_n), .vram_addr(va), .vram_q(vq),
         .cursor_pos(12'd0), .cursor_ctrl(2'b01),            // curseur « visible » : doit rester masqué
         .gfx_mode(1'b1), .gfx_colors(colors), .gfx_attr(1'b1), .gfx_fb4(1'b0), .ext_addr(), .ext_q(16'h0000), .attr_addr(aa), .attr_q(aq), .vframe(vframe),
         .tmds_r(qr), .tmds_g(qg), .tmds_b(qb));
@@ -238,10 +238,12 @@ module tb_gfx_fb4_ref;
     always @(posedge clk) vq <= vram[va];
     wire [9:0]  qr, qg, qb;
     wire [15:0] vframe;
+    reg         pal_en = 0, pal_we = 0; reg [3:0] pal_wa = 0; reg [11:0] pal_wd = 0; wire [11:0] pal_rq;
+    reg  [23:0] ptab [0:15];                    // palette attendue (24 bits)
     reg  [7:0]  colors = 8'h1E;                 // fond bleu (1), encre jaune (E) : ici seulement la bordure
     wire [6:0]  ea; wire [15:0] eq;
     wire        vf_go; wire [7:0] vf_line;
-    im1r_video #(.FONT_HEX("font_ref.hex")) dut (.clk(clk), .rst_n(rst_n), .vram_addr(va), .vram_q(vq),
+    im1r_video #(.FONT_HEX("font_ref.hex")) dut (.pal_en(pal_en), .pal_we(pal_we), .pal_wa(pal_wa), .pal_wd(pal_wd), .pal_rq(pal_rq), .clk(clk), .rst_n(rst_n), .vram_addr(va), .vram_q(vq),
         .cursor_pos(12'd0), .cursor_ctrl(2'b01),            // curseur « visible » : doit rester masqué
         .gfx_mode(1'b1), .gfx_colors(colors), .gfx_attr(1'b0), .gfx_fb4(1'b1), .ext_addr(ea), .ext_q(eq),
         .vf_go(vf_go), .vf_line(vf_line), .attr_addr(), .attr_q(16'h0000), .vframe(vframe),
@@ -283,6 +285,7 @@ module tb_gfx_fb4_ref;
     endfunction
     function [23:0] pal;
         input [3:0] c;
+        if (pal_en) pal = ptab[c]; else
         case (c)
             0: pal = 24'h000000; 1: pal = 24'h0000AA; 2: pal = 24'h00AA00; 3: pal = 24'h00AAAA;
             4: pal = 24'hAA0000; 5: pal = 24'hAA00AA; 6: pal = 24'hAA5500; 7: pal = 24'hAAAAAA;
@@ -357,9 +360,25 @@ module tb_gfx_fb4_ref;
         if (vframe != vf_before + 16'd1 || dut.y != 10'd480) begin
             $display("ECHEC : VID_FRAME change mal (%0d -> %0d, y=%0d)", vf_before, vframe, dut.y); err = err + 1;
         end
-        if (err == 0) $display("OK   tb_gfx_fb4_ref : image 256x144 en 4 bits lue en SDRAM (tampon de ligne, contrôleur occupe 25 %% du temps), 3 images d'ecran justes, bascule FB_SHOW sans dechirure, %0d lectures", nreq);
+        if (err == 0) $display("OK   tb_gfx_fb4_ref : image 256x144 en 4 bits lue en SDRAM (tampon de ligne, contrôleur occupe 25 %% du temps), 3 images d'ecran justes, bascule FB_SHOW sans dechirure, palette programmable (2 images), %0d lectures", nreq);
         else          $display("ECHEC tb_gfx_fb4_ref : %0d erreur(s)", err);
         $finish;
+    end
+    // palette programmable : 16 entrees ecrites pendant la 2e image d'ecran (a y = 10), activee en fin de ligne 20 (zone de
+    // controle : aucun pixel visible n'est touche) ; la relecture doit rendre l'entree ecrite
+    reg [31:0] prnd = 32'h0BADCAFE; integer pk;
+    initial begin
+        wait (f == 1 && dut.y == 10'd10);
+        for (pk = 0; pk < 16; pk = pk + 1) begin
+            prnd = prnd * 32'd1103515245 + 32'd12345;
+            @(posedge clk); #1; pal_wa = pk[3:0]; pal_wd = prnd[27:16]; pal_we = 1'b1;
+            @(posedge clk); #1; pal_we = 1'b0;
+            ptab[pk] = {pal_wd[11:8], pal_wd[11:8], pal_wd[7:4], pal_wd[7:4], pal_wd[3:0], pal_wd[3:0]};
+        end
+        pal_wa = 4'd7; #1;
+        if (pal_rq !== {ptab[7][23:20], ptab[7][15:12], ptab[7][7:4]}) begin $display("ECHEC : relecture palette %h", pal_rq); err = err + 1; end
+        wait (dut.y == 10'd20 && dut.x == 10'd700);
+        pal_en = 1'b1;
     end
     initial begin #200_000_000; $display("ECHEC tb_gfx_fb4_ref : delai depasse"); $finish; end
 endmodule
@@ -762,5 +781,79 @@ module tb_core_attr_ref;
         $finish;
     end
     initial begin #400_000_000; $display("ECHEC tb_core_attr_ref : delai depasse"); $finish; end
+endmodule
+
+module tb_core_pal_ref;
+    reg clk = 0, rst = 0;
+    always #19.841 clk = ~clk;
+    reg clk_usb = 0;
+    always #41.667 clk_usb = ~clk_usb;
+    wire [9:0] qr, qg, qb;
+    wire halted;
+    im1r_core #(.MONITOR_HEX("build/pal_prog.hex"), .FONT_HEX("font_ref.hex")) dut (
+        .clk_pix(clk), .rst_pix_n(rst), .rst_vid_n(rst), .clk_usb(clk_usb), .rst_usb_n(rst),
+        .btn_s2(1'b0), .leds(), .uart_tx(), .uart_rx(1'b1),
+        .sd_sck(), .sd_mosi(), .sd_cs(), .sd_miso(1'b1),
+        .usb_dp_i(1'b0), .usb_dm_i(1'b0), .usb_dp_o(), .usb_dm_o(), .usb_oe(),
+        .tmds_r(qr), .tmds_g(qg), .tmds_b(qb),
+        .i2s_bclk(), .i2s_ws(), .i2s_din(), .pa_en(), .halted(halted));
+    function [7:0] dec;
+        input [9:0] s;
+        reg [7:0] t; integer j;
+        begin
+            t = s[9] ? ~s[7:0] : s[7:0];
+            dec[0] = t[0];
+            for (j = 1; j < 8; j = j + 1) dec[j] = s[8] ? (t[j] ^ t[j-1]) : ~(t[j] ^ t[j-1]);
+        end
+    endfunction
+    function [23:0] pal;
+        input [3:0] c;
+        case (c)
+            0: pal = 24'h000000; 1: pal = 24'h0000AA; 2: pal = 24'h00AA00; 3: pal = 24'h00AAAA;
+            4: pal = 24'hAA0000; 5: pal = 24'hAA00AA; 6: pal = 24'hAA5500; 7: pal = 24'hAAAAAA;
+            8: pal = 24'h555555; 9: pal = 24'h5555FF; 10: pal = 24'h55FF55; 11: pal = 24'h55FFFF;
+            12: pal = 24'hFF5555; 13: pal = 24'hFF55FF; 14: pal = 24'hFFFF55; default: pal = 24'hFFFFFF;
+        endcase
+    endfunction
+    reg [9:0] x1, y1, x2, y2, x3, y3;
+    always @(posedge clk) begin
+        x1 <= dut.u_video.x; y1 <= dut.u_video.y; x2 <= x1; y2 <= y1; x3 <= x2; y3 <= y2;
+    end
+    integer err = 0, k, nchk = 0, bx, by, ncol = 0;
+    reg [15:0] vw; reg on; reg [23:0] exp_rgb, rgb, last_rgb = 24'h000000;
+    initial begin
+        #200 rst = 1;
+        wait (halted === 1'b1);
+        if (dut.u_ram.mem[16'h0F80] != 16'h0006) begin $display("ECHEC PAL_ADDR relu %h (attendu 6)", dut.u_ram.mem[16'h0F80]); err = err + 1; end
+        if (dut.u_ram.mem[16'h0F81] != 16'h0123) begin $display("ECHEC entree 3 relue %h", dut.u_ram.mem[16'h0F81]); err = err + 1; end
+        if (dut.u_ram.mem[16'h0F82] != 16'h0003) begin $display("ECHEC la relecture a fait avancer PAL_ADDR : %h", dut.u_ram.mem[16'h0F82]); err = err + 1; end
+        if (dut.u_ram.mem[16'h0F83] != 16'h0FED) begin $display("ECHEC entree 4 relue %h", dut.u_ram.mem[16'h0F83]); err = err + 1; end
+        if (dut.u_ram.mem[16'h0F84] != 16'h0000) begin $display("ECHEC PAL_ADDR apres 15 : %h (attendu 0)", dut.u_ram.mem[16'h0F84]); err = err + 1; end
+        if (dut.u_ram.mem[16'h0F85] != 16'h0123) begin $display("ECHEC entree 0 relue %h (12 bits)", dut.u_ram.mem[16'h0F85]); err = err + 1; end
+        if (dut.u_ram.mem[16'h0F86] != 16'h0009) begin $display("ECHEC VID_MODE relu %h (attendu 9)", dut.u_ram.mem[16'h0F86]); err = err + 1; end
+        wait (dut.u_video.x == 0 && dut.u_video.y == 0);
+        repeat (4) @(posedge clk);
+        while (!(x3 == 799 && y3 == 524)) begin
+            @(posedge clk); #1;
+            if (x3 >= 64 && x3 < 576 && y3 >= 48 && y3 < 432) begin
+                bx = (x3 - 64) / 2; by = (y3 - 48) / 2;
+                vw = (by * 16 + bx / 16) ^ 16'h5A5A;
+                on = (vw >> (15 - bx % 16)) & 1;
+                exp_rgb = on ? 24'h00AA55 : 24'h112233;          // entree 5 = 0x0A5 (encre), entree 3 = 0x123 (fond)
+                rgb = {dec(qr), dec(qg), dec(qb)};
+                nchk = nchk + 1;
+                if (rgb !== exp_rgb) begin
+                    if (err < 8) $display("ECHEC pixel (%0d,%0d) %h au lieu de %h", x3, y3, rgb, exp_rgb); err = err + 1;
+                end
+                if (rgb !== last_rgb) ncol = ncol + 1;
+                last_rgb = rgb;
+            end
+        end
+        if (ncol < 2000) begin $display("ECHEC : l'image est trop uniforme (%0d changements de couleur)", ncol); err = err + 1; end
+        if (err == 0) $display("OK   tb_core_pal_ref : le CPU programme la palette (PAL_ADDR/PAL_DATA, relecture, repli a 0), passe en VID_MODE=9 ; %0d pixels verifies (%0d changements de couleur)", nchk, ncol);
+        else          $display("ECHEC tb_core_pal_ref : %0d erreur(s)", err);
+        $finish;
+    end
+    initial begin #400_000_000; $display("ECHEC tb_core_pal_ref : delai depasse"); $finish; end
 endmodule
 

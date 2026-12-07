@@ -14,7 +14,10 @@ Format .IMV (mots de 16 bits, octet haut d'abord, comme les .IMX) :
     3    largeur (256)   4 hauteur (192)  5  images par seconde
     6    fréquence du son (15 750)        7-8 nombre d'images (32 bits, poids faible d'abord)
     9    drapeaux : bit 0 = il y a du son ; bit 1 = couleur par case de 8 × 8 (rapport 11) ;
-         bit 2 = image 4 bits par pixel 256 × 144 (rapport 12 : hauteur = 144, image en 3 plans de 3 072 mots)
+         bit 2 = image 4 bits par pixel 256 × 144 (rapport 12 : hauteur = 144, image en 3 plans de 3 072 mots) ;
+         bit 3 = palette programmable : les mots 16 à 31 sont les 16 couleurs {R, V, B} sur 12 bits (rapport 12 v3) ;
+         bit 4 = double tampon (avec le bit 2) : l'image k est dessinée dans l'image SDRAM (k+1) mod 2, qui contient l'image
+         k-2 : les jetons de l'image k sont donc calculés par rapport à l'image k-2 (rapport 12 v3)
     10   couleurs {fond, encre} pour VID_COLORS (0x0F) ; en couleur par case : seulement la bordure (fond)
     11   mots de son par seconde (pour info) ; le reste = 0
   puis, à partir du secteur 1, un enregistrement par image :
@@ -35,7 +38,7 @@ Usage :
   options : --debut 12.5  --duree 10  (extrait, en secondes)   --seuil 128   --tramage
             --trame bayer|ed|seuil   --melange 0.55,0.35,0.10   --contraste 1.2   --gamma 1.3   --couleurs 0:F
             --couleur-case   (16 couleurs : 2 couleurs par case de 8 × 8, rapport 11)   --saturation 1.3   --stabilite 1   --simplicite 0.3   --trame-case seuil|bayer
-            --couleur-pixel  (16 couleurs par pixel, 256 × 144, rapport 12)   --budget 2800   --tramage-pixel 0   --stabilite-pixel 0.3
+            --couleur-pixel  (16 couleurs par pixel, 256 × 144, rapport 12)   --budget 2800   --tramage-pixel 0   --stabilite-pixel 0.3   --palette-auto (16 couleurs choisies d'après la vidéo)   --double-tampon
             --sans-son   --dither   --gain -6 (dB)   --clair (graves coupés, son adapté au haut-parleur)   --passe-haut 200   --fps 30   --verifier (relit le .IMV et le compare image par image)
 Puis copie le .IMV sur la carte microSD (Finder) avec PLAY.IMX, et sur l'IM-1 :  run play.imx badapple.imv
 """
@@ -230,12 +233,14 @@ def read_imv(path, with_attr=False):
     nf = hdr[7] | hdr[8] << 16
     has_attr = bool(hdr[9] & 2)
     nplanes = 3 if hdr[9] & 4 else 1
+    double = bool(hdr[9] & 16)
 
     def frames():
-        screen = [0] * (WORDS * nplanes)
+        screens = [[0] * (WORDS * nplanes) for _ in range(2 if double else 1)]    # double tampon : 2 images en SDRAM, une image sur deux dans chacune
         attr = [0] * ATTRW if has_attr else None
         pos = 256
-        for _ in range(nf):
+        for k in range(nf):
+            screen = screens[k & 1] if double else screens[0]
             pos, audio = decode_record_words(words, pos, screen, attr)
             if with_attr:
                 yield list(screen), audio, (list(attr) if has_attr else None)
@@ -354,14 +359,20 @@ class QuantFB4:
                   (le lecteur ne peut pas lire plus que ça avant que le balayage ne passe)."""
     H4 = 144
 
-    def __init__(self, budget=2800, tramage=0.0, stabilite=0.3):
+    def __init__(self, budget=2800, tramage=0.0, stabilite=0.3, palette=None, double=False):
+        self.pal = PALETTE if palette is None else np.asarray(palette, dtype=np.float32)    # (16, 3) : CGA, ou palette programmable (rapport 12 v3)
         self.budget = budget
+        self.double = double
         self.tau = stabilite * PIXERR
         self.amp = tramage
         yy, xx = np.mgrid[0:self.H4, 0:W]
         self.dith = ((BAYER4[yy % 4, xx % 4] - 0.5) * self.amp).astype(np.float32)      # (144, 256)
         self.cur = np.zeros((self.H4, W), dtype=np.int64)        # ce que l'écran montre
         self.prev_words = [0] * (3 * WORDS)
+        # double tampon (rapport 12 v3) : deux images en SDRAM, l'une affichée (image k-1), l'autre cachée (image k-2) :
+        # l'image k est dessinée dans la cachée, donc les jetons se calculent par rapport à l'image k-2
+        self.hid = np.zeros((self.H4, W), dtype=np.int64)
+        self.hid_words = [0] * (3 * WORDS)
 
     @staticmethod
     def pack(idx):
@@ -370,19 +381,28 @@ class QuantFB4:
         return ((q[:, :, 0] << 12) | (q[:, :, 1] << 8) | (q[:, :, 2] << 4) | q[:, :, 3]).reshape(-1)
 
     def process(self, rgb):
-        """rgb : (144, 256, 3) octets (la hauteur 144 de l'image 16:9) -> liste de 9 216 mots."""
+        """rgb : (144, 256, 3) octets (la hauteur 144 de l'image 16:9) -> liste de 9 216 mots.
+        Simple tampon : `ref` = `base` = ce que montre l'écran, qu'on corrige sur place.
+        Double tampon : `ref` = l'image affichée (k-1, pour que la couleur d'un pixel ne scintille pas), `base` = l'image
+        cachée (k-2) : c'est elle qu'on corrige, les jetons disent donc quoi changer par rapport à elle."""
         a = rgb.astype(np.float32) + self.dith[:, :, None]
-        D = ((a[:, :, None, :] - PALETTE[None, None, :, :]) ** 2).sum(-1)          # (144, 256, 16)
+        D = ((a[:, :, None, :] - self.pal[None, None, :, :]) ** 2).sum(-1)         # (144, 256, 16)
+        ref = self.cur
+        base = self.hid if self.double else self.cur
+        prev = self.hid_words if self.double else self.prev_words
         best = D.argmin(-1)
-        cd = np.take_along_axis(D, self.cur[:, :, None], 2)[:, :, 0]
+        rd = np.take_along_axis(D, ref[:, :, None], 2)[:, :, 0]
         bd = np.take_along_axis(D, best[:, :, None], 2)[:, :, 0]
-        want = np.where(cd <= bd + self.tau, self.cur, best)                      # pixel qui garde sa couleur ou qui change
-        gain = np.where(want != self.cur, cd - np.take_along_axis(D, want[:, :, None], 2)[:, :, 0], 0.0)
+        want = np.where(rd <= bd + self.tau, ref, best)                           # pixel qui garde sa couleur ou qui change
+        cd = np.take_along_axis(D, base[:, :, None], 2)[:, :, 0]                  # coût de ce qui est dans l'image à corriger
+        wcost = np.take_along_axis(D, want[:, :, None], 2)[:, :, 0]
+        if self.double:
+            want = np.where(cd - wcost > 0, want, base)                           # inutile de changer si l'image cachée est déjà aussi bonne
+        gain = np.where(want != base, cd - wcost, 0.0)
         wg = gain.reshape(144, 64, 4).sum(-1).reshape(-1)                         # gain de chaque mot
-        wcur = self.pack(self.cur)
+        wcur = self.pack(base)
         wwant = self.pack(want)
         chg = np.nonzero(wwant != wcur)[0]
-        prev = self.prev_words
         order = chg[np.argsort(-wg[chg], kind='stable')]
         k = len(order)
         while True:
@@ -395,22 +415,76 @@ class QuantFB4:
             if n_tok <= self.budget or k == 0:
                 break
             k = max(0, int(k * self.budget / n_tok * 0.97) - 1)
-        # pixels du nouvel écran : les mots choisis prennent les couleurs voulues, les autres restent
-        idx = self.cur.copy()
+        # pixels du nouvel écran : les mots choisis prennent les couleurs voulues, les autres restent comme dans `base`
+        idx = base.copy()
         if k:
             m = np.zeros(144 * 64, dtype=bool); m[sel] = True
             mp = np.repeat(m.reshape(144, 64), 4, axis=1)
-            idx = np.where(mp, want, self.cur)
+            idx = np.where(mp, want, base)
+        if self.double:
+            self.hid, self.hid_words = self.cur, self.prev_words                  # l'image affichée devient la cachée
         self.cur = idx
         self.prev_words = nw
         return nw
 
 
-def render_rgb4(screen):
-    """Image RVB (144, 256, 3) de l'image 4 bits : 9 216 mots -> palette CGA."""
+def render_rgb4(screen, palette=None):
+    """Image RVB (144, 256, 3) de l'image 4 bits : 9 216 mots -> palette CGA (ou `palette` : 16 x (R, V, B))."""
     w = np.array(screen, dtype=np.int64).reshape(144, 64)
     idx = np.stack([(w >> 12) & 15, (w >> 8) & 15, (w >> 4) & 15, w & 15], axis=-1).reshape(144, 256)
-    return PALETTE[idx].astype(np.uint8)
+    pal = PALETTE if palette is None else np.asarray(palette, dtype=np.float32)
+    return pal[idx].astype(np.uint8)
+
+
+# ---------------------------------------------------------------------------------------------
+#  Palette programmable (rapport 12 v3) : 16 couleurs de 12 bits {R, V, B}, choisies d'après la vidéo
+# ---------------------------------------------------------------------------------------------
+def pal12_to_rgb(pal12):
+    """12 bits {R, V, B} -> (R, V, B) sur 8 bits : chaque quartet est doublé (0xA -> 0xAA), comme le fait le matériel."""
+    return np.array([(((c >> 8) & 15) * 17, ((c >> 4) & 15) * 17, (c & 15) * 17) for c in pal12], dtype=np.float32)
+
+
+def header_palette(hdr):
+    """Palette du .IMV : 16 (R, V, B) sur 8 bits si l'en-tête en a une (drapeau bit 3), sinon None."""
+    if not hdr[9] & 8:
+        return None
+    return pal12_to_rgb([hdr[16 + i] & 0xFFF for i in range(16)])
+
+
+def choose_palette(src, fps, debut, duree, contraste=1.0, gamma=1.0, saturation=1.0, echantillons=300_000, graine=1):
+    """Choisit les 16 couleurs de la palette : on lit une image par seconde de la vidéo (au plus 600), on tire au hasard
+    `echantillons` pixels, puis on cherche 16 « centres » par k-moyennes (chaque centre = moyenne des pixels qui lui sont
+    les plus proches ; on recommence jusqu'à ce que ça ne bouge plus). Les centres sont enfin arrondis à 4 bits par
+    couleur (ce que le matériel sait afficher). Renvoie la liste de 16 mots de 12 bits {R, V, B}."""
+    rng = np.random.default_rng(graine)
+    pix = []
+    for k, rgb in enumerate(video_frames_rgb4(src, 1, debut, duree, contraste, gamma, saturation)):
+        if k >= 600:
+            break
+        flat = rgb.reshape(-1, 3)
+        pix.append(flat[rng.integers(0, len(flat), 2000)])
+    if not pix:
+        raise SystemExit('aucune image lue (palette)')
+    X = np.concatenate(pix).astype(np.float32)
+    if len(X) > echantillons:
+        X = X[rng.choice(len(X), echantillons, replace=False)]
+    # départ « k-moyennes++ » : chaque nouveau centre est tiré loin de ceux déjà choisis
+    C = [X[rng.integers(len(X))]]
+    for _ in range(15):
+        d = np.min([((X - c) ** 2).sum(1) for c in C], axis=0)
+        C.append(X[rng.choice(len(X), p=d / d.sum())] if d.sum() > 0 else X[rng.integers(len(X))])
+    C = np.array(C, dtype=np.float32)
+    for _ in range(40):
+        lab = ((X[:, None, :] - C[None, :, :]) ** 2).sum(-1).argmin(1)
+        N = np.array([X[lab == i].mean(0) if (lab == i).any() else C[i] for i in range(16)], dtype=np.float32)
+        if np.abs(N - C).max() < 0.25:
+            C = N
+            break
+        C = N
+    q = np.clip(np.rint(C / 17.0), 0, 15).astype(np.int64)             # quartets
+    lum = (q * np.array([0.30, 0.59, 0.11])).sum(1)
+    order = np.argsort(lum, kind='stable')                                # du plus sombre au plus clair
+    return [int((q[i, 0] << 8) | (q[i, 1] << 4) | q[i, 2]) for i in order]
 
 
 def filtre_image_couleur4(fps, contraste=1.0, gamma=1.0, saturation=1.0):
@@ -453,12 +527,23 @@ def render_rgb(screen, attr):
 def build(src, dst, fps=30, seuil=128, tramage=False, son=True, debut=None, duree=None, verifier=False, quiet=False,
           dither=False, gain=0.0, passe_haut=0, limiter=False, melange=None, contraste=1.0, gamma=1.0, couleurs=0x0F,
           couleur_case=False, saturation=1.0, stabilite=1.0, simplicite=0.3, trame_case='seuil',
-          couleur_pixel=False, budget=2800, tramage_pixel=0.0, stabilite_pixel=0.3):
+          couleur_pixel=False, budget=None, tramage_pixel=0.0, stabilite_pixel=0.3, palette_auto=False, double_tampon=False):
     sfps = probe_fps(src)
+    if double_tampon and not couleur_pixel:
+        raise SystemExit('--double-tampon demande --couleur-pixel')
+    if budget is None:
+        budget = 5500 if double_tampon else 2800            # double tampon : plus de course avec le balayage ; limite = le temps de lecture + dessin (~92 cycles par mot mesurés)
+    pal12 = None
+    if palette_auto:
+        if not couleur_pixel:
+            raise SystemExit('--palette-auto demande --couleur-pixel')
+        pal12 = choose_palette(src, fps, debut, duree, contraste, gamma, saturation)
+        if not quiet:
+            print('palette : ' + ' '.join(f'{c:03X}' for c in pal12))
     if not quiet and sfps and abs(sfps - fps) > 0.01:
         print(f'note : la source est à {sfps:g} img/s, convertie en {fps} img/s')
     if couleur_pixel:
-        q4 = QuantFB4(budget, tramage_pixel, stabilite_pixel)
+        q4 = QuantFB4(budget, tramage_pixel, stabilite_pixel, pal12_to_rgb(pal12) if pal12 else None, double_tampon)
         pframes = [q4.process(rgb) for rgb in video_frames_rgb4(src, fps, debut, duree, contraste, gamma, saturation)]
         cframes = None
         frames = [struct.pack(f'>{len(w)}H', *w) for w in pframes]
@@ -489,11 +574,14 @@ def build(src, dst, fps=30, seuil=128, tramage=False, son=True, debut=None, dure
     hdr[0], hdr[1] = MAGIC
     hdr[2], hdr[3], hdr[4], hdr[5], hdr[6] = 1, W, (144 if couleur_pixel else H), fps, FS
     hdr[7], hdr[8] = nf & 0xFFFF, nf >> 16
-    hdr[9] = (1 if has_audio else 0) | (2 if couleur_case else 0) | (4 if couleur_pixel else 0)
+    hdr[9] = (1 if has_audio else 0) | (2 if couleur_case else 0) | (4 if couleur_pixel else 0) | (8 if pal12 else 0) | (16 if double_tampon else 0)
     hdr[10] = couleurs
     hdr[11] = FS // 2
+    if pal12:
+        hdr[16:32] = pal12                                  # mots 16 à 31 : la palette (12 bits {R, V, B})
     out = list(hdr)
     prev = [0] * (3 * WORDS if couleur_pixel else WORDS)
+    hist = [prev, prev]                                 # double tampon : les images k-2 (les 2 tampons de la SDRAM)
     prev_at = [0] * ATTRW
     stats = []
     for k, fb in enumerate(frames):
@@ -506,6 +594,8 @@ def build(src, dst, fps=30, seuil=128, tramage=False, son=True, debut=None, dure
             a = aw[wb(k + 1):wb(k + 2)]
         else:
             a = []
+        if double_tampon:
+            prev = hist[k & 1]                              # l'image k est dessinée dans le tampon qui montrait l'image k-2
         if couleur_pixel:
             tok = []
             for p_ in range(3):
@@ -521,6 +611,8 @@ def build(src, dst, fps=30, seuil=128, tramage=False, son=True, debut=None, dure
             tok_a = []
             out += [len(a)] + a + tok
         stats.append((len(a), len(tok), len(tok_a)))
+        if double_tampon:
+            hist[k & 1] = cur
         prev = cur
     out.append(T_EOF)
     data = struct.pack(f'>{len(out)}H', *out)
@@ -564,9 +656,11 @@ def main():
     ap.add_argument('--couleurs', default=None, help='couleurs d\'affichage FOND:ENCRE, 2 chiffres hexa (0 noir … F blanc, C rouge clair), ex. 0:F')
     ap.add_argument('--couleur-case', action='store_true', help='16 couleurs : 2 couleurs par case de 8 × 8 pixels (VID_MODE bit 1, rapport 11)')
     ap.add_argument('--couleur-pixel', action='store_true', help='16 couleurs PAR PIXEL, image 256 × 144 (VID_MODE bit 2, rapport 12 : demande 6 blocs de mémoire de plus)')
-    ap.add_argument('--budget', type=int, default=2800, help='couleur par pixel : mots maximum du fichier par image (jetons + données) ; au-delà les changements sont répartis sur les images suivantes')
+    ap.add_argument('--budget', type=int, default=None, help='couleur par pixel : mots maximum du fichier par image (jetons + données) ; au-delà les changements sont répartis sur les images suivantes (défaut 2800, ou 5500 avec --double-tampon)')
+    ap.add_argument('--double-tampon', action='store_true', help='couleur par pixel : deux images en SDRAM, on dessine dans celle qu\'on ne voit pas puis on bascule (FB_SHOW) : plus de course avec le balayage, donc beaucoup plus de mots par image (rapport 12, v3)')
     ap.add_argument('--tramage-pixel', type=float, default=0.0, help='couleur par pixel : amplitude du tramage de Bayer (0 = aucun : le plus net ; 85 = un cran de palette : nuances, mais texte moins lisible)')
     ap.add_argument('--stabilite-pixel', type=float, default=0.3, help='couleur par pixel : un pixel garde sa couleur tant qu\'elle ne perd pas plus que ce nombre de « pixels faux » (défaut 0,3)')
+    ap.add_argument('--palette-auto', action='store_true', help='couleur par pixel : choisit les 16 couleurs d\'après la vidéo (k-moyennes) au lieu de la palette CGA ; le lecteur la charge dans la palette programmable (rapport 12, v3)')
     ap.add_argument('--saturation', type=float, default=1.0, help='saturation avant conversion (1 = inchangée ; 1,3 renforce les couleurs)')
     ap.add_argument('--simplicite', type=float, default=0.3, help='couleur par case : pixels « faux » tolérés pour garder UNE couleur dans une case (défaut 0,3 ; plus grand = plus d\'aplats, texte fin perdu)')
     ap.add_argument('--stabilite', type=float, default=1.0, help='couleur par case : pixels « faux » tolérés pour garder la paire de l\'image précédente (défaut 1 ; 0 = toujours la meilleure)')
@@ -593,7 +687,7 @@ def main():
     build(a.source, dst, a.fps, a.seuil, a.trame or ('ed' if a.tramage else 'seuil'), not a.sans_son, a.debut, a.duree, a.verifier,
           dither=a.dither or a.clair, gain=a.gain, passe_haut=a.passe_haut or (200 if a.clair else 0), limiter=a.clair,
           melange=mel, contraste=a.contraste, gamma=a.gamma, couleurs=coul,
-          couleur_pixel=a.couleur_pixel, budget=a.budget, tramage_pixel=a.tramage_pixel, stabilite_pixel=a.stabilite_pixel,
+          couleur_pixel=a.couleur_pixel, palette_auto=a.palette_auto, double_tampon=a.double_tampon, budget=a.budget, tramage_pixel=a.tramage_pixel, stabilite_pixel=a.stabilite_pixel,
           couleur_case=a.couleur_case, saturation=a.saturation, stabilite=a.stabilite, simplicite=a.simplicite, trame_case=a.trame_case)
 
 

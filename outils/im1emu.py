@@ -12,7 +12,7 @@ Contenu :
             SDRAM de 4 M mots = 8 Mo vue par deux fenêtres de 8 K mots, extension du moniteur 0x9000-0x9FFF)
   SDCard    une carte microSD SDHC en mode SPI (CMD0, 8, 55, ACMD41, 58, 17, 18, 12, 24) sur des secteurs « épars »
             (ou lus à la demande dans un fichier image : SDCard.from_image)
-  Vidéo     VID_MODE ([0] graphique, [1] couleur par case, [2] image 4 bits ; FB_SHOW 0xF015 ; l'image est en SDRAM, banques FB_BANK0 … +3, rapport 12) / VID_COLORS / VID_FRAME (0xF012-0xF014) ; attributs 0x8C00-0x8D7F (rapport 11) ; VID_FRAME suit l'horloge comme le vrai balayage
+  Vidéo     VID_MODE ([0] graphique, [1] couleur par case, [2] image 4 bits, [3] palette programmable (0xF016 PAL_ADDR, 0xF017 PAL_DATA) ; FB_SHOW 0xF015 ; l'image est en SDRAM, banques FB_BANK0 … +3, rapport 12) / VID_COLORS / VID_FRAME (0xF012-0xF014) ; attributs 0x8C00-0x8D7F (rapport 11) ; VID_FRAME suit l'horloge comme le vrai balayage
   Son       AUD_CTRL / AUD_DATA / AUD_STAT (0xF070-0xF072) : la FIFO se vide à 15 750 Hz, comme le matériel ;
             les échantillons joués sont gardés dans IM1.audio_out (pour les tests)
   Carte     SD_WORD / SD_WLAST (0xF053 / 0xF055) : lecture par mots de 16 bits, la lecture de SD_WORD relance la suivante
@@ -201,6 +201,7 @@ EXT_BASE, EXT_WORDS = 0x9000, 0x1000        # extension du moniteur (rapport 08 
 
 FRAME_CYCLES = 800 * 525           # une image (balayage complet) : 420 000 cycles = 1/60 s
 VFRAME_FIRST = 800 * 480           # VID_FRAME passe à 1 à la fin de la ligne 479
+CGA12 = [0x000, 0x00A, 0x0A0, 0x0AA, 0xA00, 0xA0A, 0xA50, 0xAAA, 0x555, 0x55F, 0x5F5, 0x5FF, 0xF55, 0xF5F, 0xFF5, 0xFFF]   # palette CGA en 12 bits
 FB_BANK0 = 504                     # image 4 bits par pixel en SDRAM : image 0 = banques 504-505, image 1 = banques 506-507 (rapport 12)
 FB_LINE0 = 800 * 94                # début de la récupération de la ligne 0 de l'image 4 bits (le choix de FB_SHOW compte à partir de là)
 AUD_PERIOD = 1600                  # 25,2 MHz / 1 600 = 15 750 Hz
@@ -259,6 +260,9 @@ class IM1:
         self.gfx_mode = 0
         self.gfx_attr = 0          # VID_MODE bit 1 : couleur par case (rapport 11)
         self.gfx_fb4 = 0           # VID_MODE bit 2 : image 4 bits par pixel 256 x 144 (rapport 12)
+        self.pal_en = 0            # VID_MODE bit 3 : palette programmable (rapport 12, v3)
+        self.pal = list(CGA12)     # 16 entrees de 12 bits {R, V, B} ; au demarrage : la palette CGA
+        self.pal_addr = 0          # PAL_ADDR (0xF016)
         self.gfx_colors = 0x0F
         # son (rapport 09) : FIFO de 1 024 mots lue toutes les AUD_PERIOD cycles (15 750 Hz)
         self.aud_fifo = []
@@ -370,7 +374,11 @@ class IM1:
         if r == 0x11:
             return self.cursor_ctrl
         if r == 0x12:
-            return self.gfx_mode | (self.gfx_attr << 1) | (self.gfx_fb4 << 2)
+            return self.gfx_mode | (self.gfx_attr << 1) | (self.gfx_fb4 << 2) | (self.pal_en << 3)
+        if r == 0x16:
+            return self.pal_addr
+        if r == 0x17:
+            return self.pal[self.pal_addr]
         if r == 0x15:
             return (self.fb_shown() << 1) | self.fb_show
         if r == 0x13:
@@ -444,6 +452,12 @@ class IM1:
             self.gfx_mode = v & 1
             self.gfx_attr = (v >> 1) & 1
             self.gfx_fb4 = (v >> 2) & 1
+            self.pal_en = (v >> 3) & 1
+        elif r == 0x16:
+            self.pal_addr = v & 15
+        elif r == 0x17:
+            self.pal[self.pal_addr] = v & 0xFFF
+            self.pal_addr = (self.pal_addr + 1) & 15
         elif r == 0x15:
             self.fb_show = v & 1
             self.fb_log.append((self.cycles, self.fb_show))
@@ -522,6 +536,11 @@ class IM1:
         if img is None:
             img = self.fb_shown()
         return self.sdram_get(((self.fb_bank0 + 2 * img) << 13) + w)
+
+    def palette_rgb(self):
+        """Les 16 couleurs reellement affichees : liste de 16 (R, V, B) sur 8 bits (quartet double), palette CGA si VID_MODE bit 3 = 0."""
+        p = self.pal if self.pal_en else CGA12
+        return [(((c >> 8) & 15) * 17, ((c >> 4) & 15) * 17, (c & 15) * 17) for c in p]
 
     def screen_colors4(self, img=None):
         """Image 4 bits par pixel (rapport 12) : 144 lignes de 256 indices de palette."""

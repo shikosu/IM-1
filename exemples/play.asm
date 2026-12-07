@@ -2,7 +2,10 @@
 ;  play.asm — lecteur vidéo + son de l'IM-1 (rapport 09)
 ;
 ;  Lit un fichier .IMV (fabriqué sur le Mac par outils/mkimv.py) sur la carte microSD FAT32 et le joue :
-;    image : mode graphique 256 × 192, 1 bit par pixel (VID_MODE = 1, la VRAM devient l'image)
+;    image : mode graphique 256 × 192, 1 bit par pixel (VID_MODE = 1, la VRAM devient l'image), ou en couleur par case de 8 × 8
+;            (rapport 11), ou 256 × 144 en 16 couleurs PAR PIXEL dans la SDRAM (rapport 12) avec, au choix du fichier :
+;              - une palette programmable : les 16 couleurs de l'en-tête (mots 16-31) vont dans PAL_DATA (0xF017), VID_MODE bit 3 ;
+;              - un double tampon : 2 images en SDRAM, on dessine dans celle qu'on ne voit pas, puis FB_SHOW (0xF015) bascule
 ;    son   : FIFO de l'ampli I2S (AUD_DATA), 15 750 Hz, 8 bits
 ;  Lancement :  run play.imx badapple.imv      (une touche = arrêt ; à la fin, un bilan s'affiche)
 ;  Fabriquer PLAY.IMX :  python3 outils/mkimx.py exemples/play.asm exemples/PLAY.IMX
@@ -18,13 +21,17 @@
 ;    - la cadence vient de VID_FRAME (+1 à chaque balayage, 60 par seconde) : à 30 img/s, une image tous les
 ;      2 balayages. On dessine juste après le début du blanking, en « course » avec le balayage, mais plus vite
 ;      que lui : pas de déchirure ;
+;    - double tampon (drapeau bit 4 du .IMV) : plus de course avec le balayage. L'image k est lue sur la carte et dessinée
+;      dans l'image cachée (BANK0/BANK1 = 504 + 2 × DBH), puis le lecteur attend le balayage prévu (VID_FRAME), écrit FB_SHOW
+;      et attend que le matériel ait basculé (début du balayage suivant, ≤ 4,4 ms). Le budget par image passe de 2 800 à
+;      5 500 mots (pire cas mesuré : 20 ms de lecture + dessin sur les 28,9 ms disponibles) ;
 ;    - le son de l'image k+1 est déjà dans la FIFO quand l'image k s'affiche (mkimv.py décale le son d'une
 ;      image) : la FIFO ne se vide jamais. Son et image viennent du même quartz : pas de dérive.
 ;
 ;  Registres : R4 = VB (variables, jamais modifié), R5 = 0xF050 (carte SD, jamais modifié), R6 = pile.
 ;  Après un appel au moniteur (API 0x15, putc, puts…), R4 et R5 sont rechargés.
 ;
-;  Mémoire :  0x1000-…  ce programme        0x6000  variables (32 mots, R4)
+;  Mémoire :  0x1000-…  ce programme        0x6000  variables (48 mots, R4 = 0x6010)
 ;             0x6100    tampon d'un secteur de FAT     0x6200  en-tête du .IMV (256 mots)
 ;             0x6300    table des morceaux (4 mots chacun : secteur bas, haut, nombre bas, haut ; 0 = fin)
 ;             0x6400    nom du fichier (1 caractère par mot)
@@ -32,7 +39,7 @@
 ; =============================================================================
 .org 0x1000
 
-.equ VB,      0x6000
+.equ VB,      0x6010          ; R4 : les variables vont de VB-16 (0x6000) à VB+31 (les décalages d'une instruction vont de -32 à 31)
 .equ FATBUF,  0x6100
 .equ HDR,     0x6200
 .equ EXT,     0x6300
@@ -81,6 +88,9 @@
 .equ GUARD,  27               ; garde-fou du parcours de la FAT
 .equ HASATT, 28               ; 2 = couleur par case de 8 × 8 (drapeau bit 1 de l'en-tête), 0 sinon : s'ajoute à VID_MODE
 .equ HASFB,  30               ; 4 = image 4 bits par pixel 256 × 144 (drapeau bit 2 de l'en-tête), 0 sinon : s'ajoute à VID_MODE
+.equ HASPAL, 31               ; 8 = palette programmable (drapeau bit 3 de l'en-tête : 16 couleurs aux mots 16-31), 0 sinon : s'ajoute à VID_MODE
+.equ HASDB,  -1               ; 16 = double tampon (drapeau bit 4 : 2 images en SDRAM, on dessine dans la cachée puis on bascule), 0 sinon
+.equ DBH,    -2               ; image cachée (0 ou 1) : celle où l'image suivante sera dessinée
 .equ LIM,    29               ; fin permise du dessin en cours (adresse du dernier mot + 1), pour contrôler les jetons
 
 ; ---- codes d'erreur (affichés en hexadécimal) ----
@@ -95,8 +105,8 @@
 start:  PUSH R7
         LI   R4, VB
         LI   R5, SDB
-        MOV  R1, R4               ; variables à 0
-        ADDI R2, R0, 31
+        ADDI R1, R4, -16          ; variables à 0 : de VB-16 à VB+31
+        LLI  R2, 47               ; 48 variables
 st_z:   SW   R0, 0(R1)
         ADDI R1, R1, 1
         ADDI R2, R2, -1
@@ -214,9 +224,20 @@ hd_h:
         AND  R2, R1, R2           ; drapeau « couleur par case » : 0 ou 2
         SW   R2, HASATT(R4)
         LLI  R2, 4
-        AND  R1, R1, R2           ; drapeau « 4 bits par pixel » : 0 ou 4
-        SW   R1, HASFB(R4)
-        ; ---- écran graphique effacé, son prêt (FIFO vidée, ampli allumé, pas encore PLAY) ----
+        AND  R2, R1, R2           ; drapeau « 4 bits par pixel » : 0 ou 4
+        SW   R2, HASFB(R4)
+        LLI  R2, 8
+        AND  R2, R1, R2           ; drapeau « palette programmable » : 0 ou 8
+        SW   R2, HASPAL(R4)
+        LLI  R2, 16
+        AND  R1, R1, R2           ; drapeau « double tampon » : 0 ou 16 (n'a de sens qu'avec les 4 bits par pixel)
+        SW   R1, HASDB(R4)
+        TST  R1
+        BEQ  hd_db
+        LW   R1, HASFB(R4)
+        TST  R1
+        BEQ  go_hdr
+hd_db:        ; ---- écran graphique effacé, son prêt (FIFO vidée, ampli allumé, pas encore PLAY) ----
         LI   R2, AUD
         LLI  R1, 0x82
         SW   R1, 0(R2)
@@ -243,19 +264,51 @@ cl_a:   SW   R0, 0(R1)
         ADDI R1, R1, 1
         SW   R1, 1(R2)
         CALL clpg                 ; la SDRAM contient n'importe quoi à la mise sous tension : on efface les 9 216 mots
-        LI   R2, IO
+        LW   R1, HASDB(R4)
+        TST  R1
+        BEQ  cl_n2
+        LI   R2, BANKR            ; double tampon : la 2e image (banques 506-507) aussi ; la 1re image sera dessinée dans elle
+        LI   R1, FBBANK+2
+        SW   R1, 0(R2)
+        ADDI R1, R1, 1
+        SW   R1, 1(R2)
+        CALL clpg
+        ADDI R1, R0, 1
+        SW   R1, DBH(R4)          ; image cachée = 1 (on voit l'image 0, vide)
+cl_n2:  LI   R2, IO
 cl_nb:  LW   R1, 10(R3)           ; couleurs de l'en-tête (avec la couleur par case ou 4 bits : seulement la bordure)
         SW   R1, 0x13(R2)
-        LW   R1, HASATT(R4)
+        LW   R1, HASPAL(R4)
+        TST  R1
+        BEQ  cl_np
+        SW   R0, 0x16(R2)         ; PAL_ADDR = 0 : les 16 mots 16 à 31 de l'en-tête vont dans la palette (PAL_ADDR avance tout seul)
+        LI   R3, HDR+16
+        LLI  R7, 16
+cl_pp:  LW   R1, 0(R3)
+        SW   R1, 0x17(R2)
+        ADDI R3, R3, 1
+        ADDI R7, R7, -1
+        BNE  cl_pp
+cl_np:  LW   R1, HASATT(R4)
         LW   R7, HASFB(R4)
         OR   R1, R1, R7
+        LW   R7, HASPAL(R4)
+        OR   R1, R1, R7
         ADDI R1, R1, 1
-        SW   R1, 0x12(R2)         ; VID_MODE = graphique (+ 2 : couleur par case, + 4 : 4 bits par pixel)
+        SW   R1, 0x12(R2)         ; VID_MODE = graphique (+ 2 : couleur par case, + 4 : 4 bits par pixel, + 8 : palette programmable)
         LW   R1, 1(R2)            ; vide ce qui attend au clavier (la fin de « run … »)
         LI   R2, UART_ST
         LW   R1, 1(R2)
         LI   R2, IO
-        LW   R1, 0x14(R2)
+        LW   R1, HASDB(R4)
+        TST  R1
+        BEQ  cl_nd
+        LW   R1, 0x14(R2)         ; double tampon : on laisse passer 2 balayages, le temps que le matériel affiche
+        ADDI R3, R1, 2            ; vraiment l'image 0 (FB_SHOW = 0 est pris en compte au début d'un balayage)
+cl_dw:  LW   R1, 0x14(R2)
+        SUB  R1, R1, R3
+        BLT  cl_dw
+cl_nd:  LW   R1, 0x14(R2)
         ADDI R1, R1, 1
         SW   R1, TGT(R4)          ; 1re image : au prochain blanking
         ADDI R1, R0, 1
@@ -267,7 +320,7 @@ frame:  CALL getw                 ; n = mots de son
         CMP  R1, R2
         BEQ  done                 ; fin du fichier (ou erreur de lecture)
         TST  R1
-        BEQ  fr_w
+        BEQ  fr_dd                ; pas de son dans cet enregistrement
         PUSH R1
 fr_a:   CALL getw
         LI   R2, AUD
@@ -277,6 +330,12 @@ fr_a:   CALL getw
         SW   R1, 0(R6)
         BNE  fr_a
         ADDI R6, R6, 1
+fr_dd:  LW   R1, HASDB(R4)
+        TST  R1
+        BEQ  fr_w
+        CALL dbdraw               ; double tampon : on dessine D'ABORD (dans l'image cachée), le balayage n'est plus un souci
+        TST  R1
+        BNE  done
         ; ---- attendre le balayage prévu pour cette image ----
 fr_w:   LI   R2, IO
         LW   R3, TGT(R4)
@@ -308,7 +367,11 @@ fr_st:  LW   R1, 2(R2)            ; AUD_STAT : la FIFO s'est-elle vidée depuis 
         LW   R1, UDF(R4)
         ADDI R1, R1, 1
         SW   R1, UDF(R4)
-fr_d:   LW   R1, HASATT(R4)
+fr_d:   LW   R1, HASDB(R4)
+        TST  R1
+        BEQ  fr_d1
+        J    fr_flip              ; double tampon : déjà dessinée, il ne reste qu'à la montrer
+fr_d1:  LW   R1, HASATT(R4)
         TST  R1
         BEQ  fr_b
         CALL dvat                 ; couleurs par case d'abord : elles sont en place avant que le balayage n'arrive
@@ -366,6 +429,42 @@ fr_ad:  SW   R1, ACC(R4)
         LW   R1, 1(R2)            ; la touche est consommée
         LI   R2, UART_ST
         LW   R1, 1(R2)
+
+        J    done                 ; (la touche d'arrêt tombait dans « fin » : il faut la sauter)
+; ---- double tampon : montrer l'image qu'on vient de dessiner (FB_SHOW), attendre que le matériel ait basculé ----
+fr_flip: LI  R2, IO
+        LW   R1, DBH(R4)
+        SW   R1, 0x15(R2)         ; FB_SHOW = l'image dessinée : visible dès le début du balayage suivant
+        ADD  R3, R1, R1
+        ADD  R3, R3, R1           ; 3 × DBH : « demandée » (bit 0) ET « affichée » (bit 1) quand l'image est 1 ; 0 quand c'est l'image 0
+fr_fw:  LW   R1, 0x15(R2)
+        CMP  R1, R3
+        BNE  fr_fw
+        LW   R1, DBH(R4)
+        LLI  R2, 1
+        XOR  R1, R1, R2
+        SW   R1, DBH(R4)          ; l'autre image devient la cachée
+        J    fr_x
+
+; dbdraw : double tampon, dessine l'image suivante dans l'image cachée (fenêtres SDRAM sur elle) → R1 = 0 ou 1 (fin)
+dbdraw: PUSH R7
+        LI   R2, BANKR
+        LW   R1, DBH(R4)
+        ADD  R1, R1, R1           ; 2 × DBH
+        LI   R3, FBBANK
+        ADD  R1, R1, R3
+        SW   R1, 0(R2)            ; BANK0 = 504 + 2 DBH ; BANK1 = BANK0 + 1 : l'image est linéaire de IMG à IMG + 9 215
+        ADDI R1, R1, 1
+        SW   R1, 1(R2)
+        CALL dvid
+        TST  R1
+        BNE  db_x
+        CALL dvp1
+        TST  R1
+        BNE  db_x
+        CALL dvp2
+db_x:   POP  R7
+        RET
 
 ; ============================================================ fin
 done:   LW   R1, STOPK(R4)
