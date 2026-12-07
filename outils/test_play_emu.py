@@ -106,15 +106,10 @@ def run_player(card, cmd, ref_path=None, key_after=None, fast_wait=True, max_cyc
     orig_write = cpu.write
 
     def write(a, v):
-        if race['tick'] is not None and cpu.gfx_mode and (0x8000 <= a < 0x8D80 or 0xE000 <= a < 0xEC00):
-            if cpu.gfx_fb4:                               # image 4 bits : 64 mots par ligne, 1re ligne d'image = ligne d'écran 96
-                if a < 0x8C00:
-                    w = a - 0x8000
-                elif a >= 0xE000:
-                    w = (cpu.fb_page + 1) * 3072 + a - 0xE000
-                else:
-                    w = 0
-                row, y0 = w // 64, 96
+        if race['tick'] is not None and cpu.gfx_mode and (0x8000 <= a < 0x8D80 or (cpu.gfx_fb4 and 0xA000 <= a < 0xC400)):
+            if cpu.gfx_fb4:                               # image 4 bits en SDRAM : 64 mots par ligne ; la ligne r est lue par le recuperateur
+                w = a - 0xA000 if a >= 0xA000 else 0      # pendant les 2 lignes d'ecran qui PRECEDENT son affichage (96 + 2r) : echeance = ligne 94 + 2r
+                row, y0 = w // 64, 94
             elif a < 0x8C00:
                 row, y0 = (a - 0x8000) // 16, 48          # ligne de l'image
             else:
@@ -144,7 +139,7 @@ def run_player(card, cmd, ref_path=None, key_after=None, fast_wait=True, max_cyc
             if it is not None:
                 try:
                     scr, _, at = next(it)
-                    got = (cpu.vram[:3072] + cpu.fbx) if len(scr) == 9216 else cpu.vram[:3072]
+                    got = [cpu.fb4_word(w, 0) for w in range(9216)] if len(scr) == 9216 else cpu.vram[:3072]
                     if got != scr or (at is not None and cpu.attr != at):
                         nbad += 1
                         vram_ok = False

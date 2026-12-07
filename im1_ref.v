@@ -437,33 +437,79 @@ endmodule
 
 
 // =============================================================================
-// 4ter. Mémoire d'extension de l'image 4 bits par pixel (rapport 12)
+// 4ter. Image 4 bits par pixel en SDRAM : récupérateur de lignes (rapport 12, option C)
 // =============================================================================
-//  Image 256 × 144, 4 bits par pixel = 64 mots par ligne (4 pixels par mot, pixel de gauche = bits 15:12)
-//  = 9 216 mots, en 3 « pages » de 3 072 mots (48 lignes) :
-//    page 0 = la VRAM habituelle (0x8000–0x8BFF) ; pages 1 et 2 = cette mémoire de 6 144 mots (6 blocs BSRAM).
-//  Le CPU la voit par la fenêtre 0xE000–0xEBFF (3 072 mots) ; FB_PAGE (0xF015, bit 0) choisit la page 1 (0) ou 2 (1).
-//  Port A : CPU. Port B : contrôleur vidéo (lecture), adresse 0 … 6 143 (= mot de l'image − 3 072).
-module im1r_fbx (
+//  Image 256 × 144, 4 bits par pixel (4 pixels par mot, pixel de gauche = bits 15:12) = 64 mots par ligne,
+//  9 216 mots, rangée EN SDRAM à l'adresse {banque, 13'b0} où banque = FB_BANK0 (image 0) ou FB_BANK0 + 2 (image 1).
+//  Le CPU l'écrit par les fenêtres 0xA000 / 0xC000 (BANKn = FB_BANK0 + 0 ou 1 pour l'image 0, + 2 ou 3 pour l'image 1).
+//
+//  Chaque ligne de l'image est affichée sur DEUX lignes d'écran. Pendant les deux lignes qui PRÉCÈDENT
+//  son affichage, ce module lit ses 64 mots dans la SDRAM (une requête de 16 bits à la fois, comme le CPU) et
+//  les range dans un tampon de 2 × 64 mots (un demi-tampon est affiché pendant que l'autre se remplit).
+//  Double image : FB_SHOW (0xF015) choisit l'image affichée ; le choix est pris en compte au DÉBUT de l'image
+//  (ligne 0 de l'image 4 bits) : toute une image d'écran vient d'une seule image mémoire, sans déchirure.
+//
+//  Arbitrage (fait par im1r_core) : le CPU et ce module partagent le contrôleur de la SDRAM ; le CPU n'est jamais
+//  perdu (sa demande est mémorisée), il attend au plus la fin de l'accès en cours (une dizaine de cycles).
+module im1r_vfetch #(
+    parameter [8:0] FB_BANK0 = 9'd504
+) (
     input  wire        clk,
-    input  wire [12:0] a_addr,
-    input  wire [15:0] a_wdata,
-    input  wire        a_we,
-    output reg  [15:0] a_q,
-    input  wire [12:0] b_addr,
-    output reg  [15:0] b_q
+    input  wire        rst_n,
+    // ---- déclenchement par la vidéo ----
+    input  wire        go,              // impulsion : récupérer la ligne `line` (0 … 143)
+    input  wire [7:0]  line,
+    input  wire        fb_show,         // registre FB_SHOW : image demandée
+    output reg         show_l,          // image affichée (prise en compte au début de l'image)
+    // ---- côté contrôleur SDRAM (via l'arbitre) ----
+    input  wire        grant_ok,        // 1 = le contrôleur est libre et personne d'autre ne demande
+    output wire        v_req,           // impulsion d'un cycle : demande de lecture
+    output wire [21:0] v_addr,
+    input  wire        busy,
+    input  wire [15:0] rdata,
+    // ---- tampon de ligne, port de lecture (vidéo) : adresse {demi-tampon, mot} ; sortie 1 cycle plus tard ----
+    input  wire [6:0]  rd_addr,
+    output reg  [15:0] rd_q
 );
-    reg [15:0] mem [0:6143];
+    reg        act, inflight, has_go;
+    reg [5:0]  idx;                     // mot en cours (0 … 63)
+    reg [7:0]  cur_line, nl;
+    reg [8:0]  bank;
+    reg [15:0] lb [0:127];
 `ifdef IM1_SIM
-    integer i;
-    initial for (i = 0; i < 6144; i = i + 1) mem[i] = 16'h0000;
+    integer li;
+    initial for (li = 0; li < 128; li = li + 1) lb[li] = 16'h0000;
 `endif
-    wire [12:0] b_ix = (b_addr < 13'd6144) ? b_addr : 13'd0;
-    always @(posedge clk) begin
-        if (a_we) mem[a_addr] <= a_wdata;
-        else      a_q <= mem[a_addr];
+    assign v_req  = act & ~inflight & ~(go | has_go) & grant_ok;
+    assign v_addr = {bank, 13'd0} | {8'd0, cur_line, idx};          // FB_BANK0 est pair : les 14 bits bas de la base sont nuls
+    wire   start  = ~inflight & (go | has_go);
+    wire   [7:0] sl = go ? line : nl;                               // ligne à démarrer
+    wire   s_eff  = (sl == 8'd0) ? fb_show : show_l;                // l'image ne change qu'au début de l'image
+    wire   done   = inflight & ~busy;                               // la lecture est finie : rdata est valide
+    wire   drop   = go | has_go;                                    // une nouvelle ligne arrive : on jette la lecture en cours
+    wire   wr     = done & ~drop;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            act <= 1'b0; inflight <= 1'b0; has_go <= 1'b0; idx <= 6'd0; cur_line <= 8'd0; nl <= 8'd0;
+            bank <= FB_BANK0; show_l <= 1'b0;
+        end else begin
+            if (go) begin nl <= line; has_go <= 1'b1; end
+            if (start) begin
+                act <= 1'b1; idx <= 6'd0; cur_line <= sl; has_go <= 1'b0;
+                show_l <= s_eff; bank <= FB_BANK0 + {7'd0, s_eff, 1'b0};
+            end else if (done) begin
+                inflight <= 1'b0;
+                if (!drop) begin
+                    idx <= idx + 6'd1;
+                    if (idx == 6'd63) act <= 1'b0;
+                end
+            end else if (v_req) inflight <= 1'b1;
+        end
     end
-    always @(posedge clk) b_q <= mem[b_ix];
+    always @(posedge clk) begin
+        if (wr) lb[{cur_line[0], idx}] <= rdata;
+        rd_q <= lb[rd_addr];
+    end
 endmodule
 
 
@@ -716,9 +762,11 @@ module im1r_video #(
     input  wire        gfx_mode,        // 0 = texte 80 × 30, 1 = graphique 256 × 192
     input  wire [7:0]  gfx_colors,      // mode graphique : {fond[7:4], encre[3:0]}
     input  wire        gfx_attr,        // mode graphique : 1 = couleur par case de 8 × 8 (mémoire d'attributs)
-    input  wire        gfx_fb4,         // mode graphique : 1 = image 256 × 144, 4 bits par pixel (rapport 12)
-    output wire [12:0] ext_addr,        // vers le port B de im1r_fbx
+    input  wire        gfx_fb4,         // mode graphique : 1 = image 256 × 144, 4 bits par pixel, lue en SDRAM (rapport 12)
+    output wire [6:0]  ext_addr,        // vers le tampon de ligne de im1r_vfetch : {demi-tampon, mot de la ligne}
     input  wire [15:0] ext_q,
+    output wire        vf_go,           // impulsion : im1r_vfetch doit récupérer la ligne vf_line de l'image 4 bits
+    output wire [7:0]  vf_line,
     output wire [8:0]  attr_addr,       // vers le port B de la mémoire d'attributs
     input  wire [15:0] attr_q,
     output reg  [15:0] vframe,          // compteur d'images : +1 au début de chaque blanking vertical (60 Hz)
@@ -757,10 +805,13 @@ module im1r_video #(
     // Image 4 bits : ligne = (y - 96) / 2 (0…143), mot = ligne × 64 + (x - 64) / 8
     wire [9:0]  gy4  = y - 10'd96;
     wire        in_img4 = (x >= 10'd64) && (x < 10'd576) && (y >= 10'd96) && (y < 10'd384);
-    wire [13:0] fb_a = {gy4[8:1], gx[8:3]};
-    wire [13:0] ext_a = fb_a - 14'd3072;
-    assign ext_addr  = ext_a[12:0];                      // pages 1 et 2 ; (valeur sans importance pour la page 0)
-    assign vram_addr = gfx_mode ? (gfx_fb4 ? fb_a[11:0] : bm_addr) : index;
+    // Le tampon de ligne contient la ligne de l'image à afficher : ping-pong, un demi-tampon par parité de ligne
+    assign ext_addr  = {gy4[1], gx[8:3]};
+    // La ligne L (affichée sur les lignes d'écran 96 + 2L et 97 + 2L) est récupérée pendant les deux lignes
+    // d'écran qui précèdent : déclenchement au début des lignes d'écran paires 94 … 380.
+    assign vf_go     = gfx_mode & gfx_fb4 & (x == 10'd0) & ~y[0] & (y >= 10'd94) & (y <= 10'd380);
+    assign vf_line   = y[8:1] - 8'd47;
+    assign vram_addr = gfx_mode ? bm_addr : index;
     // Attributs : case = (gy/16, gx/16) ; mot = ligne de cases × 16 + colonne de cases / 2 ; octet haut = case paire
     assign attr_addr = {gy[8:4], gx[8:5]};
 
@@ -789,12 +840,10 @@ module im1r_video #(
     reg       hs_d1, vs_d1, de_d1, cur_d1;
     reg [3:0] bit_d1;                   // mode graphique : n° du pixel dans le mot (0 = bit 15)
     reg       in_d1;
-    reg       ext_d1;                   // image 4 bits : le mot vient de im1r_fbx (pages 1 et 2) et non de la VRAM
     always @(posedge clk) begin
         line_d1 <= line; px_d1 <= x[2:0];
         hs_d1 <= hs0; vs_d1 <= vs0; de_d1 <= de0; cur_d1 <= cur0;
         bit_d1 <= gx[4:1]; in_d1 <= gfx_fb4 ? in_img4 : in_img;
-        ext_d1 <= gfx_fb4 && (fb_a >= 14'd3072);
     end
 
     // Police : 256 caractères × 16 lignes × 8 bits, bit 7 = pixel de gauche
@@ -822,7 +871,7 @@ module im1r_video #(
     always @(posedge clk) begin
         px_d2 <= px_d1; attr_d2 <= vram_q[15:8];
         hs_d2 <= hs_d1; vs_d2 <= vs_d1; de_d2 <= de_d1; cur_d2 <= cur_d1;
-        word_d2 <= ext_d1 ? ext_q : vram_q; cell_d2 <= attr_q; bit_d2 <= bit_d1; in_d2 <= in_d1;
+        word_d2 <= gfx_fb4 ? ext_q : vram_q; cell_d2 <= attr_q; bit_d2 <= bit_d1; in_d2 <= in_d1;
     end
     // pixels 0–7 du mot = case de gauche (octet haut), 8–15 = case de droite (octet bas)
     wire [7:0] cell_attr = bit_d2[3] ? cell_d2[7:0] : cell_d2[15:8];
@@ -1994,7 +2043,7 @@ endmodule
 //    0x8000–0x8BFF VRAM (2 400 cases utiles, 0x8960–0x8BFF inutilisé)
 //    0x8C00–0x8D7F attributs de couleur par case 8 × 8 (384 mots, rapport 11)
 //    0xA000–0xBFFF fenêtre 0 sur la SDRAM (8 K mots, banque = BANK0 = 0xF060), 0xC000–0xDFFF fenêtre 1 (banque = BANK1 = 0xF061)
-//    0xE000–0xEBFF fenêtre sur les pages 1 et 2 de l'image 4 bits par pixel (rapport 12), page choisie par FB_PAGE (0xF015)
+//    0xE000–0xEFFF libre (l'image 4 bits par pixel est en SDRAM : banques FB_BANK0 … +3, rapport 12 ; 0xF015 = FB_SHOW)
 //    0xF000–0xF0FF registres d'E/S (0xF050–0xF052 = carte microSD en SPI ; 0xF060–0xF062 = BANK0, BANK1, SDRAM_STAT) ; tout le reste lit 0
 module im1r_core #(
     parameter MONITOR_HEX  = "monitor_ref.hex",
@@ -2005,6 +2054,7 @@ module im1r_core #(
     parameter UART_CPB     = 219,         // cycles par bit UART (25,2 MHz / 115 200)
     parameter USB_MS_TICKS = 12000,       // cycles 12 MHz par ms (réduit en simulation)
     parameter USB_POLL_MS  = 10,          // période de scrutation du clavier
+    parameter [8:0] FB_BANK0 = 9'd504,    // image 4 bits par pixel en SDRAM : banques FB_BANK0, +1 (image 0) et +2, +3 (image 1) ; FB_BANK0 pair (rapport 12)
     parameter SDRAM_RD_EXTRA = 1          // décalage de lecture de la SDRAM : 0, 1 ou 2 marchent sur la carte, 1 = milieu (rapport 08, M3)
 ) (
     input  wire       clk_pix,
@@ -2039,8 +2089,11 @@ module im1r_core #(
     // BSRAM, VRAM et E/S répondent toujours à temps : jamais d'attente (rapport 08, phase M1).
     // La SDRAM baisse ce signal : dans le cycle même de la demande (impulsion d_re / d_we dans une fenêtre),
     // puis tant que le contrôleur est occupé (rapport 08 §3.2).
+    // Le contrôleur est partagé avec le récupérateur de lignes de l'image 4 bits (arbitre plus bas) : le CPU ne doit
+    // attendre que pour SA demande, pas quand le contrôleur travaille pour la vidéo.
     wire        sdr_req, sdr_busy;
-    wire        d_ready = ~(sdr_req | sdr_busy);
+    reg         cp_pend, own_cpu;
+    wire        d_ready = ~(sdr_req | cp_pend | (own_cpu & sdr_busy));
     im1r_cpu u_cpu (
         .clk(clk_pix), .rst_n(rst_pix_n),
         .i_addr(i_addr), .i_data(i_data),
@@ -2052,7 +2105,6 @@ module im1r_core #(
     wire sel_ram  = (d_addr[15] == 1'b0);
     wire sel_vram = (d_addr[15:12] == 4'h8);
     wire sel_attr = (d_addr[15:10] == 6'b100011) && (d_addr[9:0] < 10'd384);   // 0x8C00–0x8D7F (prioritaire sur la VRAM)
-    wire sel_fb   = (d_addr[15:12] == 4'hE) && (d_addr[11:0] < 12'd3072);      // 0xE000–0xEBFF
     wire sel_io   = (d_addr[15:8]  == 8'hF0);
     wire sel_win0 = (d_addr[15:13] == 3'b101);                                 // 0xA000–0xBFFF : fenêtre 0 sur la SDRAM
     wire sel_win1 = (d_addr[15:13] == 3'b110);                                 // 0xC000–0xDFFF : fenêtre 1 sur la SDRAM
@@ -2069,25 +2121,23 @@ module im1r_core #(
         if (!rst_pix_n) ram_we_q <= 1'b0; else ram_we_q <= ram_we;
     wire vram_we  = d_we & sel_vram & ~sel_attr;
     wire attr_we  = d_we & sel_attr;
-    wire fb_we    = d_we & sel_fb;
     wire io_we    = d_we & sel_io;
     wire io_re    = d_re & sel_io;
 
     // La donnée revient 1 cycle après l'adresse : on mémorise QUI a été choisi
-    reg [2:0] rsel;                       // 0 RAM, 1 VRAM, 2 E/S, 3 rien (lit 0), 4 attributs, 5 fenêtre image 4 bits, 6 SDRAM, 7 ROM d'extension
+    reg [2:0] rsel;                       // 0 RAM, 1 VRAM, 2 E/S, 3 rien (lit 0), 4 attributs, 6 SDRAM, 7 ROM d'extension
     always @(posedge clk_pix)
-        rsel <= sel_ram ? 3'd0 : sel_attr ? 3'd4 : sel_fb ? 3'd5 : sel_sdr ? 3'd6 : sel_ext ? 3'd7 : sel_vram ? 3'd1 : sel_io ? 3'd2 : 3'd3;
+        rsel <= sel_ram ? 3'd0 : sel_attr ? 3'd4 : sel_sdr ? 3'd6 : sel_ext ? 3'd7 : sel_vram ? 3'd1 : sel_io ? 3'd2 : 3'd3;
 
     wire [15:0] sdr_rdata;                // lecture de la SDRAM (contrôleur plus bas ; déclaré ici avant son emploi dans d_rdata)
     wire [15:0] ext_q, ext_i_q;           // ROM d'extension : port données, port instructions
     wire [15:0] ram_i_q;                  // instruction lue dans la RAM (avant le multiplexeur d'instructions)
-    wire [15:0] ram_q, vram_q, attr_rd, fb_rd;
+    wire [15:0] ram_q, vram_q, attr_rd;
     reg  [15:0] io_q;
     assign d_rdata = (rsel == 3'd0) ? ram_q  :
                      (rsel == 3'd1) ? vram_q :
                      (rsel == 3'd2) ? io_q   :
                      (rsel == 3'd4) ? attr_rd :
-                     (rsel == 3'd5) ? fb_rd   :
                      (rsel == 3'd6) ? sdr_rdata :
                      (rsel == 3'd7) ? ext_q : 16'h0000;
 
@@ -2117,14 +2167,6 @@ module im1r_core #(
         .a_addr(d_addr[11:0]), .a_wdata(d_wdata), .a_we(vram_we), .a_q(vram_q),
         .b_addr(vid_addr), .b_q(vid_q)
     );
-    wire [12:0] vid_ext_addr;
-    wire [15:0] vid_ext_q;
-    reg         fb_page;                  // FB_PAGE (0xF015) : 0 = page 1 de l'image 4 bits, 1 = page 2
-    im1r_fbx u_fbx (
-        .clk(clk_pix),
-        .a_addr(fb_page ? ({1'b0, d_addr[11:0]} + 13'd3072) : {1'b0, d_addr[11:0]}), .a_wdata(d_wdata), .a_we(fb_we), .a_q(fb_rd),
-        .b_addr(vid_ext_addr), .b_q(vid_ext_q)
-    );
     wire [8:0]  vid_attr_addr;
     wire [15:0] vid_attr_q;
     im1r_attr u_attr (
@@ -2136,15 +2178,57 @@ module im1r_core #(
     // ======================= SDRAM : contrôleur, banques (rapport 08 §3.3, §3.4) =======================
     // adresse SDRAM (22 bits, en mots) = { BANKn[8:0] , adresse_CPU[12:0] } : 512 banques de 8 192 mots = 8 Mo
     reg  [8:0]  bank0, bank1;             // BANK0 (0xF060, reset 0), BANK1 (0xF061, reset 1)
-    assign      sdr_req = (d_re | d_we) & sel_sdr;         // la DEMANDE : impulsion d'un cycle (voir d_ready)
+    assign      sdr_req = (d_re | d_we) & sel_sdr;         // la DEMANDE du CPU : impulsion d'un cycle (voir d_ready)
     wire        sdr_init;
+    wire [21:0] c_addr = {sel_win1 ? bank1 : bank0, d_addr[12:0]};
+
+    // ---- Arbitre CPU / vidéo (image 4 bits par pixel en SDRAM, rapport 12) ----
+    //  Le contrôleur accepte une demande à la fois (pas de demande tant que busy = 1).
+    //   - CPU : demande directe si le contrôleur est libre ; sinon elle est MÉMORISÉE (cp_*) et partira dès que busy
+    //     retombe ; le CPU reste bloqué par d_ready pendant ce temps.
+    //   - Vidéo (im1r_vfetch) : ne demande que si le contrôleur est libre ET que le CPU ne demande rien ni n'attend.
+    //     Elle ne retarde donc le CPU que d'UN accès au plus ; le CPU lui laisse la place entre ses accès.
+    reg         cp_we;
+    reg  [21:0] cp_addr;
+    reg  [15:0] cp_wdata;
+    wire        cp_issue  = cp_pend & ~sdr_busy;
+    wire        c_direct  = sdr_req & ~sdr_busy & ~cp_pend;
+    wire        v_req;
+    wire [21:0] v_addr;
+    wire        v_grant   = ~sdr_busy & ~sdr_req & ~cp_pend & sdr_init;
+    wire        ctrl_req  = cp_issue | c_direct | v_req;
+    wire        ctrl_we   = cp_issue ? cp_we : (c_direct & d_we);
+    wire [21:0] ctrl_addr = cp_issue ? cp_addr : c_direct ? c_addr : v_addr;
+    wire [15:0] ctrl_wdata = cp_issue ? cp_wdata : d_wdata;
+    always @(posedge clk_pix or negedge rst_pix_n) begin
+        if (!rst_pix_n) begin
+            cp_pend <= 1'b0; own_cpu <= 1'b0; cp_we <= 1'b0; cp_addr <= 22'd0; cp_wdata <= 16'd0;
+        end else begin
+            if (sdr_req & sdr_busy) begin cp_pend <= 1'b1; cp_we <= d_we; cp_addr <= c_addr; cp_wdata <= d_wdata; end
+            else if (cp_issue)      cp_pend <= 1'b0;
+            if (cp_issue | c_direct) own_cpu <= 1'b1;
+            else if (!sdr_busy)      own_cpu <= 1'b0;
+        end
+    end
     im1r_sdram #(.CLK_HZ(CLK_HZ)) u_sdram (
         .clk(clk_pix), .rst_n(rst_pix_n),
-        .req(sdr_req), .req_we(d_we), .req_addr({sel_win1 ? bank1 : bank0, d_addr[12:0]}), .req_wdata(d_wdata),
+        .req(ctrl_req), .req_we(ctrl_we), .req_addr(ctrl_addr), .req_wdata(ctrl_wdata),
         .busy(sdr_busy), .rdata(sdr_rdata), .init_done(sdr_init), .rd_extra(SDRAM_RD_EXTRA[1:0]),
         .sd_cke(sd_cke), .sd_cs_n(sd_cs_n), .sd_ras_n(sd_ras_n), .sd_cas_n(sd_cas_n), .sd_we_n(sd_we_n),
         .sd_addr(sd_addr), .sd_ba(sd_ba), .sd_dqm(sd_dqm),
         .sd_dq_i(sd_dq_i), .sd_dq_o(sd_dq_o), .sd_dq_oe(sd_dq_oe)
+    );
+    // Récupérateur de lignes de l'image 4 bits : déclenché par la vidéo, lit la SDRAM, remplit le tampon de ligne
+    wire        vf_go, show_l;
+    wire [7:0]  vf_line;
+    wire [6:0]  vid_ext_addr;
+    wire [15:0] vid_ext_q;
+    reg         fb_show;                  // FB_SHOW (0xF015) : image 0 ou 1
+    im1r_vfetch #(.FB_BANK0(FB_BANK0)) u_vfetch (
+        .clk(clk_pix), .rst_n(rst_pix_n),
+        .go(vf_go), .line(vf_line), .fb_show(fb_show), .show_l(show_l),
+        .grant_ok(v_grant), .v_req(v_req), .v_addr(v_addr), .busy(sdr_busy), .rdata(sdr_rdata),
+        .rd_addr(vid_ext_addr), .rd_q(vid_ext_q)
     );
 
     // ======================= Clavier : passage USB → CPU =======================
@@ -2237,7 +2321,7 @@ module im1r_core #(
             kbd_leds <= 16'd0; cursor_pos <= 12'd0; cursor_ctrl <= 2'b00;
             timer_ms <= 16'd0; tdiv <= 32'd0; leds_reg <= 6'd0; leds_set <= 1'b0; s2_s <= 2'b00;
             sd_cs_r <= 1'b0; sd_fast_r <= 1'b0; bank0 <= 9'd0; bank1 <= 9'd1;
-            gfx_mode <= 1'b0; gfx_attr <= 1'b0; gfx_fb4 <= 1'b0; fb_page <= 1'b0; gfx_colors <= 8'h0F;          // texte ; graphique : encre blanche sur fond noir
+            gfx_mode <= 1'b0; gfx_attr <= 1'b0; gfx_fb4 <= 1'b0; fb_show <= 1'b0; gfx_colors <= 8'h0F;          // texte ; graphique : encre blanche sur fond noir
         end else begin
             s2_s <= {s2_s[0], btn_s2};
             // compteur de millisecondes
@@ -2250,7 +2334,7 @@ module im1r_core #(
                     8'h10: cursor_pos  <= d_wdata[11:0];
                     8'h11: cursor_ctrl <= d_wdata[1:0];
                     8'h12: begin gfx_mode <= d_wdata[0]; gfx_attr <= d_wdata[1]; gfx_fb4 <= d_wdata[2]; end
-                    8'h15: fb_page <= d_wdata[0];
+                    8'h15: fb_show <= d_wdata[0];
                     8'h13: gfx_colors  <= d_wdata[7:0];
                     8'h30: begin leds_reg <= d_wdata[5:0]; leds_set <= 1'b1; end   // un programme prend la main sur les LEDs (LED_MODE 4)
                     8'h50: begin sd_cs_r <= d_wdata[0]; sd_fast_r <= d_wdata[1]; end
@@ -2271,7 +2355,7 @@ module im1r_core #(
             8'h10: io_q <= {4'd0, cursor_pos};
             8'h11: io_q <= {14'd0, cursor_ctrl};
             8'h12: io_q <= {13'd0, gfx_fb4, gfx_attr, gfx_mode};   // VID_MODE
-            8'h15: io_q <= {15'd0, fb_page};                        // FB_PAGE
+            8'h15: io_q <= {14'd0, show_l, fb_show};                // FB_SHOW : [0] demandée, [1] affichée
             8'h13: io_q <= {8'd0, gfx_colors};                     // VID_COLORS
             8'h14: io_q <= vframe;                                 // VID_FRAME
             8'h20: io_q <= timer_ms;
@@ -2364,7 +2448,7 @@ module im1r_core #(
         .clk(clk_pix), .rst_n(rst_vid_n),
         .vram_addr(vid_addr), .vram_q(vid_q),
         .cursor_pos(cursor_pos), .cursor_ctrl(cursor_ctrl),
-        .gfx_mode(gfx_mode), .gfx_colors(gfx_colors), .gfx_attr(gfx_attr), .gfx_fb4(gfx_fb4), .ext_addr(vid_ext_addr), .ext_q(vid_ext_q),
+        .gfx_mode(gfx_mode), .gfx_colors(gfx_colors), .gfx_attr(gfx_attr), .gfx_fb4(gfx_fb4), .ext_addr(vid_ext_addr), .ext_q(vid_ext_q), .vf_go(vf_go), .vf_line(vf_line),
         .attr_addr(vid_attr_addr), .attr_q(vid_attr_q), .vframe(vframe),
         .tmds_r(tmds_r), .tmds_g(tmds_g), .tmds_b(tmds_b)
     );

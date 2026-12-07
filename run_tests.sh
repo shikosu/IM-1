@@ -27,14 +27,21 @@ out=$(python3 outils/test_sdram_prog_emu.py 2>&1 | tail -1); echo "$out"   # sdr
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 run tb_cpu_ref    tb_cpu_ref.v
 run tb_gfx_ref    tb_av_ref.v          # mode graphique 256x192 : image decodee pixel par pixel, VID_FRAME (rapport 09)
-run tb_gfx_fb4_ref tb_av_ref.v         # image 4 bits par pixel 256x144 (pages 0, 1, 2) decodee pixel par pixel (rapport 12)
+run tb_gfx_fb4_ref tb_av_ref.v         # image 4 bits par pixel 256x144 lue en SDRAM (recuperateur de lignes, controleur factice occupe 25 %), 3 images, bascule FB_SHOW (rapport 12)
 run tb_gfx_attr_ref tb_av_ref.v        # mode graphique avec couleur par case 8x8 : image decodee pixel par pixel (rapport 11)
 run tb_audio_ref  tb_av_ref.v          # son : trame I2S decodee, fs 15 750 Hz, FIFO, volume, PA_EN (rapport 09)
 printf '%-21s ' test_av_prog
 out=$(python3 outils/test_av_prog.py 2>&1 | tail -1); echo "$out"   # programme graphique + son dans l'emulateur ; ecrit build/av_prog.hex
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 run tb_core_av_ref tb_av_ref.v         # le meme programme execute par le vrai CPU (im1r_core) : ecran, registres, I2S (environ 1 min)
-run tb_core_fb4_ref tb_av_ref.v        # le vrai CPU ecrit les 3 pages de l'image 4 bits (rapport 12)
+printf '%-21s ' tb_core_fb4_ref   # IM-1 complet + puce SDRAM : le CPU ecrit 2 images 4 bits en SDRAM, la video les lit ; bascule FB_SHOW sans dechirure (rapport 12 ; environ 4 min)
+if ! iverilog -g2005 -DIM1_SIM -s tb_core_fb4_ref -o build/tb_core_fb4_ref tb_fb4_sys.v sdram/sdram_model.v im1_ref.v 2> build/tb_core_fb4_ref.log; then
+    echo "ECHEC de compilation (voir build/tb_core_fb4_ref.log)"; status=1
+else
+    out=$(vvp -n build/tb_core_fb4_ref | tee -a build/tb_core_fb4_ref.log | grep -E '^(OK|ECHEC)' | tail -1)
+    echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+fi
 run tb_core_attr_ref tb_av_ref.v      # le vrai CPU ecrit les attributs de couleur par case (rapport 11)
 run tb_sdword_ref tb_av_ref.v          # lecture de la carte par mots (SD_WORD, SD_WLAST) contre un esclave SPI de test
 run tb_tmds_ref   tb_system_ref.v

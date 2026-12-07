@@ -24,7 +24,7 @@
  │ 0x8960      │               inutilisé (reste du 3e bloc VRAM)
  │ 0x8FFF      │
  ├─────────────┤
- │ 0x9000–0x9FFF │ 4 K mots    EXTENSION DU MONITEUR : ROM exécutable, lecture seule (`monitor_ext.hex`, rapport 08 M6) ; 0xE000–0xEBFF = fenêtre de l'image 4 bits (rapport 12)
+ │ 0x9000–0x9FFF │ 4 K mots    EXTENSION DU MONITEUR : ROM exécutable, lecture seule (`monitor_ext.hex`, rapport 08 M6) ; l'image 4 bits par pixel est en SDRAM, banques 504–507 (rapport 12)
  │ 0xA000–0xBFFF │ 8 K mots    FENÊTRE 0 sur la SDRAM (banque BANK0)   SDRAM intégrée (rapport 08)
  │ 0xC000–0xDFFF │ 8 K mots    FENÊTRE 1 sur la SDRAM (banque BANK1)
  │ 0xEFFF      │               futur : police modifiable…

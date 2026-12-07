@@ -12,7 +12,7 @@ Contenu :
             SDRAM de 4 M mots = 8 Mo vue par deux fenêtres de 8 K mots, extension du moniteur 0x9000-0x9FFF)
   SDCard    une carte microSD SDHC en mode SPI (CMD0, 8, 55, ACMD41, 58, 17, 18, 12, 24) sur des secteurs « épars »
             (ou lus à la demande dans un fichier image : SDCard.from_image)
-  Vidéo     VID_MODE ([0] graphique, [1] couleur par case, [2] image 4 bits ; FB_PAGE 0xF015, fenêtre 0xE000) / VID_COLORS / VID_FRAME (0xF012-0xF014) ; attributs 0x8C00-0x8D7F (rapport 11) ; VID_FRAME suit l'horloge comme le vrai balayage
+  Vidéo     VID_MODE ([0] graphique, [1] couleur par case, [2] image 4 bits ; FB_SHOW 0xF015 ; l'image est en SDRAM, banques FB_BANK0 … +3, rapport 12) / VID_COLORS / VID_FRAME (0xF012-0xF014) ; attributs 0x8C00-0x8D7F (rapport 11) ; VID_FRAME suit l'horloge comme le vrai balayage
   Son       AUD_CTRL / AUD_DATA / AUD_STAT (0xF070-0xF072) : la FIFO se vide à 15 750 Hz, comme le matériel ;
             les échantillons joués sont gardés dans IM1.audio_out (pour les tests)
   Carte     SD_WORD / SD_WLAST (0xF053 / 0xF055) : lecture par mots de 16 bits, la lecture de SD_WORD relance la suivante
@@ -201,6 +201,8 @@ EXT_BASE, EXT_WORDS = 0x9000, 0x1000        # extension du moniteur (rapport 08 
 
 FRAME_CYCLES = 800 * 525           # une image (balayage complet) : 420 000 cycles = 1/60 s
 VFRAME_FIRST = 800 * 480           # VID_FRAME passe à 1 à la fin de la ligne 479
+FB_BANK0 = 504                     # image 4 bits par pixel en SDRAM : image 0 = banques 504-505, image 1 = banques 506-507 (rapport 12)
+FB_LINE0 = 800 * 94                # début de la récupération de la ligne 0 de l'image 4 bits (le choix de FB_SHOW compte à partir de là)
 AUD_PERIOD = 1600                  # 25,2 MHz / 1 600 = 15 750 Hz
 SD_WORD_CYCLES = 68                # SD_WORD : durée d'un échange de 16 bits en vitesse rapide (à recaler sur tb_sdword_ref)
 AUD_FIRST = 8 * 50                 # le 1er échantillon est choisi ~8 périodes de BCLK après le reset
@@ -218,8 +220,9 @@ class IM1:
     def __init__(self, card=None, clk_hz=25200000, sdram_wait=None, sdram_fill=0, sd_timing=False):
         self.mem = [0] * 0x8000
         self.vram = [0] * 0x0C00
-        self.fbx = [0] * 6144      # pages 1 et 2 de l'image 4 bits par pixel (fenêtre 0xE000-0xEBFF, FB_PAGE ; rapport 12)
-        self.fb_page = 0
+        self.fb_bank0 = FB_BANK0   # image 4 bits par pixel (rapport 12) : SDRAM, image 0 = banques FB_BANK0, +1 ; image 1 = +2, +3
+        self.fb_show = 0           # FB_SHOW (0xF015 bit 0) : image demandée
+        self.fb_log = [(0, 0)]     # (cycle d'écriture, valeur) : l'image affichée change au début de l'image suivante
         self.attr = [0] * 384      # attributs de couleur par case 8x8 (0x8C00-0x8D7F, rapport 11) : octet haut = case de gauche
         self.r = [0] * 8
         self.pc = 0
@@ -334,8 +337,6 @@ class IM1:
             return self.sdram_get((self.bank[(a >> 14) & 1] << 13) | (a & 0x1FFF))
         if (a >> 8) == 0xF0:
             return self.io_read(a & 0xFF)
-        if 0xE000 <= a < 0xEC00:                        # fenêtre sur l'image 4 bits (pages 1 et 2)
-            return self.fbx[self.fb_page * 3072 + a - 0xE000]
         return 0
 
     def write(self, a, v):
@@ -356,8 +357,6 @@ class IM1:
             self._sd()[(self.bank[(a >> 14) & 1] << 13) | (a & 0x1FFF)] = v
         elif (a >> 8) == 0xF0:
             self.io_write(a & 0xFF, v)
-        elif 0xE000 <= a < 0xEC00:
-            self.fbx[self.fb_page * 3072 + a - 0xE000] = v
         if a in self.watch:
             self.watch[a](v)
 
@@ -373,7 +372,7 @@ class IM1:
         if r == 0x12:
             return self.gfx_mode | (self.gfx_attr << 1) | (self.gfx_fb4 << 2)
         if r == 0x15:
-            return self.fb_page
+            return (self.fb_shown() << 1) | self.fb_show
         if r == 0x13:
             return self.gfx_colors
         if r == 0x14:
@@ -446,7 +445,8 @@ class IM1:
             self.gfx_attr = (v >> 1) & 1
             self.gfx_fb4 = (v >> 2) & 1
         elif r == 0x15:
-            self.fb_page = v & 1
+            self.fb_show = v & 1
+            self.fb_log.append((self.cycles, self.fb_show))
         elif r == 0x13:
             self.gfx_colors = v & 0xFF
         elif r == 0x70:
@@ -506,13 +506,26 @@ class IM1:
         """Image du mode graphique : liste de 192 lignes de 256 entiers 0/1."""
         return [[(self.vram[y * 16 + x // 16] >> (15 - x % 16)) & 1 for x in range(256)] for y in range(192)]
 
-    def fb4_word(self, w):
-        """Mot n° w (0 … 9215) de l'image 4 bits : page 0 = VRAM, pages 1 et 2 = fbx."""
-        return self.vram[w] if w < 3072 else self.fbx[w - 3072]
+    def fb_shown(self):
+        """Image 4 bits actuellement affichée (FB_SHOW bit 1) : la valeur de FB_SHOW ne compte qu'à partir de la
+        ligne d'écran 94 (début de la récupération de la ligne 0) de l'image SUIVANTE (rapport 12)."""
+        last_start = ((self.cycles - FB_LINE0) // FRAME_CYCLES) * FRAME_CYCLES + FB_LINE0 if self.cycles >= FB_LINE0 else None
+        val = 0
+        if last_start is not None:
+            for c, v in self.fb_log:
+                if c < last_start:
+                    val = v
+        return val
 
-    def screen_colors4(self):
+    def fb4_word(self, w, img=None):
+        """Mot n° w (0 … 9215) de l'image 4 bits n° img (défaut : l'image affichée), lu dans la SDRAM."""
+        if img is None:
+            img = self.fb_shown()
+        return self.sdram_get(((self.fb_bank0 + 2 * img) << 13) + w)
+
+    def screen_colors4(self, img=None):
         """Image 4 bits par pixel (rapport 12) : 144 lignes de 256 indices de palette."""
-        return [[(self.fb4_word(y * 64 + x // 4) >> (12 - 4 * (x % 4))) & 15 for x in range(256)] for y in range(144)]
+        return [[(self.fb4_word(y * 64 + x // 4, img) >> (12 - 4 * (x % 4))) & 15 for x in range(256)] for y in range(144)]
 
     def screen_colors(self):
         """Image du mode graphique en COULEURS (rapport 11) : 192 lignes de 256 indices de palette (0..15).

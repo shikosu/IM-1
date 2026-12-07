@@ -72,7 +72,7 @@ check('banque 1, dernier mot', m.sdram_get(1 * 0x2000 + 0x1FFF), 0x4444)
 check('limite basse : 0x9FFF n\'est pas la SDRAM', m.sdram_get(0x1FFF), 0x2222)   # inchangé par une écriture en 0x9FFF
 m.write(0x9FFF, 0xDEAD); m.write(0xE000, 0xBEEF); m.write(0xEFFF, 0xBEEF)
 check('0x9FFF ne touche pas la SDRAM', m.sdram_get(0x1FFF), 0x2222)
-check('0xEFFF : rien (zone non utilisee ; 0xE000-0xEBFF est la fenetre de l\'image 4 bits depuis le rapport 12)', m.read(0xEFFF), 0)
+check('0xE000 et 0xEFFF : rien (zone libre : l\'image 4 bits est en SDRAM depuis l\'option C, rapport 12)', (m.read(0xE000), m.read(0xEFFF)), (0, 0))
 check('0xE000 : la SDRAM n\'a pas bouge', [m.sdram_get(i) for i in (0, 0x1FFF, 0x2000, 0x3FFF)], [0x1111, 0x2222, 0x3333, 0x4444])
 m.write(0xF061, 0); m.write(0xF060, 0)
 check('BANK0 = BANK1 : meme donnee dans les 2 fenetres', (m.read(0xA000), m.read(0xC000)), (0x1111, 0x1111))
@@ -227,6 +227,26 @@ expected = (words // 8) * (8 * (5 + 6) + 8 * (3 + 6) + 4 * 3) + 64 * 30 + 24 + 3
 check('copie 1 Mo : nombre de cycles exact', cyc, expected)
 mb_s = (words * 2) / (cyc / 25.2e6) / 1e6
 print(f'1 Mo copie en {cyc} cycles ({cyc / 25.2e6 * 1000:.0f} ms a 25,2 MHz, soit {mb_s:.2f} Mo/s) ; emulateur : {dt:.1f} s')
+
+# ---- 7. image 4 bits par pixel en SDRAM (rapport 12) : adresse des images, FB_SHOW pris en compte au debut de l'image suivante ----
+from im1emu import FRAME_CYCLES, FB_LINE0
+m = IM1()
+m.write(0xF060, 504); m.write(0xF061, 505)
+m.write(0xA000 + 5, 0x1234); m.write(0xA000 + 9215, 0x4321)
+check('image 0 : mot 5 et mot 9215 (banques 504-505, vues lineaires de 0xA000 a 0xC3FF)', (m.fb4_word(5, 0), m.fb4_word(9215, 0)), (0x1234, 0x4321))
+m.write(0xF060, 506); m.write(0xF061, 507); m.write(0xA000, 0x7777)
+check('image 1 = banques 506-507', (m.fb4_word(0, 1), m.fb4_word(0, 0)), (0x7777, 0))
+check('FB_SHOW au reset : demandee 0, affichee 0', m.read(0xF015), 0)
+m.cycles = 5 * FRAME_CYCLES + FB_LINE0 + 10      # juste apres le debut de la recuperation de la ligne 0 de l'image courante
+m.write(0xF015, 1)
+check('FB_SHOW = 1 : demandee, mais pas encore affichee', m.read(0xF015), 1)
+m.cycles = 6 * FRAME_CYCLES + FB_LINE0 - 1
+check('juste avant la ligne 94 de l\'image suivante : toujours image 0 (FB_SHOW = 1 demande)', m.read(0xF015), 1)
+m.cycles = 6 * FRAME_CYCLES + FB_LINE0 + 1
+check('apres la ligne 94 de l\'image suivante : image 1 affichee (FB_SHOW = 3)', m.read(0xF015), 3)
+check('screen_colors4() montre l\'image affichee (1)', m.screen_colors4()[0][:4], [7, 7, 7, 7])
+m.write(0xF015, 0)
+check('retour a l\'image 0 : pas avant le debut de l\'image suivante', m.read(0xF015), 2)
 
 print(f'ECHECS : {fails}')
 sys.exit(1 if fails else 0)

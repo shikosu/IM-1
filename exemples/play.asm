@@ -41,7 +41,9 @@
 .equ BUF,     0x0F10          ; ligne tapée au moniteur : « run play.imx nom »
 .equ VARS,    0x0F00          ; curseur d'écran du moniteur
 .equ VRAM,    0x8000
-.equ FBW,     0xE000          ; fenêtre sur les pages 1 et 2 de l'image 4 bits (FB_PAGE = 0xF015, rapport 12)
+.equ IMG,     0xA000          ; image 4 bits par pixel EN SDRAM (rapport 12) : BANK0 = 504, BANK1 = 505 -> 9 216 mots linéaires 0xA000-0xC3FF
+.equ BANKR,   0xF060          ; +0 BANK0, +1 BANK1
+.equ FBBANK,  504             ; 1re banque de l'image 0 (FB_BANK0 du cœur)
 .equ ATTR,    0x8C00          ; 384 mots d'attributs : une paire {fond, encre} par case de 8 × 8 (rapport 11)
 .equ IO,      0xF000          ; +0x00 KBD_STATUS, +0x12 VID_MODE, +0x13 VID_COLORS, +0x14 VID_FRAME
 .equ UART_ST, 0xF040
@@ -234,12 +236,13 @@ cl_a:   SW   R0, 0(R1)
         LW   R1, HASFB(R4)
         TST  R1
         BEQ  cl_nb
-        SW   R0, 0x15(R2)         ; image 4 bits : pages 1 et 2 effacées aussi (FB_PAGE = 0, puis 1)
-        CALL clpg
-        LI   R2, IO
-        ADDI R1, R0, 1
-        SW   R1, 0x15(R2)
-        CALL clpg
+        SW   R0, 0x15(R2)         ; image 4 bits : FB_SHOW = 0 (on dessine sur place, comme pour 1 bit par pixel)
+        LI   R2, BANKR
+        LI   R1, FBBANK
+        SW   R1, 0(R2)            ; BANK0 = 504 ; BANK1 = 505 : l'image est linéaire de IMG à IMG + 9 215
+        ADDI R1, R1, 1
+        SW   R1, 1(R2)
+        CALL clpg                 ; la SDRAM contient n'importe quoi à la mise sous tension : on efface les 9 216 mots
         LI   R2, IO
 cl_nb:  LW   R1, 10(R3)           ; couleurs de l'en-tête (avec la couleur par case ou 4 bits : seulement la bordure)
         SW   R1, 0x13(R2)
@@ -311,13 +314,13 @@ fr_d:   LW   R1, HASATT(R4)
         CALL dvat                 ; couleurs par case d'abord : elles sont en place avant que le balayage n'arrive
         TST  R1
         BNE  done
-fr_b:   CALL dvid                 ; dessine l'image (page 0 si 4 bits par pixel)
+fr_b:   CALL dvid                 ; dessine l'image (page 0 si 4 bits par pixel : les 3 072 premiers mots de l'image en SDRAM)
         TST  R1
         BNE  done
         LW   R1, HASFB(R4)
         TST  R1
         BEQ  fr_x
-        CALL dvp1                 ; image 4 bits : pages 1 et 2
+        CALL dvp1                 ; image 4 bits : pages 1 et 2 (mots 3 072 … 9 215 de l'image en SDRAM)
         TST  R1
         BNE  done
         CALL dvp2
@@ -393,6 +396,10 @@ dn_c:   ADDI R1, R0, 2            ; CS relâché, vitesse rapide, 8 coups d'horl
         LI   R2, AUD
         LLI  R1, 0x80             ; son arrêté, FIFO vidée, ampli éteint
         SW   R1, 0(R2)
+        LI   R2, BANKR            ; fenêtres SDRAM remises comme au reset : BANK0 = 0, BANK1 = 1
+        SW   R0, 0(R2)
+        ADDI R1, R0, 1
+        SW   R1, 1(R2)
         CALL textscr
         LI   R1, NAME             ; bilan : « NOM : n images, r en retard, c coupures du son »
         CALL puts
@@ -451,24 +458,26 @@ e_hex:  J    dn_s
 dvid:   PUSH R7
         LI   R3, VRAM
         LI   R7, VRAM+3073        ; un jeton ne peut pas viser plus loin que le dernier mot (3 072)
-        SW   R7, LIM(R4)
+        LW   R1, HASFB(R4)
+        TST  R1
+        BEQ  dv_v
+        LI   R3, IMG              ; 4 bits par pixel : la page 0 est le début de l'image en SDRAM
+        LI   R7, IMG+3073
+dv_v:   SW   R7, LIM(R4)
         J    dv_tok
-; dvp1 / dvp2 : pages 1 et 2 de l'image 4 bits (fenêtre FBW, FB_PAGE = 0 ou 1), mêmes jetons
+; dvp1 / dvp2 : pages 1 et 2 de l'image 4 bits (mots 3 072 et 6 144 de l'image en SDRAM), mêmes jetons
 dvp1:   PUSH R7
-        LI   R2, IO
-        SW   R0, 0x15(R2)
+        LI   R3, IMG+3072
+        LI   R7, IMG+6145
         J    dp_go
 dvp2:   PUSH R7
-        LI   R2, IO
-        ADDI R1, R0, 1
-        SW   R1, 0x15(R2)
-dp_go:  LI   R3, FBW
-        LI   R7, FBW+3073
-        SW   R7, LIM(R4)
+        LI   R3, IMG+6144
+        LI   R7, IMG+9217
+dp_go:  SW   R7, LIM(R4)
         J    dv_tok
-; clpg : efface la page de la fenêtre FBW (3 072 mots) ; détruit R1, R2
-clpg:   LI   R1, FBW
-        LI   R2, FBW+3072
+; clpg : efface l'image 4 bits en SDRAM (9 216 mots) ; détruit R1, R2
+clpg:   LI   R1, IMG
+        LI   R2, IMG+9216
 cp_lp:  SW   R0, 0(R1)
         ADDI R1, R1, 1
         CMP  R1, R2

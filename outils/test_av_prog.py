@@ -259,79 +259,128 @@ c0 = want_at[0] >> 8
 check(cc[0][0] == ((c0 & 15) if (0x5A5A >> 15) & 1 else (c0 >> 4)), 'screen_colors, 1er pixel')
 print(f'couleur par case : {cpu.cycles} cycles ; build/attr_prog.hex écrit')
 
-# ---------------------------------------------------------------- image 4 bits par pixel 256 x 144 (rapport 12)
-FB4 = r"""
-.org 0x0000
-        LI   R5, 0xF000
+# ---------------------------------------------------------------- image 4 bits par pixel 256 x 144, en SDRAM (rapport 12)
+# Le CPU écrit DEUX images de 9 216 mots dans la SDRAM par la fenêtre 1 (0xC000) : image 0 = banques 504-505 (mot w = w XOR 0x5A5A),
+# image 1 = banques 506-507 (w XOR 0x1357) ; il passe en VID_MODE = 5 ; il martèle la SDRAM (fenêtre 0, banque 100 : écriture puis
+# relecture, 3 images d'écran de suite : le contrôleur est partagé avec la vidéo) ; il demande l'image 1 (FB_SHOW = 1) et attend que
+# FB_SHOW indique « affichée » (bit 1) ; il martèle encore 2 images ; HALT.
+def fb4_prog():
+    def wrimg(n, bank, key):
+        return f"""
+        LI   R1, {bank}
+        SW   R1, 1(R4)           ; BANK1 = {bank}
+        LI   R2, 0xC000
+        MOV  R3, R0
+        LI   R6, 8192
+        LI   R7, {key}
+w{n}a:  XOR  R1, R3, R7
+        SW   R1, 0(R2)
+        ADDI R2, R2, 1
+        ADDI R3, R3, 1
+        CMP  R3, R6
+        BNE  w{n}a
+        LI   R1, {bank + 1}
+        SW   R1, 1(R4)           ; BANK1 = {bank + 1} : les 1 024 derniers mots
+        LI   R2, 0xC000
+        LI   R6, 9216
+w{n}b:  XOR  R1, R3, R7
+        SW   R1, 0(R2)
+        ADDI R2, R2, 1
+        ADDI R3, R3, 1
+        CMP  R3, R6
+        BNE  w{n}b
+"""
+    def ham(n, nfr):
+        return f"""
+        LI   R4, 0xF060
+        LLI  R1, 100
+        SW   R1, 0(R4)           ; BANK0 = 100
+        LW   R1, 0x14(R5)        ; VID_FRAME
+        ADDI R1, R1, {nfr}
+        LI   R2, 0x0F87
+        SW   R1, 0(R2)           ; objectif : {nfr} images d'ecran plus tard
+        MOV  R3, R0
+        MOV  R7, R0
+h{n}:   LI   R2, 0xA000
+        ADD  R2, R2, R3
+        XOR  R1, R3, R7
+        SW   R1, 0(R2)           ; ecriture (la valeur change a chaque tour : une ecriture perdue se verrait)
+        LW   R4, 0(R2)           ; relecture
+        CMP  R4, R1
+        BEQ  h{n}k
+        ADDI R6, R6, 1           ; erreur
+h{n}k:  ADDI R3, R3, 1
+        LI   R1, 256
+        CMP  R3, R1
+        BNE  h{n}c
+        MOV  R3, R0
+        LI   R1, 0xFFFF
+        XOR  R7, R7, R1
+h{n}c:  LW   R1, 0x14(R5)
+        LI   R2, 0x0F87
+        LW   R2, 0(R2)
+        CMP  R1, R2
+        BNE  h{n}
+"""
+    return ".org 0x0000\n        LI   R5, 0xF000\n        LI   R4, 0xF060\n        MOV  R6, R0\n" + wrimg(0, 504, '0x5A5A') + wrimg(1, 506, '0x1357') + r"""
         LLI  R1, 5
         SW   R1, 0x12(R5)        ; VID_MODE = 5 : graphique + 4 bits par pixel
-        LI   R2, 0x8000          ; page 0 : mot k = k XOR 0x5A5A
-        MOV  R3, R0
-        LI   R6, 3072
-        LI   R7, 0x5A5A
-f0:     XOR  R1, R3, R7
+        SW   R0, 0x15(R5)        ; FB_SHOW = 0
+        MOV  R6, R0              ; compteur d'erreurs du martelage
+        LI   R4, 0xF060
+        LI   R1, 505
+        SW   R1, 1(R4)
+        LI   R1, 0xC005
+        LW   R1, 0(R1)           ; image 0, mot 8197
+        LI   R2, 0x0F81
         SW   R1, 0(R2)
-        ADDI R2, R2, 1
-        ADDI R3, R3, 1
-        CMP  R3, R6
-        BNE  f0
-        SW   R0, 0x15(R5)        ; FB_PAGE = 0 : page 1 de l'image, mot k = k XOR 0x1357
-        LI   R2, 0xE000
-        MOV  R3, R0
-        LI   R7, 0x1357
-f1:     XOR  R1, R3, R7
+        LI   R1, 507
+        SW   R1, 1(R4)
+        LI   R1, 0xC3FF
+        LW   R1, 0(R1)           ; image 1, mot 9215
+        LI   R2, 0x0F82
         SW   R1, 0(R2)
-        ADDI R2, R2, 1
-        ADDI R3, R3, 1
-        CMP  R3, R6
-        BNE  f1
-        LLI  R1, 1
-        SW   R1, 0x15(R5)        ; FB_PAGE = 1 : page 2, mot k = k XOR 0x2468
-        LI   R2, 0xE000
-        MOV  R3, R0
-        LI   R7, 0x2468
-f2:     XOR  R1, R3, R7
-        SW   R1, 0(R2)
-        ADDI R2, R2, 1
-        ADDI R3, R3, 1
-        CMP  R3, R6
-        BNE  f2
-        LI   R2, 0x0F80
         LW   R1, 0x12(R5)
+        LI   R2, 0x0F80
         SW   R1, 0(R2)           ; 0x0F80 : VID_MODE relu
+""" + ham(0, 3) + r"""
         LW   R1, 0x15(R5)
-        SW   R1, 1(R2)           ; 0x0F81 : FB_PAGE relu (1)
-        LI   R1, 0xE005
-        LW   R1, 0(R1)
-        SW   R1, 2(R2)           ; 0x0F82 : page 2, mot 5
-        SW   R0, 0x15(R5)
-        LI   R1, 0xEBFF
-        LW   R1, 0(R1)
-        SW   R1, 3(R2)           ; 0x0F83 : page 1, dernier mot (3071)
-        LI   R1, 0x8000
-        LW   R1, 0(R1)
-        SW   R1, 4(R2)           ; 0x0F84 : page 0, mot 0
+        LI   R2, 0x0F83
+        SW   R1, 0(R2)           ; 0x0F83 : FB_SHOW avant la bascule
+        LLI  R1, 1
+        SW   R1, 0x15(R5)        ; FB_SHOW = 1
+flp:    LW   R1, 0x15(R5)
+        LLI  R2, 3
+        CMP  R1, R2
+        BNE  flp                 ; attend « demandee ET affichee »
+        LI   R2, 0x0F84
+        SW   R1, 0(R2)           ; 0x0F84 : 3
+""" + ham(1, 2) + r"""
+        LI   R2, 0x0F85
+        SW   R6, 0(R2)           ; 0x0F85 : erreurs du martelage
         HALT
 """
-asm4 = Asm(FB4)
+asm4 = Asm(fb4_prog())
 mem4 = asm4.assemble()
 with open('build/fb4_prog.hex', 'w') as f:
-    f.write(asm4.hexfile('test_av_prog.py : image 4 bits par pixel'))
+    f.write(asm4.hexfile('test_av_prog.py : image 4 bits par pixel en SDRAM'))
 cpu = IM1()
 for a, w in mem4.items():
     cpu.mem[a] = w
 try:
-    while cpu.cycles < 5_000_000:
+    while cpu.cycles < 8_000_000:
         cpu.step()
 except Halt:
     pass
 m = cpu.mem
-check(m[0x0F80] == 5 and m[0x0F81] == 1, f'VID_MODE / FB_PAGE relus {m[0x0F80]:04X} {m[0x0F81]:04X}')
-check(m[0x0F82] == 5 ^ 0x2468 and m[0x0F83] == 3071 ^ 0x1357 and m[0x0F84] == 0x5A5A, 'relecture des 3 pages')
-check(all(cpu.fb4_word(w) == (w ^ (0x5A5A if w < 3072 else 0x1357 if w < 6144 else 0x2468)) % 65536 if w < 3072 else True for w in range(3072)), 'page 0')
-check(all(cpu.fb4_word(3072 + k) == k ^ 0x1357 for k in range(3072)), 'page 1')
-check(all(cpu.fb4_word(6144 + k) == k ^ 0x2468 for k in range(3072)), 'page 2')
-c4 = cpu.screen_colors4()
-check(c4[0][:4] == [(0x5A5A >> 12) & 15, (0x5A5A >> 8) & 15, (0x5A5A >> 4) & 15, 0x5A5A & 15], 'screen_colors4, 1er mot')
-print(f'image 4 bits : {cpu.cycles} cycles ; build/fb4_prog.hex écrit')
+check(m[0x0F80] == 5, f'VID_MODE relu {m[0x0F80]:04X}')
+check(m[0x0F81] == 8197 ^ 0x5A5A and m[0x0F82] == 9215 ^ 0x1357, 'relecture des 2 images par la fenetre 1')
+check(m[0x0F83] == 0 and m[0x0F84] == 3, f'FB_SHOW : avant {m[0x0F83]}, apres la bascule {m[0x0F84]}')
+check(m[0x0F85] == 0, f'martelage de la SDRAM : {m[0x0F85]} erreur(s)')
+check(all(cpu.fb4_word(w, 0) == (w ^ 0x5A5A) for w in range(9216)), 'image 0 en SDRAM')
+check(all(cpu.fb4_word(w, 1) == (w ^ 0x1357) for w in range(9216)), 'image 1 en SDRAM')
+check(cpu.fb_shown() == 1, 'image affichee a la fin = 1')
+c4 = cpu.screen_colors4(0)
+check(c4[0][:4] == [(0x5A5A >> 12) & 15, (0x5A5A >> 8) & 15, (0x5A5A >> 4) & 15, 0x5A5A & 15], 'screen_colors4, 1er mot de l\'image 0')
+print(f'image 4 bits en SDRAM : {cpu.cycles} cycles ; build/fb4_prog.hex écrit')
 print(f'ECHECS : {fails}')

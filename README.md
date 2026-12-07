@@ -31,7 +31,7 @@ Un IM-1 **complet et testé**, pour comparer avec ta version quand tu l'auras é
 | `outils/mkimx.py` | Fabrique un `.IMX` à partir d'un `.asm` ; `exemples/vi.asm` = l'éditeur, `exemples/VI.IMX` = déjà construit |
 | `outils/test_muldiv_emu.py`, `outils/test_sdram_emu.py`, `outils/test_asm_include.py` | `MUL`/`DIV` (assembleur, émulateur, Python, et vecteurs relus par le banc Verilog), SDRAM de l'émulateur (fenêtres de banques, extension `0x9000`, copie de 1 Mo), directive `.include` |
 | `exemples/sdram_test.asm`, `outils/gen_sdram_test.py`, `outils/test_sdram_prog_emu.py` | **Test de la SDRAM sur la carte** (8 Mo, 512 banques) : `python3 outils/im1send.py exemples/sdram_test.asm -p /dev/cu.usbserial-…1` (fermer `screen` avant), compter environ 20 s, attendre `RESULTAT : OK` |
-| `archive/im1_ref_avant_C_M5.v` | `im1_ref.v` version **option A** (sans l'image 4 bits, 40/46 BSRAM) + SDRAM : c'est la base à mettre dans Gowin (identique à `FPGA/im1/src/im1_ref.v`) |
+| `archive/im1_ref_avant_C_M5.v` | `im1_ref.v` version **option A** (sans l'image 4 bits, 40/46 BSRAM) + SDRAM : version de **repli**, identique à ce qui est dans Gowin (`FPGA/im1/src/im1_ref.v`) jusqu'au 7 décembre. Depuis, `im1_ref.v` (maître) contient l'**option C refaite en SDRAM** (rapport 12, version 2, ≈ 41/46 BSRAM) : à essayer dans Gowin |
 | `exemples/fs_diag15.asm` (et `fs_diag.asm` … `fs_diag17.asm`) | **Diagnostic de la RAM sur la carte** (rapport 08, M5) : `fs_diag15` balaie des paires d'adresses voisines et doit afficher **`n=0000`** à chaque passe. À relancer après **chaque synthèse** (voir « Dépannage sur la carte »). Les autres sont les étapes de la recherche du défaut d'« écriture fantôme » |
 | `outils/im1verify.py` | Compare la RAM de l'IM-1 à un `.IMX` (ou `.asm`), mot par mot, avec la commande `D` du moniteur : sert à voir si `run X.imx` a chargé **tout** le programme depuis la carte. Ne modifie rien |
 | `outils/im1_mbr_repair.py` | Reconstruit le secteur 0 (table de partitions) d'une carte dont il a été écrasé ; **lit seulement** et écrit un fichier `mbr_nouveau.bin` que tu écris toi-même avec `dd` (voir « Dépannage sur la carte ») |
@@ -350,7 +350,7 @@ Bad Apple (3 min 39, 30 img/s) donne un `.IMV` de 14,4 Mo. Options : `--debut 30
 
 **16 couleurs** (rapport 11) : `python3 outils/mkimv.py video.mp4 FILM.IMV --couleur-case` donne 2 couleurs par case de 8 × 8 pixels (mémoire d'attributs `0x8C00`–`0x8D7F`, `VID_MODE` bit 1). Il faut resynthétiser `im1_ref.v` et recopier `PLAY.IMX`. Tests : `tb_gfx_attr_ref`, `tb_core_attr_ref`, `outils/test_play_emu.py`.
 
-**16 couleurs par pixel** (rapport 12) : `python3 outils/mkimv.py video.mp4 FILM.IMV --couleur-pixel` : image 256 × 144, 4 bits par pixel (`VID_MODE` bit 2, fenêtre `0xE000`, `FB_PAGE` `0xF015`). 6 blocs BSRAM de plus (46/46). Tests : `tb_gfx_fb4_ref`, `tb_core_fb4_ref`.
+**16 couleurs par pixel** (rapport 12, version 2 du 7 décembre) : `python3 outils/mkimv.py video.mp4 FILM.IMV --couleur-pixel` : image 256 × 144, 4 bits par pixel **en SDRAM** (`VID_MODE` bit 2 ; banques 504–507 ; `FB_SHOW` `0xF015` choisit entre 2 images sans déchirure). 1 seul bloc BSRAM de plus (≈ 41/46), environ 20 % du temps de la SDRAM ; le CPU perd moins d'un cycle en moyenne par accès SDRAM. Il faut resynthétiser `im1_ref.v` et recopier `PLAY.IMX`. Tests : `tb_gfx_fb4_ref`, `tb_core_fb4_ref` (`tb_fb4_sys.v`, ≈ 4 min), `outils/test_play_emu.py`.
 
 Test : `python3 outils/test_play_emu.py` (vidéo de synthèse, ≈ 1 min) ou `python3 outils/test_play_emu.py BADAPPLE.IMV` (le film entier, ≈ 6 min).
 
