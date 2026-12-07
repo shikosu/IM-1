@@ -16,3 +16,6 @@ archive/1st_part/impl/temp/
 # Sorties des tests et caches Python
 build/
 __pycache__/
+
+# Contrôleur SDRAM : sorties Gowin
+sdram/impl/
