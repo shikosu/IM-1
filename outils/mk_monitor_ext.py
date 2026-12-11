@@ -26,7 +26,19 @@ for name, val in mon.labels.items():
     (mlabels if name in code_labels else equs)[name] = val
 
 ext = open('outils/monitor_ext.asm', encoding='utf-8').read()
-own = set(re.findall(r'^([A-Za-z_]\w*):', ext, flags=re.M)) | set(re.findall(r'^\.equ\s+(\w+)', ext, flags=re.M | re.I))
+import gif_ext
+if os.environ.get('IM1_GIF_ROM'):
+    # lecteur de GIF DANS la ROM (2414 mots au total : dépasse 2048, la ROM passe de 4 à 8 BSRAM : NE TIENT PAS dans la carte, rapport 14 §5)
+    gif = gif_ext.corps()
+    gif_cmd = 'x_gif:  CALL GX_start\n        J    x_main\n'
+else:
+    # commande GIF = « run gif.imx » : R4 pointe sur le nom du programme, on saute dans cmd_run du moniteur
+    gif = ''
+    gif_cmd = ('x_gif:  LI   R4, x_gif_n\n        LI   R3, M_cmd_run\n        JALR R0, R3, 0\n'
+               'x_gif_n: .string " gif.imx"\n')
+ext += gif_cmd
+_t = ext + gif
+own = set(re.findall(r'^([A-Za-z_]\w*):', _t, flags=re.M)) | set(re.findall(r'^\.equ\s+(\w+)', _t, flags=re.M | re.I))
 clash = sorted(n for n in own if n in equs or n in mlabels or ('M_' + n) in own)
 clash = [n for n in clash if n in equs or n in mlabels]
 if clash:
@@ -48,7 +60,7 @@ head = ['; =====================================================================
         '; Partie 1 : constantes et adresses du moniteur (monitor_uart.asm)',
         '; =============================================================================']
 for n, v in sorted(equs.items(), key=lambda kv: kv[0]):
-    if n in ('EXT_API', 'EXT_BK', 'EXT_MT'):
+    if n in ('EXT_API', 'EXT_BK', 'EXT_MT', 'EXT_GIF'):
         continue
     head.append(f'.equ {n}, 0x{v:04X}')
 for n, v in sorted(mlabels.items(), key=lambda kv: kv[1]):
@@ -56,7 +68,8 @@ for n, v in sorted(mlabels.items(), key=lambda kv: kv[1]):
 tail = ['', '; ---- relais vers le moniteur (R3 est libre : les routines appelées reçoivent leurs arguments dans R1, R2) ----']
 for n in used:
     tail += [f'rl_{n}: LI   R3, M_{n}', '        JALR R0, R3, 0']
-full = '\n'.join(head) + '\n; Partie 2 : outils/monitor_ext.asm\n' + ext + '\n'.join(tail) + '\n'
+full = ('\n'.join(head) + '\n; Partie 2 : outils/monitor_ext.asm\n' + ext + '\n'.join(tail) + '\n'
+        + asmpp.expand(gif))   # le lecteur de GIF après les relais (les CALL rl_… de l'extension doivent rester à ±2047 mots)
 open('monitor_ext_full.asm', 'w', encoding='utf-8').write(full)
 
 a = Asm(full, os.getcwd())

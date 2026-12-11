@@ -82,6 +82,7 @@
 .equ EXT_API,  0x9000         ; table d'entrée : API fichiers, opérations 6 et plus (appel par JALR R7)
 .equ EXT_BK,   0x9001         ; commande BK  (saut sans lien, R4 = reste de la ligne, retour par main)
 .equ EXT_MT,   0x9002         ; commande MT
+.equ EXT_GIF,  0x9003         ; commande GIF (lecteur de GIF animé, rapport 14)
 
 ; =============================================================================
 ;  1. Nombres de 32 bits (2 mots : poids faible, poids fort)
@@ -1823,6 +1824,8 @@ wc_tab: .string "FS"
         .word EXT_BK
         .string "MT"
         .word EXT_MT
+        .string "GIF"
+        .word EXT_GIF
         .word 0
 
 ; ---- sauts vers le début du moniteur (trop loin pour un CALL/JAL direct) ----

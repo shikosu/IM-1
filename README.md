@@ -38,6 +38,7 @@ Un IM-1 **complet et testé**, pour comparer avec ta version quand tu l'auras é
 | `sdram/` | **jalon M3** : contrôleur SDRAM `im1r_sdram`, modèle de puce, auto-test et projet Gowin de test séparé (`sdt_test.gprj`), `run_sdram_tests.sh` ; voir `sdram/README.md` (validé en simulation et sur la carte) |
 | `outils/test_fs_emu.py`, `outils/test_vi_emu.py`, `outils/test_readline_emu.py` | Tests FAT32, éditeur `vi` et édition de la ligne de commande dans l'émulateur `outils/im1emu.py` (`fsck.fat` et `mtools` vérifient la carte virtuelle) |
 | `outils/mkimv.py` | **Outil Mac : vidéo (.mp4…) → `.IMV`** (256 × 192, 1 bit ou **couleur par case de 8 × 8**, ou 256 × 144 en **16 couleurs par pixel** avec palette programmable et double tampon, son 15 750 Hz) avec ffmpeg ; `exemples/play.asm` = le lecteur, `exemples/PLAY.IMX` = déjà construit (voir « Vidéo et son ») |
+| `outils/mkgif.py`, `outils/sdstream.asm`, `exemples/gif.asm` (+ `GIF.IMX`), `outils/test_gif_emu.py` | **GIF animé** (rapport 14) : `mkgif.py` convertit un GIF en `.IMA` (256 × 144, 16 couleurs, palette, durées) ; `gif.asm` charge les images en SDRAM puis les boucle en double tampon ; `sdstream.asm` = lecture SD en flux copiée de `play.asm` ; test dans l'émulateur |
 | `outils/test_av_prog.py`, `outils/test_play_emu.py` | Registres vidéo/son (émulateur + programme pour le banc Verilog), lecteur vidéo en temps réel dans l'émulateur |
 | `outils/sd_fragment.asm` | Le code SD du moniteur (assembleur IM-1), inséré dans `monitor_uart.asm` par le générateur |
 | `outils/` | Scripts qui ont produit les moniteurs (`im1asm.py`, `gen_tables.py`, `mk_monitor_uart.py`) et la police (`mkfont.py`). Facultatifs. |
@@ -355,6 +356,20 @@ Bad Apple (3 min 39, 30 img/s) donne un `.IMV` de 14,4 Mo. Options : `--debut 30
 **Palette programmable et double tampon** (rapport 12, version 3) : `python3 outils/mkimv.py video.mp4 FILM.IMV --couleur-pixel --palette-auto --double-tampon`. `--palette-auto` choisit les 16 couleurs d'après la vidéo (k-moyennes) ; elles vont dans la palette matérielle (`PAL_ADDR` `0xF016`, `PAL_DATA` `0xF017`, `VID_MODE` bit 3). `--double-tampon` dessine chaque image dans l'image SDRAM cachée puis bascule avec `FB_SHOW` : plus de course avec le balayage, budget de 5 500 mots par image au lieu de 2 800 (`--budget`). Les anciens films restent lisibles. Il faut resynthétiser `im1_ref.v` et recopier `PLAY.IMX`. Tests : `tb_gfx_fb4_ref` (étendu), `tb_core_pal_ref`, `outils/test_play_emu.py`.
 
 Test : `python3 outils/test_play_emu.py` (vidéo de synthèse, ≈ 1 min) ou `python3 outils/test_play_emu.py BADAPPLE.IMV` (le film entier, ≈ 6 min).
+
+## GIF animé : `run gif.imx femme.ima` (rapport 14)
+
+Le détail (format `.IMA`, fonctionnement du lecteur, tests, étape suivante) est dans `rapports/14_gif.md`.
+
+**Sur le Mac** :
+
+```bash
+python3 outils/mkgif.py ~/Downloads/FemmeSoule_Standby_C07.gif FEMME.IMA --apercu planche.png --verifier
+```
+
+Options : `--cadrage zoom|entier`, `--marge`, `--reduction`, `--fond R,V,B`. Copie `FEMME.IMA` et `exemples/GIF.IMX` sur la carte FAT32.
+
+**Sur l'IM-1** : `run gif.imx femme.ima`. Les 24 images sont chargées une fois en SDRAM (≈ 0,8 s) puis jouées en boucle, durées du GIF respectées (60 balayages = 1 s par tour). Une touche arrête ; le bilan indique le nombre de tours et d'images en retard (doit être 0). Aucune resynthèse nécessaire. Test : `python3 outils/test_gif_emu.py`. **Pas encore essayé sur la carte.** **Commande `gif nom.ima`** : équivaut à `run gif.imx nom.ima` (relais dans la ROM d'extension `0x9000` ; `GIF.IMX` reste sur la carte). Il faut resynthétiser dans Gowin (les `.hex` ont changé, pas le Verilog). **Ne pas mettre le lecteur dans la ROM** : au-delà de 2 048 mots, la ROM passe de 4 à 8 BSRAM et le placement échoue (rapport 14 §5). `GIF_CMD=1 python3 outils/test_gif_emu.py` teste la commande dans l'émulateur.
 
 ## Envoyer un programme par le câble USB : `outils/im1send.py`
 

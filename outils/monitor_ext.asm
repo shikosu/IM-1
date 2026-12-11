@@ -11,6 +11,7 @@
 ;    0x9000  entrée API : opérations 6 à 10 de l'API fichiers 0x15 (lecture et écriture EN FLUX)
 ;    0x9001  commande BK [a] [b]  : affiche ou change BANK0 / BANK1
 ;    0x9002  commande MT [n] [s]  : test de la SDRAM (n banques, pause de s secondes)
+;    0x9003  commande GIF nom.ima : lecteur de GIF animé (rapport 14), texte généré par outils/gif_ext.py
 ;
 ;  Conventions (comme le moniteur) : arguments R1-R4, résultat R1, R6 = pile, R7 = retour.
 ;  Les routines du moniteur détruisent R1-R3 et gardent R4-R5. Les macros LDV, STV, CP32, ADDK... sont celles d'asmpp.py.
@@ -70,6 +71,11 @@
         J    x_api              ; 0x9000
         J    x_bk               ; 0x9001
         J    x_mt               ; 0x9002
+        JAL  x_gif              ; 0x9003 (JAL : x_gif est à la fin de la ROM, trop loin pour un J ; R7 écrasé sans importance)
+
+; =============================================================================
+;  GIF nom.ima : équivaut à « run gif.imx nom.ima » (le texte de x_gif est ajouté par outils/mk_monitor_ext.py).
+; =============================================================================
 
 ; =============================================================================
 ;  API : R1 = opération (6 à 10). Appelée par JALR R7 depuis fs_api ; R2-R4 = arguments du programme.

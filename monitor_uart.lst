@@ -13,7 +13,7 @@
 4A2E    // 0015 : LI   R5, fs_api         ; 0x0015 : API fichiers (R1 = operation, R5 detruit)
 5A0C    // 0016 :   (suite)
 8140    // 0017 : JALR R0, R5, 0
-4417    // 0018 : readline: LI R2, rl_main        ; 0x0018 : relais vers l'editeur de ligne rl_main (saut sans lien : le RET revient a l'appelant)
+441C    // 0018 : readline: LI R2, rl_main        ; 0x0018 : relais vers l'editeur de ligne rl_main (saut sans lien : le RET revient a l'appelant)
 540D    // 0019 :   (suite)
 8080    // 001A : JALR R0, R2, 0
 81C0    // 001B : RET
@@ -377,12 +377,12 @@
 1203    // 0181 : ADDI R1, R0, 3          ; curseur visible et clignotant
 3280    // 0182 : SW   R1, 0(R2)
 7FBA    // 0183 : CALL cls
-42B9    // 0184 : LI   R1, msg_banner
+42BE    // 0184 : LI   R1, msg_banner
 520D    // 0185 :   (suite)
 7F5E    // 0186 : CALL putsp
 4C00    // 0187 : main:   LI   R6, 0x8000         ; pile remise a neuf (un programme G a pu la deranger)
 5C80    // 0188 :   (suite)
-42C6    // 0189 : LI   R1, msg_prompt
+42CB    // 0189 : LI   R1, msg_prompt
 520D    // 018A :   (suite)
 7F49    // 018B : CALL puts
 7E8B    // 018C : CALL readline
@@ -443,11 +443,11 @@
 0051    // 01C3 : CMP  R1, R2
 6401    // 01C4 : BNE  err
 71B7    // 01C5 : JAL  cmd_i
-42CC    // 01C6 : err:    LI   R1, msg_err        ; commande inconnue ou nombre invalide
+42D1    // 01C6 : err:    LI   R1, msg_err        ; commande inconnue ou nombre invalide
 520D    // 01C7 :   (suite)
 7F0C    // 01C8 : CALL puts
 61BD    // 01C9 : J    main
-42CF    // 01CA : cmd_h:  LI   R1, msg_help
+42D4    // 01CA : cmd_h:  LI   R1, msg_help
 520D    // 01CB :   (suite)
 7F18    // 01CC : CALL putsp
 61B9    // 01CD : J    main
@@ -459,7 +459,7 @@
 65F2    // 01D3 : BNE  err
 0840    // 01D4 : MOV  R4, R1
 7F29    // 01D5 : CALL print_hex16
-42C9    // 01D6 : LI   R1, msg_colon
+42CE    // 01D6 : LI   R1, msg_colon
 520D    // 01D7 :   (suite)
 7EFC    // 01D8 : CALL puts
 2300    // 01D9 : LW   R1, 0(R4)
@@ -509,7 +509,7 @@
 0840    // 0205 : MOV  R4, R1
 0300    // 0206 : e_lp:   MOV  R1, R4
 7EF7    // 0207 : CALL print_hex16
-42C9    // 0208 : LI   R1, msg_colon
+42CE    // 0208 : LI   R1, msg_colon
 520D    // 0209 :   (suite)
 7ECA    // 020A : CALL puts
 7E0C    // 020B : CALL readline
@@ -523,7 +523,7 @@
 3300    // 0213 : SW   R1, 0(R4)
 1901    // 0214 : ADDI R4, R4, 1
 61F0    // 0215 : J    e_lp
-42CC    // 0216 : e_bad:  LI   R1, msg_err
+42D1    // 0216 : e_bad:  LI   R1, msg_err
 520D    // 0217 :   (suite)
 7EBC    // 0218 : CALL puts
 61EC    // 0219 : J    e_lp
@@ -2116,7 +2116,7 @@
 44F9    // 084C : em_pc:  LI   R2, LASTCH   ; em_pc:  STV  R1, LASTCH, R2
 547E    // 084D :   (suite)
 3280    // 084E : SW   R1, 0(R2)
-74B8    // 084F : CALL fp_putc
+74BD    // 084F : CALL fp_putc
 0200    // 0850 : MOV  R1, R0
 2F80    // 0851 : em_ret: POP  R7
 1D81    // 0852 :   (suite)
@@ -2897,7 +2897,7 @@
 1D81    // 0B59 :   (suite)
 4430    // 0B5A : LLI  R2, 0x30
 0250    // 0B5B : ADD  R1, R1, R2
-71AB    // 0B5C : CALL fp_putc
+71B0    // 0B5C : CALL fp_putc
 193F    // 0B5D : ADDI R4, R4, -1
 65F9    // 0B5E : BNE  pd_pr
 2980    // 0B5F : POP  R4
@@ -2909,8 +2909,8 @@
 6404    // 0B65 : BNE  fr_e
 42D7    // 0B66 : LI   R1, msg_ok
 5203    // 0B67 :   (suite)
-71A1    // 0B68 : CALL fp_puts
-71A7    // 0B69 : JAL  fp_main
+71A6    // 0B68 : CALL fp_puts
+71AC    // 0B69 : JAL  fp_main
 0840    // 0B6A : fr_e:   MOV  R4, R1
 4400    // 0B6B : LI   R2, 0x1000
 5410    // 0B6C :   (suite)
@@ -2926,8 +2926,8 @@
 540C    // 0B76 :   (suite)
 0488    // 0B77 : ADD  R2, R2, R1
 22BF    // 0B78 : LW   R1, -1(R2)
-7194    // 0B79 : CALL fp_putsp
-7196    // 0B7A : JAL  fp_main
+7199    // 0B79 : CALL fp_putsp
+719B    // 0B7A : JAL  fp_main
 0300    // 0B7B : fr_unk: MOV  R1, R4             ; code inconnu : affiche comme les erreurs de carte
 784B    // 0B7C : JAL  sd_rep
 44A0    // 0B7D : cmd_fs: LI   R2, FS_OK   ; cmd_fs: STV  R0, FS_OK, R2      ; force un nouveau montage :  OK  ou la raison de l'echec
@@ -2946,11 +2946,11 @@
 54FF    // 0B8A :   (suite)
 0051    // 0B8B : CMP  R1, R2
 65D7    // 0B8C : BNE  fs_rep
-7183    // 0B8D : JAL  fp_main               ; fin du repertoire
+7188    // 0B8D : JAL  fp_main               ; fin du repertoire
 7B60    // 0B8E : ls_ent: CALL de_kind
 0043    // 0B8F : TST  R1
 6401    // 0B90 : BNE  ls_k
-717F    // 0B91 : JAL  fp_main               ; 0 : plus rien apres
+7184    // 0B91 : JAL  fp_main               ; 0 : plus rien apres
 147D    // 0B92 : ls_k:   ADDI R2, R1, -3
 6202    // 0B93 : BEQ  ls_ok
 147C    // 0B94 : ADDI R2, R1, -4
@@ -2962,7 +2962,7 @@
 4420    // 0B9A : LLI  R2, 0x20
 0051    // 0B9B : CMP  R1, R2
 6202    // 0B9C : BEQ  ls_nx
-716A    // 0B9D : CALL fp_putc
+716F    // 0B9D : CALL fp_putc
 1901    // 0B9E : ADDI R4, R4, 1
 1B41    // 0B9F : ls_nx:  ADDI R5, R5, 1
 1408    // 0BA0 : ADDI R2, R0, 8
@@ -2974,7 +2974,7 @@
 0051    // 0BA6 : CMP  R1, R2
 620F    // 0BA7 : BEQ  ls_pad             ; pas d'extension
 422E    // 0BA8 : LLI  R1, 0x2E
-715E    // 0BA9 : CALL fp_putc
+7163    // 0BA9 : CALL fp_putc
 1901    // 0BAA : ADDI R4, R4, 1
 4A08    // 0BAB : LLI  R5, 8
 0340    // 0BAC : ls_e:   MOV  R1, R5
@@ -2982,14 +2982,14 @@
 4420    // 0BAE : LLI  R2, 0x20
 0051    // 0BAF : CMP  R1, R2
 6206    // 0BB0 : BEQ  ls_pad
-7156    // 0BB1 : CALL fp_putc
+715B    // 0BB1 : CALL fp_putc
 1901    // 0BB2 : ADDI R4, R4, 1
 1B41    // 0BB3 : ADDI R5, R5, 1
 140B    // 0BB4 : ADDI R2, R0, 11
 0151    // 0BB5 : CMP  R5, R2
 65F5    // 0BB6 : BNE  ls_e
 4220    // 0BB7 : ls_pad: LLI  R1, 0x20
-714F    // 0BB8 : CALL fp_putc
+7154    // 0BB8 : CALL fp_putc
 1901    // 0BB9 : ADDI R4, R4, 1
 440E    // 0BBA : LLI  R2, 14
 0111    // 0BBB : CMP  R4, R2
@@ -3015,9 +3015,9 @@
 6003    // 0BCF : J    ls_cr
 4277    // 0BD0 : ls_dir: LI   R1, msg_dir
 520C    // 0BD1 :   (suite)
-713B    // 0BD2 : CALL fp_putsp
+7140    // 0BD2 : CALL fp_putsp
 420D    // 0BD3 : ls_cr:  LLI  R1, 13
-7133    // 0BD4 : CALL fp_putc
+7138    // 0BD4 : CALL fp_putc
 61B0    // 0BD5 : J    ls_lp
 1DBF    // 0BD6 : PUSH R7
 3F80    // 0BD7 :   (suite)
@@ -3064,13 +3064,13 @@
 0051    // 0C00 : CMP  R1, R2
 6202    // 0C01 : BEQ  ct_e               ; deja a la ligne
 420D    // 0C02 : LLI  R1, 13
-7104    // 0C03 : CALL fp_putc
-710C    // 0C04 : ct_e:   JAL  fp_main
+7109    // 0C03 : CALL fp_putc
+7111    // 0C04 : ct_e:   JAL  fp_main
 7F5E    // 0C05 : fs_rl:  JAL  fs_rep
-42CC    // 0C06 : ld_err: LI   R1, msg_err
+42D1    // 0C06 : ld_err: LI   R1, msg_err
 520D    // 0C07 :   (suite)
-7101    // 0C08 : CALL fp_puts
-7107    // 0C09 : JAL  fp_main
+7106    // 0C08 : CALL fp_puts
+710C    // 0C09 : JAL  fp_main
 0300    // 0C0A : cmd_rm: MOV  R1, R4
 7B22    // 0C0B : CALL fs_pname
 0043    // 0C0C : TST  R1
@@ -3106,7 +3106,7 @@
 567E    // 0C2A :   (suite)
 26C0    // 0C2B : LW   R3, 0(R3)
 8EC0    // 0C2C : JALR R7, R3, 0
-70E3    // 0C2D : JAL  fp_main
+70E8    // 0C2D : JAL  fp_main
 1DBF    // 0C2E : fs_api: PUSH R7
 3F80    // 0C2F :   (suite)
 0043    // 0C30 : TST  R1
@@ -3324,403 +3324,408 @@
 0054    // 0D04 :   (suite)
 0000    // 0D05 :   (suite)
 9002    // 0D06 : .word EXT_MT
-0000    // 0D07 : .word 0
-4410    // 0D08 : fp_putc: LLI R2, 0x10           ; table de saut : putc
-8080    // 0D09 : JALR R0, R2, 0
-4412    // 0D0A : fp_puts: LLI R2, 0x12
-8080    // 0D0B : JALR R0, R2, 0
-4411    // 0D0C : fp_getc: LLI R2, 0x11           ; table de saut : getc
-8080    // 0D0D : JALR R0, R2, 0
-44E5    // 0D0E : fp_putsp: LI  R2, putsp
-5400    // 0D0F :   (suite)
+0047    // 0D07 : .string "GIF"
+0049    // 0D08 :   (suite)
+0046    // 0D09 :   (suite)
+0000    // 0D0A :   (suite)
+9003    // 0D0B : .word EXT_GIF
+0000    // 0D0C : .word 0
+4410    // 0D0D : fp_putc: LLI R2, 0x10           ; table de saut : putc
+8080    // 0D0E : JALR R0, R2, 0
+4412    // 0D0F : fp_puts: LLI R2, 0x12
 8080    // 0D10 : JALR R0, R2, 0
-4487    // 0D11 : fp_main: LI   R2, main
-5401    // 0D12 :   (suite)
-8080    // 0D13 : JALR R0, R2, 0
-4451    // 0D14 : fp_parse: LI  R2, parse_hex
-5401    // 0D15 :   (suite)
-8080    // 0D16 : JALR R0, R2, 0
-1DBF    // 0D17 : PUSH R7
-3F80    // 0D18 :   (suite)
-1DBF    // 0D19 : PUSH R4
-3980    // 0D1A :   (suite)
-1DBF    // 0D1B : PUSH R5
-3B80    // 0D1C :   (suite)
-0800    // 0D1D : MOV  R4, R0             ; longueur
-0A00    // 0D1E : MOV  R5, R0             ; position du curseur
-440A    // 0D1F : LI   R2, RLV
-540F    // 0D20 :   (suite)
-3082    // 0D21 : SW   R0, 2(R2)          ; on n'est pas dans l'historique
-7FE9    // 0D22 : rl_lp:  CALL fp_getc
-140D    // 0D23 : rl_dp:  ADDI R2, R0, 13
-0051    // 0D24 : CMP  R1, R2
-625A    // 0D25 : BEQ  rl_end
-1408    // 0D26 : ADDI R2, R0, 8
-0051    // 0D27 : CMP  R1, R2
-6236    // 0D28 : BEQ  rl_bs
-1402    // 0D29 : ADDI R2, R0, 2
-0051    // 0D2A : CMP  R1, R2
-6247    // 0D2B : BEQ  rl_lf
-1406    // 0D2C : ADDI R2, R0, 6
-0051    // 0D2D : CMP  R1, R2
-6246    // 0D2E : BEQ  rl_rt
-4410    // 0D2F : LLI  R2, 16
-0051    // 0D30 : CMP  R1, R2
-624B    // 0D31 : BEQ  rl_up
-140E    // 0D32 : ADDI R2, R0, 14
-0051    // 0D33 : CMP  R1, R2
-6249    // 0D34 : BEQ  rl_dn
-1401    // 0D35 : ADDI R2, R0, 1
-0051    // 0D36 : CMP  R1, R2
-623F    // 0D37 : BEQ  rl_hm
-1405    // 0D38 : ADDI R2, R0, 5
-0051    // 0D39 : CMP  R1, R2
-6240    // 0D3A : BEQ  rl_nd
-1404    // 0D3B : ADDI R2, R0, 4
-0051    // 0D3C : CMP  R1, R2
-6225    // 0D3D : BEQ  rl_dl
-441B    // 0D3E : LLI  R2, 27
-0051    // 0D3F : CMP  R1, R2
-623E    // 0D40 : BEQ  rl_esc
-4420    // 0D41 : LLI  R2, 0x20
-0051    // 0D42 : CMP  R1, R2
-6BDE    // 0D43 : BLTU rl_lp              ; autres codes de controle ignores
-444F    // 0D44 : LLI  R2, 79
-0111    // 0D45 : CMP  R4, R2
-6DDB    // 0D46 : BGEU rl_lp              ; tampon plein
-1DBF    // 0D47 : PUSH R1                 ; --- insertion du caractere R1 a la position R5
-3380    // 0D48 :   (suite)
-0700    // 0D49 : MOV  R3, R4
-00E9    // 0D4A : rl_i1:  CMP  R3, R5
-6207    // 0D4B : BEQ  rl_i2
-4410    // 0D4C : LI   R2, BUF
-540F    // 0D4D :   (suite)
-0498    // 0D4E : ADD  R2, R2, R3
-22BF    // 0D4F : LW   R1, -1(R2)
-3280    // 0D50 : SW   R1, 0(R2)
-16FF    // 0D51 : ADDI R3, R3, -1
-61F7    // 0D52 : J    rl_i1
-2380    // 0D53 : rl_i2:  POP  R1
-1D81    // 0D54 :   (suite)
-4410    // 0D55 : LI   R2, BUF
-540F    // 0D56 :   (suite)
-04A8    // 0D57 : ADD  R2, R2, R5
-3280    // 0D58 : SW   R1, 0(R2)
-1901    // 0D59 : ADDI R4, R4, 1
-1B41    // 0D5A : ADDI R5, R5, 1
-7FAC    // 0D5B : CALL fp_putc               ; echo du caractere
-0200    // 0D5C : MOV  R1, R0
-7039    // 0D5D : CALL rl_tl              ; reecrit la suite de la ligne (rien si on est en bout de ligne)
-61C3    // 0D5E : J    rl_lp
-0143    // 0D5F : rl_bs:  TST  R5                 ; retour arriere : recule d'une case puis supprime
-63C1    // 0D60 : BEQ  rl_lp
-701F    // 0D61 : CALL rl_l1
-6002    // 0D62 : J    rl_del
-0161    // 0D63 : rl_dl:  CMP  R5, R4             ; Suppr : supprime le caractere sous le curseur
-6DBD    // 0D64 : BGEU rl_lp
-0740    // 0D65 : rl_del: MOV  R3, R5
-193F    // 0D66 : ADDI R4, R4, -1
-00E1    // 0D67 : rl_d1:  CMP  R3, R4
-6C07    // 0D68 : BGEU rl_d2
-4410    // 0D69 : LI   R2, BUF
-540F    // 0D6A :   (suite)
-0498    // 0D6B : ADD  R2, R2, R3
-2281    // 0D6C : LW   R1, 1(R2)
-3280    // 0D6D : SW   R1, 0(R2)
-16C1    // 0D6E : ADDI R3, R3, 1
-61F7    // 0D6F : J    rl_d1
-1201    // 0D70 : rl_d2:  ADDI R1, R0, 1         ; reecrit la suite, plus un espace pour effacer le dernier caractere
-7025    // 0D71 : CALL rl_tl
-61AF    // 0D72 : J    rl_lp
-700D    // 0D73 : rl_lf:  CALL rl_l1
-61AD    // 0D74 : J    rl_lp
-7010    // 0D75 : rl_rt:  CALL rl_r1
-61AB    // 0D76 : J    rl_lp
-0143    // 0D77 : rl_hm:  TST  R5
-63A9    // 0D78 : BEQ  rl_lp
-7007    // 0D79 : CALL rl_l1
-61FC    // 0D7A : J    rl_hm
-7012    // 0D7B : rl_nd:  CALL rl_ed
-61A5    // 0D7C : J    rl_lp
-71F5    // 0D7D : rl_up:  JAL  rl_up2             ; historique et sequences ESC : PARTIE 2 (trop loin pour un Bcc)
-71FC    // 0D7E : rl_dn:  JAL  rl_dn2
-7226    // 0D7F : rl_esc: JAL  rl_esc2
-71E0    // 0D80 : rl_end: JAL  rl_end2            ; validation de la ligne : PARTIE 2
-0143    // 0D81 : rl_l1:  TST  R5
-6213    // 0D82 : BEQ  rl_ret
-1B7F    // 0D83 : ADDI R5, R5, -1
-4202    // 0D84 : LLI  R1, 2
-6182    // 0D85 : J    fp_putc
-0161    // 0D86 : rl_r1:  CMP  R5, R4
-6C0E    // 0D87 : BGEU rl_ret
-4410    // 0D88 : LI   R2, BUF
-540F    // 0D89 :   (suite)
-04A8    // 0D8A : ADD  R2, R2, R5
-2280    // 0D8B : LW   R1, 0(R2)
-1B41    // 0D8C : ADDI R5, R5, 1
-617A    // 0D8D : J    fp_putc            ; saut sans lien : retour direct a l'appelant
-1DBF    // 0D8E : rl_ed:  PUSH R7
-3F80    // 0D8F :   (suite)
-0161    // 0D90 : rl_ed1: CMP  R5, R4
-6C02    // 0D91 : BGEU rl_ed2
-7FF3    // 0D92 : CALL rl_r1
-61FC    // 0D93 : J    rl_ed1
-2F80    // 0D94 : rl_ed2: POP  R7
-1D81    // 0D95 :   (suite)
-81C0    // 0D96 : rl_ret: RET
-1DBF    // 0D97 : rl_tl:  PUSH R7
-3F80    // 0D98 :   (suite)
-1DBF    // 0D99 : PUSH R5
-3B80    // 0D9A :   (suite)
-1DBF    // 0D9B : PUSH R1
-3380    // 0D9C :   (suite)
-0161    // 0D9D : rl_t1:  CMP  R5, R4
-6C07    // 0D9E : BGEU rl_t2
-4410    // 0D9F : LI   R2, BUF
-540F    // 0DA0 :   (suite)
-04A8    // 0DA1 : ADD  R2, R2, R5
-2280    // 0DA2 : LW   R1, 0(R2)
-1B41    // 0DA3 : ADDI R5, R5, 1
-7F63    // 0DA4 : CALL fp_putc
-61F7    // 0DA5 : J    rl_t1
-2380    // 0DA6 : rl_t2:  POP  R1
-1D81    // 0DA7 :   (suite)
-0043    // 0DA8 : TST  R1
-6203    // 0DA9 : BEQ  rl_t3
-4220    // 0DAA : LLI  R1, 32
-7F5C    // 0DAB : CALL fp_putc
-1B41    // 0DAC : ADDI R5, R5, 1
-2580    // 0DAD : rl_t3:  LW   R2, 0(R6)          ; position d'origine
-0151    // 0DAE : CMP  R5, R2
-6204    // 0DAF : BEQ  rl_t4
-1B7F    // 0DB0 : ADDI R5, R5, -1
-4202    // 0DB1 : LLI  R1, 2
-7F55    // 0DB2 : CALL fp_putc
-61F9    // 0DB3 : J    rl_t3
-2B80    // 0DB4 : rl_t4:  POP  R5
-1D81    // 0DB5 :   (suite)
-2F80    // 0DB6 : POP  R7
-1D81    // 0DB7 :   (suite)
-81C0    // 0DB8 : RET
-494D    // 0DB9 : .word 0x494D, 0x2D31, 0x204D, 0x6F6E, 0x6974, 0x6575, 0x7220, 0x7630
-2D31    // 0DBA :   (suite)
-204D    // 0DBB :   (suite)
-6F6E    // 0DBC :   (suite)
-6974    // 0DBD :   (suite)
-6575    // 0DBE :   (suite)
-7220    // 0DBF :   (suite)
-7630    // 0DC0 :   (suite)
-2E32    // 0DC1 : .word 0x2E32, 0x2046, 0x4154, 0x3332, 0x0D00
-2046    // 0DC2 :   (suite)
-4154    // 0DC3 :   (suite)
-3332    // 0DC4 :   (suite)
-0D00    // 0DC5 :   (suite)
-003E    // 0DC6 : msg_prompt: .string "> "
-0020    // 0DC7 :   (suite)
-0000    // 0DC8 :   (suite)
-003A    // 0DC9 : msg_colon:  .string ": "
-0020    // 0DCA :   (suite)
-0000    // 0DCB :   (suite)
-003F    // 0DCC : msg_err:    .string "?\r"
-000D    // 0DCD :   (suite)
-0000    // 0DCE :   (suite)
-5220    // 0DCF : .word 0x5220, 0x6120, 0x2020, 0x2020, 0x2020, 0x206C, 0x6972, 0x6520
-6120    // 0DD0 :   (suite)
-2020    // 0DD1 :   (suite)
-2020    // 0DD2 :   (suite)
-2020    // 0DD3 :   (suite)
-206C    // 0DD4 :   (suite)
-6972    // 0DD5 :   (suite)
-6520    // 0DD6 :   (suite)
-756E    // 0DD7 : .word 0x756E, 0x206D, 0x6F74, 0x0D57, 0x2061, 0x2076, 0x2020, 0x2020
-206D    // 0DD8 :   (suite)
-6F74    // 0DD9 :   (suite)
-0D57    // 0DDA :   (suite)
-2061    // 0DDB :   (suite)
-2076    // 0DDC :   (suite)
-2020    // 0DDD :   (suite)
-2020    // 0DDE :   (suite)
-2020    // 0DDF : .word 0x2020, 0xE963, 0x7269, 0x7265, 0x2075, 0x6E20, 0x6D6F, 0x740D
-E963    // 0DE0 :   (suite)
-7269    // 0DE1 :   (suite)
-7265    // 0DE2 :   (suite)
-2075    // 0DE3 :   (suite)
-6E20    // 0DE4 :   (suite)
-6D6F    // 0DE5 :   (suite)
-740D    // 0DE6 :   (suite)
-4420    // 0DE7 : .word 0x4420, 0x6120, 0x2020, 0x2020, 0x2020, 0x2036, 0x3420, 0x6D6F
-6120    // 0DE8 :   (suite)
-2020    // 0DE9 :   (suite)
-2020    // 0DEA :   (suite)
-2020    // 0DEB :   (suite)
-2036    // 0DEC :   (suite)
-3420    // 0DED :   (suite)
-6D6F    // 0DEE :   (suite)
-7473    // 0DEF : .word 0x7473, 0x0D45, 0x2061, 0x2020, 0x2020, 0x2020, 0x2020, 0x7361
-0D45    // 0DF0 :   (suite)
-2061    // 0DF1 :   (suite)
-2020    // 0DF2 :   (suite)
-2020    // 0DF3 :   (suite)
-2020    // 0DF4 :   (suite)
-2020    // 0DF5 :   (suite)
-7361    // 0DF6 :   (suite)
-6973    // 0DF7 : .word 0x6973, 0x6972, 0x2064, 0x6573, 0x206D, 0x6F74, 0x7320, 0x2876
-6972    // 0DF8 :   (suite)
-2064    // 0DF9 :   (suite)
-6573    // 0DFA :   (suite)
-206D    // 0DFB :   (suite)
-6F74    // 0DFC :   (suite)
-7320    // 0DFD :   (suite)
-2876    // 0DFE :   (suite)
-6964    // 0DFF : .word 0x6964, 0x6520, 0x3D20, 0x6669, 0x6E29, 0x0D47, 0x2061, 0x2020
-6520    // 0E00 :   (suite)
-3D20    // 0E01 :   (suite)
-6669    // 0E02 :   (suite)
-6E29    // 0E03 :   (suite)
-0D47    // 0E04 :   (suite)
-2061    // 0E05 :   (suite)
-2020    // 0E06 :   (suite)
-2020    // 0E07 : .word 0x2020, 0x2020, 0x2020, 0x6578, 0xE963, 0x7574, 0x6572, 0x0D43
-2020    // 0E08 :   (suite)
-2020    // 0E09 :   (suite)
-6578    // 0E0A :   (suite)
-E963    // 0E0B :   (suite)
-7574    // 0E0C :   (suite)
-6572    // 0E0D :   (suite)
-0D43    // 0E0E :   (suite)
-2020    // 0E0F : .word 0x2020, 0x2020, 0x2020, 0x2020, 0x2020, 0x6566, 0x6661, 0x6365
-2020    // 0E10 :   (suite)
-2020    // 0E11 :   (suite)
-2020    // 0E12 :   (suite)
-2020    // 0E13 :   (suite)
-6566    // 0E14 :   (suite)
-6661    // 0E15 :   (suite)
-6365    // 0E16 :   (suite)
-7220    // 0E17 : .word 0x7220, 0x6C27, 0xE963, 0x7261, 0x6E0D, 0x4B20, 0x2020, 0x2020
-6C27    // 0E18 :   (suite)
-E963    // 0E19 :   (suite)
-7261    // 0E1A :   (suite)
-6E0D    // 0E1B :   (suite)
-4B20    // 0E1C :   (suite)
-2020    // 0E1D :   (suite)
-2020    // 0E1E :   (suite)
-2020    // 0E1F : .word 0x2020, 0x2020, 0x2063, 0x6F64, 0x6573, 0x2063, 0x6C61, 0x7669
-2020    // 0E20 :   (suite)
-2063    // 0E21 :   (suite)
-6F64    // 0E22 :   (suite)
-6573    // 0E23 :   (suite)
-2063    // 0E24 :   (suite)
-6C61    // 0E25 :   (suite)
-7669    // 0E26 :   (suite)
-6572    // 0E27 : .word 0x6572, 0x0D49, 0x2020, 0x2020, 0x2020, 0x2020, 0x2020, 0x696E
-0D49    // 0E28 :   (suite)
-2020    // 0E29 :   (suite)
-2020    // 0E2A :   (suite)
-2020    // 0E2B :   (suite)
-2020    // 0E2C :   (suite)
-2020    // 0E2D :   (suite)
-696E    // 0E2E :   (suite)
-6974    // 0E2F : .word 0x6974, 0x2053, 0x440D, 0x5320, 0x6E20, 0x6120, 0x5B63, 0x5D20
-2053    // 0E30 :   (suite)
-440D    // 0E31 :   (suite)
-5320    // 0E32 :   (suite)
-6E20    // 0E33 :   (suite)
-6120    // 0E34 :   (suite)
-5B63    // 0E35 :   (suite)
-5D20    // 0E36 :   (suite)
-2073    // 0E37 : .word 0x2073, 0x6175, 0x7665, 0x7220, 0x6320, 0x7365, 0x6374, 0x6575
-6175    // 0E38 :   (suite)
-7665    // 0E39 :   (suite)
-7220    // 0E3A :   (suite)
-6320    // 0E3B :   (suite)
-7365    // 0E3C :   (suite)
-6374    // 0E3D :   (suite)
-6575    // 0E3E :   (suite)
-7273    // 0E3F : .word 0x7273, 0x2062, 0x7275, 0x7473, 0x0D4C, 0x206E, 0x2061, 0x205B
-2062    // 0E40 :   (suite)
-7275    // 0E41 :   (suite)
-7473    // 0E42 :   (suite)
-0D4C    // 0E43 :   (suite)
-206E    // 0E44 :   (suite)
-2061    // 0E45 :   (suite)
-205B    // 0E46 :   (suite)
-635D    // 0E47 : .word 0x635D, 0x2020, 0x6368, 0x6172, 0x6765, 0x7220, 0x6320, 0x7365
-2020    // 0E48 :   (suite)
-6368    // 0E49 :   (suite)
-6172    // 0E4A :   (suite)
-6765    // 0E4B :   (suite)
-7220    // 0E4C :   (suite)
-6320    // 0E4D :   (suite)
-7365    // 0E4E :   (suite)
-6374    // 0E4F : .word 0x6374, 0x6575, 0x7273, 0x2062, 0x7275, 0x7473, 0x0D46, 0x5320
-6575    // 0E50 :   (suite)
-7273    // 0E51 :   (suite)
-2062    // 0E52 :   (suite)
-7275    // 0E53 :   (suite)
-7473    // 0E54 :   (suite)
-0D46    // 0E55 :   (suite)
-5320    // 0E56 :   (suite)
-2020    // 0E57 : .word 0x2020, 0x2020, 0x2020, 0x2020, 0x6D6F, 0x6E74, 0x6572, 0x206C
-2020    // 0E58 :   (suite)
-2020    // 0E59 :   (suite)
-2020    // 0E5A :   (suite)
-6D6F    // 0E5B :   (suite)
-6E74    // 0E5C :   (suite)
-6572    // 0E5D :   (suite)
-206C    // 0E5E :   (suite)
-6120    // 0E5F : .word 0x6120, 0x6361, 0x7274, 0x6520, 0x4641, 0x5433, 0x320D, 0x4C53
-6361    // 0E60 :   (suite)
-7274    // 0E61 :   (suite)
-6520    // 0E62 :   (suite)
-4641    // 0E63 :   (suite)
-5433    // 0E64 :   (suite)
-320D    // 0E65 :   (suite)
-4C53    // 0E66 :   (suite)
-2020    // 0E67 : .word 0x2020, 0x2020, 0x2020, 0x2020, 0x2066, 0x6963, 0x6869, 0x6572
-2020    // 0E68 :   (suite)
-2020    // 0E69 :   (suite)
-2020    // 0E6A :   (suite)
-2066    // 0E6B :   (suite)
-6963    // 0E6C :   (suite)
-6869    // 0E6D :   (suite)
-6572    // 0E6E :   (suite)
-730D    // 0E6F : .word 0x730D, 0x4341, 0x5420, 0x6E6F, 0x6D20, 0x2020, 0x2020, 0x6166
-4341    // 0E70 :   (suite)
-5420    // 0E71 :   (suite)
-6E6F    // 0E72 :   (suite)
-6D20    // 0E73 :   (suite)
-2020    // 0E74 :   (suite)
-2020    // 0E75 :   (suite)
-6166    // 0E76 :   (suite)
-6669    // 0E77 : .word 0x6669, 0x6368, 0x6572, 0x0D52, 0x4D20, 0x6E6F, 0x6D20, 0x2020
-6368    // 0E78 :   (suite)
-6572    // 0E79 :   (suite)
-0D52    // 0E7A :   (suite)
-4D20    // 0E7B :   (suite)
-6E6F    // 0E7C :   (suite)
-6D20    // 0E7D :   (suite)
-2020    // 0E7E :   (suite)
-2020    // 0E7F : .word 0x2020, 0x2073, 0x7570, 0x7072, 0x696D, 0x6572, 0x0D52, 0x554E
-2073    // 0E80 :   (suite)
-7570    // 0E81 :   (suite)
-7072    // 0E82 :   (suite)
-696D    // 0E83 :   (suite)
-6572    // 0E84 :   (suite)
-0D52    // 0E85 :   (suite)
-554E    // 0E86 :   (suite)
-206E    // 0E87 : .word 0x206E, 0x6F6D, 0x205B, 0x785D, 0x206C, 0x616E, 0x6365, 0x7220
-6F6D    // 0E88 :   (suite)
-205B    // 0E89 :   (suite)
-785D    // 0E8A :   (suite)
-206C    // 0E8B :   (suite)
-616E    // 0E8C :   (suite)
-6365    // 0E8D :   (suite)
-7220    // 0E8E :   (suite)
-756E    // 0E8F : .word 0x756E, 0x202E, 0x494D, 0x580D, 0x0000
-202E    // 0E90 :   (suite)
-494D    // 0E91 :   (suite)
-580D    // 0E92 :   (suite)
-0000    // 0E93 :   (suite)
+4411    // 0D11 : fp_getc: LLI R2, 0x11           ; table de saut : getc
+8080    // 0D12 : JALR R0, R2, 0
+44E5    // 0D13 : fp_putsp: LI  R2, putsp
+5400    // 0D14 :   (suite)
+8080    // 0D15 : JALR R0, R2, 0
+4487    // 0D16 : fp_main: LI   R2, main
+5401    // 0D17 :   (suite)
+8080    // 0D18 : JALR R0, R2, 0
+4451    // 0D19 : fp_parse: LI  R2, parse_hex
+5401    // 0D1A :   (suite)
+8080    // 0D1B : JALR R0, R2, 0
+1DBF    // 0D1C : PUSH R7
+3F80    // 0D1D :   (suite)
+1DBF    // 0D1E : PUSH R4
+3980    // 0D1F :   (suite)
+1DBF    // 0D20 : PUSH R5
+3B80    // 0D21 :   (suite)
+0800    // 0D22 : MOV  R4, R0             ; longueur
+0A00    // 0D23 : MOV  R5, R0             ; position du curseur
+440A    // 0D24 : LI   R2, RLV
+540F    // 0D25 :   (suite)
+3082    // 0D26 : SW   R0, 2(R2)          ; on n'est pas dans l'historique
+7FE9    // 0D27 : rl_lp:  CALL fp_getc
+140D    // 0D28 : rl_dp:  ADDI R2, R0, 13
+0051    // 0D29 : CMP  R1, R2
+625A    // 0D2A : BEQ  rl_end
+1408    // 0D2B : ADDI R2, R0, 8
+0051    // 0D2C : CMP  R1, R2
+6236    // 0D2D : BEQ  rl_bs
+1402    // 0D2E : ADDI R2, R0, 2
+0051    // 0D2F : CMP  R1, R2
+6247    // 0D30 : BEQ  rl_lf
+1406    // 0D31 : ADDI R2, R0, 6
+0051    // 0D32 : CMP  R1, R2
+6246    // 0D33 : BEQ  rl_rt
+4410    // 0D34 : LLI  R2, 16
+0051    // 0D35 : CMP  R1, R2
+624B    // 0D36 : BEQ  rl_up
+140E    // 0D37 : ADDI R2, R0, 14
+0051    // 0D38 : CMP  R1, R2
+6249    // 0D39 : BEQ  rl_dn
+1401    // 0D3A : ADDI R2, R0, 1
+0051    // 0D3B : CMP  R1, R2
+623F    // 0D3C : BEQ  rl_hm
+1405    // 0D3D : ADDI R2, R0, 5
+0051    // 0D3E : CMP  R1, R2
+6240    // 0D3F : BEQ  rl_nd
+1404    // 0D40 : ADDI R2, R0, 4
+0051    // 0D41 : CMP  R1, R2
+6225    // 0D42 : BEQ  rl_dl
+441B    // 0D43 : LLI  R2, 27
+0051    // 0D44 : CMP  R1, R2
+623E    // 0D45 : BEQ  rl_esc
+4420    // 0D46 : LLI  R2, 0x20
+0051    // 0D47 : CMP  R1, R2
+6BDE    // 0D48 : BLTU rl_lp              ; autres codes de controle ignores
+444F    // 0D49 : LLI  R2, 79
+0111    // 0D4A : CMP  R4, R2
+6DDB    // 0D4B : BGEU rl_lp              ; tampon plein
+1DBF    // 0D4C : PUSH R1                 ; --- insertion du caractere R1 a la position R5
+3380    // 0D4D :   (suite)
+0700    // 0D4E : MOV  R3, R4
+00E9    // 0D4F : rl_i1:  CMP  R3, R5
+6207    // 0D50 : BEQ  rl_i2
+4410    // 0D51 : LI   R2, BUF
+540F    // 0D52 :   (suite)
+0498    // 0D53 : ADD  R2, R2, R3
+22BF    // 0D54 : LW   R1, -1(R2)
+3280    // 0D55 : SW   R1, 0(R2)
+16FF    // 0D56 : ADDI R3, R3, -1
+61F7    // 0D57 : J    rl_i1
+2380    // 0D58 : rl_i2:  POP  R1
+1D81    // 0D59 :   (suite)
+4410    // 0D5A : LI   R2, BUF
+540F    // 0D5B :   (suite)
+04A8    // 0D5C : ADD  R2, R2, R5
+3280    // 0D5D : SW   R1, 0(R2)
+1901    // 0D5E : ADDI R4, R4, 1
+1B41    // 0D5F : ADDI R5, R5, 1
+7FAC    // 0D60 : CALL fp_putc               ; echo du caractere
+0200    // 0D61 : MOV  R1, R0
+7039    // 0D62 : CALL rl_tl              ; reecrit la suite de la ligne (rien si on est en bout de ligne)
+61C3    // 0D63 : J    rl_lp
+0143    // 0D64 : rl_bs:  TST  R5                 ; retour arriere : recule d'une case puis supprime
+63C1    // 0D65 : BEQ  rl_lp
+701F    // 0D66 : CALL rl_l1
+6002    // 0D67 : J    rl_del
+0161    // 0D68 : rl_dl:  CMP  R5, R4             ; Suppr : supprime le caractere sous le curseur
+6DBD    // 0D69 : BGEU rl_lp
+0740    // 0D6A : rl_del: MOV  R3, R5
+193F    // 0D6B : ADDI R4, R4, -1
+00E1    // 0D6C : rl_d1:  CMP  R3, R4
+6C07    // 0D6D : BGEU rl_d2
+4410    // 0D6E : LI   R2, BUF
+540F    // 0D6F :   (suite)
+0498    // 0D70 : ADD  R2, R2, R3
+2281    // 0D71 : LW   R1, 1(R2)
+3280    // 0D72 : SW   R1, 0(R2)
+16C1    // 0D73 : ADDI R3, R3, 1
+61F7    // 0D74 : J    rl_d1
+1201    // 0D75 : rl_d2:  ADDI R1, R0, 1         ; reecrit la suite, plus un espace pour effacer le dernier caractere
+7025    // 0D76 : CALL rl_tl
+61AF    // 0D77 : J    rl_lp
+700D    // 0D78 : rl_lf:  CALL rl_l1
+61AD    // 0D79 : J    rl_lp
+7010    // 0D7A : rl_rt:  CALL rl_r1
+61AB    // 0D7B : J    rl_lp
+0143    // 0D7C : rl_hm:  TST  R5
+63A9    // 0D7D : BEQ  rl_lp
+7007    // 0D7E : CALL rl_l1
+61FC    // 0D7F : J    rl_hm
+7012    // 0D80 : rl_nd:  CALL rl_ed
+61A5    // 0D81 : J    rl_lp
+71F0    // 0D82 : rl_up:  JAL  rl_up2             ; historique et sequences ESC : PARTIE 2 (trop loin pour un Bcc)
+71F7    // 0D83 : rl_dn:  JAL  rl_dn2
+7221    // 0D84 : rl_esc: JAL  rl_esc2
+71DB    // 0D85 : rl_end: JAL  rl_end2            ; validation de la ligne : PARTIE 2
+0143    // 0D86 : rl_l1:  TST  R5
+6213    // 0D87 : BEQ  rl_ret
+1B7F    // 0D88 : ADDI R5, R5, -1
+4202    // 0D89 : LLI  R1, 2
+6182    // 0D8A : J    fp_putc
+0161    // 0D8B : rl_r1:  CMP  R5, R4
+6C0E    // 0D8C : BGEU rl_ret
+4410    // 0D8D : LI   R2, BUF
+540F    // 0D8E :   (suite)
+04A8    // 0D8F : ADD  R2, R2, R5
+2280    // 0D90 : LW   R1, 0(R2)
+1B41    // 0D91 : ADDI R5, R5, 1
+617A    // 0D92 : J    fp_putc            ; saut sans lien : retour direct a l'appelant
+1DBF    // 0D93 : rl_ed:  PUSH R7
+3F80    // 0D94 :   (suite)
+0161    // 0D95 : rl_ed1: CMP  R5, R4
+6C02    // 0D96 : BGEU rl_ed2
+7FF3    // 0D97 : CALL rl_r1
+61FC    // 0D98 : J    rl_ed1
+2F80    // 0D99 : rl_ed2: POP  R7
+1D81    // 0D9A :   (suite)
+81C0    // 0D9B : rl_ret: RET
+1DBF    // 0D9C : rl_tl:  PUSH R7
+3F80    // 0D9D :   (suite)
+1DBF    // 0D9E : PUSH R5
+3B80    // 0D9F :   (suite)
+1DBF    // 0DA0 : PUSH R1
+3380    // 0DA1 :   (suite)
+0161    // 0DA2 : rl_t1:  CMP  R5, R4
+6C07    // 0DA3 : BGEU rl_t2
+4410    // 0DA4 : LI   R2, BUF
+540F    // 0DA5 :   (suite)
+04A8    // 0DA6 : ADD  R2, R2, R5
+2280    // 0DA7 : LW   R1, 0(R2)
+1B41    // 0DA8 : ADDI R5, R5, 1
+7F63    // 0DA9 : CALL fp_putc
+61F7    // 0DAA : J    rl_t1
+2380    // 0DAB : rl_t2:  POP  R1
+1D81    // 0DAC :   (suite)
+0043    // 0DAD : TST  R1
+6203    // 0DAE : BEQ  rl_t3
+4220    // 0DAF : LLI  R1, 32
+7F5C    // 0DB0 : CALL fp_putc
+1B41    // 0DB1 : ADDI R5, R5, 1
+2580    // 0DB2 : rl_t3:  LW   R2, 0(R6)          ; position d'origine
+0151    // 0DB3 : CMP  R5, R2
+6204    // 0DB4 : BEQ  rl_t4
+1B7F    // 0DB5 : ADDI R5, R5, -1
+4202    // 0DB6 : LLI  R1, 2
+7F55    // 0DB7 : CALL fp_putc
+61F9    // 0DB8 : J    rl_t3
+2B80    // 0DB9 : rl_t4:  POP  R5
+1D81    // 0DBA :   (suite)
+2F80    // 0DBB : POP  R7
+1D81    // 0DBC :   (suite)
+81C0    // 0DBD : RET
+494D    // 0DBE : .word 0x494D, 0x2D31, 0x204D, 0x6F6E, 0x6974, 0x6575, 0x7220, 0x7630
+2D31    // 0DBF :   (suite)
+204D    // 0DC0 :   (suite)
+6F6E    // 0DC1 :   (suite)
+6974    // 0DC2 :   (suite)
+6575    // 0DC3 :   (suite)
+7220    // 0DC4 :   (suite)
+7630    // 0DC5 :   (suite)
+2E32    // 0DC6 : .word 0x2E32, 0x2046, 0x4154, 0x3332, 0x0D00
+2046    // 0DC7 :   (suite)
+4154    // 0DC8 :   (suite)
+3332    // 0DC9 :   (suite)
+0D00    // 0DCA :   (suite)
+003E    // 0DCB : msg_prompt: .string "> "
+0020    // 0DCC :   (suite)
+0000    // 0DCD :   (suite)
+003A    // 0DCE : msg_colon:  .string ": "
+0020    // 0DCF :   (suite)
+0000    // 0DD0 :   (suite)
+003F    // 0DD1 : msg_err:    .string "?\r"
+000D    // 0DD2 :   (suite)
+0000    // 0DD3 :   (suite)
+5220    // 0DD4 : .word 0x5220, 0x6120, 0x2020, 0x2020, 0x2020, 0x206C, 0x6972, 0x6520
+6120    // 0DD5 :   (suite)
+2020    // 0DD6 :   (suite)
+2020    // 0DD7 :   (suite)
+2020    // 0DD8 :   (suite)
+206C    // 0DD9 :   (suite)
+6972    // 0DDA :   (suite)
+6520    // 0DDB :   (suite)
+756E    // 0DDC : .word 0x756E, 0x206D, 0x6F74, 0x0D57, 0x2061, 0x2076, 0x2020, 0x2020
+206D    // 0DDD :   (suite)
+6F74    // 0DDE :   (suite)
+0D57    // 0DDF :   (suite)
+2061    // 0DE0 :   (suite)
+2076    // 0DE1 :   (suite)
+2020    // 0DE2 :   (suite)
+2020    // 0DE3 :   (suite)
+2020    // 0DE4 : .word 0x2020, 0xE963, 0x7269, 0x7265, 0x2075, 0x6E20, 0x6D6F, 0x740D
+E963    // 0DE5 :   (suite)
+7269    // 0DE6 :   (suite)
+7265    // 0DE7 :   (suite)
+2075    // 0DE8 :   (suite)
+6E20    // 0DE9 :   (suite)
+6D6F    // 0DEA :   (suite)
+740D    // 0DEB :   (suite)
+4420    // 0DEC : .word 0x4420, 0x6120, 0x2020, 0x2020, 0x2020, 0x2036, 0x3420, 0x6D6F
+6120    // 0DED :   (suite)
+2020    // 0DEE :   (suite)
+2020    // 0DEF :   (suite)
+2020    // 0DF0 :   (suite)
+2036    // 0DF1 :   (suite)
+3420    // 0DF2 :   (suite)
+6D6F    // 0DF3 :   (suite)
+7473    // 0DF4 : .word 0x7473, 0x0D45, 0x2061, 0x2020, 0x2020, 0x2020, 0x2020, 0x7361
+0D45    // 0DF5 :   (suite)
+2061    // 0DF6 :   (suite)
+2020    // 0DF7 :   (suite)
+2020    // 0DF8 :   (suite)
+2020    // 0DF9 :   (suite)
+2020    // 0DFA :   (suite)
+7361    // 0DFB :   (suite)
+6973    // 0DFC : .word 0x6973, 0x6972, 0x2064, 0x6573, 0x206D, 0x6F74, 0x7320, 0x2876
+6972    // 0DFD :   (suite)
+2064    // 0DFE :   (suite)
+6573    // 0DFF :   (suite)
+206D    // 0E00 :   (suite)
+6F74    // 0E01 :   (suite)
+7320    // 0E02 :   (suite)
+2876    // 0E03 :   (suite)
+6964    // 0E04 : .word 0x6964, 0x6520, 0x3D20, 0x6669, 0x6E29, 0x0D47, 0x2061, 0x2020
+6520    // 0E05 :   (suite)
+3D20    // 0E06 :   (suite)
+6669    // 0E07 :   (suite)
+6E29    // 0E08 :   (suite)
+0D47    // 0E09 :   (suite)
+2061    // 0E0A :   (suite)
+2020    // 0E0B :   (suite)
+2020    // 0E0C : .word 0x2020, 0x2020, 0x2020, 0x6578, 0xE963, 0x7574, 0x6572, 0x0D43
+2020    // 0E0D :   (suite)
+2020    // 0E0E :   (suite)
+6578    // 0E0F :   (suite)
+E963    // 0E10 :   (suite)
+7574    // 0E11 :   (suite)
+6572    // 0E12 :   (suite)
+0D43    // 0E13 :   (suite)
+2020    // 0E14 : .word 0x2020, 0x2020, 0x2020, 0x2020, 0x2020, 0x6566, 0x6661, 0x6365
+2020    // 0E15 :   (suite)
+2020    // 0E16 :   (suite)
+2020    // 0E17 :   (suite)
+2020    // 0E18 :   (suite)
+6566    // 0E19 :   (suite)
+6661    // 0E1A :   (suite)
+6365    // 0E1B :   (suite)
+7220    // 0E1C : .word 0x7220, 0x6C27, 0xE963, 0x7261, 0x6E0D, 0x4B20, 0x2020, 0x2020
+6C27    // 0E1D :   (suite)
+E963    // 0E1E :   (suite)
+7261    // 0E1F :   (suite)
+6E0D    // 0E20 :   (suite)
+4B20    // 0E21 :   (suite)
+2020    // 0E22 :   (suite)
+2020    // 0E23 :   (suite)
+2020    // 0E24 : .word 0x2020, 0x2020, 0x2063, 0x6F64, 0x6573, 0x2063, 0x6C61, 0x7669
+2020    // 0E25 :   (suite)
+2063    // 0E26 :   (suite)
+6F64    // 0E27 :   (suite)
+6573    // 0E28 :   (suite)
+2063    // 0E29 :   (suite)
+6C61    // 0E2A :   (suite)
+7669    // 0E2B :   (suite)
+6572    // 0E2C : .word 0x6572, 0x0D49, 0x2020, 0x2020, 0x2020, 0x2020, 0x2020, 0x696E
+0D49    // 0E2D :   (suite)
+2020    // 0E2E :   (suite)
+2020    // 0E2F :   (suite)
+2020    // 0E30 :   (suite)
+2020    // 0E31 :   (suite)
+2020    // 0E32 :   (suite)
+696E    // 0E33 :   (suite)
+6974    // 0E34 : .word 0x6974, 0x2053, 0x440D, 0x5320, 0x6E20, 0x6120, 0x5B63, 0x5D20
+2053    // 0E35 :   (suite)
+440D    // 0E36 :   (suite)
+5320    // 0E37 :   (suite)
+6E20    // 0E38 :   (suite)
+6120    // 0E39 :   (suite)
+5B63    // 0E3A :   (suite)
+5D20    // 0E3B :   (suite)
+2073    // 0E3C : .word 0x2073, 0x6175, 0x7665, 0x7220, 0x6320, 0x7365, 0x6374, 0x6575
+6175    // 0E3D :   (suite)
+7665    // 0E3E :   (suite)
+7220    // 0E3F :   (suite)
+6320    // 0E40 :   (suite)
+7365    // 0E41 :   (suite)
+6374    // 0E42 :   (suite)
+6575    // 0E43 :   (suite)
+7273    // 0E44 : .word 0x7273, 0x2062, 0x7275, 0x7473, 0x0D4C, 0x206E, 0x2061, 0x205B
+2062    // 0E45 :   (suite)
+7275    // 0E46 :   (suite)
+7473    // 0E47 :   (suite)
+0D4C    // 0E48 :   (suite)
+206E    // 0E49 :   (suite)
+2061    // 0E4A :   (suite)
+205B    // 0E4B :   (suite)
+635D    // 0E4C : .word 0x635D, 0x2020, 0x6368, 0x6172, 0x6765, 0x7220, 0x6320, 0x7365
+2020    // 0E4D :   (suite)
+6368    // 0E4E :   (suite)
+6172    // 0E4F :   (suite)
+6765    // 0E50 :   (suite)
+7220    // 0E51 :   (suite)
+6320    // 0E52 :   (suite)
+7365    // 0E53 :   (suite)
+6374    // 0E54 : .word 0x6374, 0x6575, 0x7273, 0x2062, 0x7275, 0x7473, 0x0D46, 0x5320
+6575    // 0E55 :   (suite)
+7273    // 0E56 :   (suite)
+2062    // 0E57 :   (suite)
+7275    // 0E58 :   (suite)
+7473    // 0E59 :   (suite)
+0D46    // 0E5A :   (suite)
+5320    // 0E5B :   (suite)
+2020    // 0E5C : .word 0x2020, 0x2020, 0x2020, 0x2020, 0x6D6F, 0x6E74, 0x6572, 0x206C
+2020    // 0E5D :   (suite)
+2020    // 0E5E :   (suite)
+2020    // 0E5F :   (suite)
+6D6F    // 0E60 :   (suite)
+6E74    // 0E61 :   (suite)
+6572    // 0E62 :   (suite)
+206C    // 0E63 :   (suite)
+6120    // 0E64 : .word 0x6120, 0x6361, 0x7274, 0x6520, 0x4641, 0x5433, 0x320D, 0x4C53
+6361    // 0E65 :   (suite)
+7274    // 0E66 :   (suite)
+6520    // 0E67 :   (suite)
+4641    // 0E68 :   (suite)
+5433    // 0E69 :   (suite)
+320D    // 0E6A :   (suite)
+4C53    // 0E6B :   (suite)
+2020    // 0E6C : .word 0x2020, 0x2020, 0x2020, 0x2020, 0x2066, 0x6963, 0x6869, 0x6572
+2020    // 0E6D :   (suite)
+2020    // 0E6E :   (suite)
+2020    // 0E6F :   (suite)
+2066    // 0E70 :   (suite)
+6963    // 0E71 :   (suite)
+6869    // 0E72 :   (suite)
+6572    // 0E73 :   (suite)
+730D    // 0E74 : .word 0x730D, 0x4341, 0x5420, 0x6E6F, 0x6D20, 0x2020, 0x2020, 0x6166
+4341    // 0E75 :   (suite)
+5420    // 0E76 :   (suite)
+6E6F    // 0E77 :   (suite)
+6D20    // 0E78 :   (suite)
+2020    // 0E79 :   (suite)
+2020    // 0E7A :   (suite)
+6166    // 0E7B :   (suite)
+6669    // 0E7C : .word 0x6669, 0x6368, 0x6572, 0x0D52, 0x4D20, 0x6E6F, 0x6D20, 0x2020
+6368    // 0E7D :   (suite)
+6572    // 0E7E :   (suite)
+0D52    // 0E7F :   (suite)
+4D20    // 0E80 :   (suite)
+6E6F    // 0E81 :   (suite)
+6D20    // 0E82 :   (suite)
+2020    // 0E83 :   (suite)
+2020    // 0E84 : .word 0x2020, 0x2073, 0x7570, 0x7072, 0x696D, 0x6572, 0x0D52, 0x554E
+2073    // 0E85 :   (suite)
+7570    // 0E86 :   (suite)
+7072    // 0E87 :   (suite)
+696D    // 0E88 :   (suite)
+6572    // 0E89 :   (suite)
+0D52    // 0E8A :   (suite)
+554E    // 0E8B :   (suite)
+206E    // 0E8C : .word 0x206E, 0x6F6D, 0x205B, 0x785D, 0x206C, 0x616E, 0x6365, 0x7220
+6F6D    // 0E8D :   (suite)
+205B    // 0E8E :   (suite)
+785D    // 0E8F :   (suite)
+206C    // 0E90 :   (suite)
+616E    // 0E91 :   (suite)
+6365    // 0E92 :   (suite)
+7220    // 0E93 :   (suite)
+756E    // 0E94 : .word 0x756E, 0x202E, 0x494D, 0x580D, 0x0000
+202E    // 0E95 :   (suite)
+494D    // 0E96 :   (suite)
+580D    // 0E97 :   (suite)
+0000    // 0E98 :   (suite)
 @0E9A
 0000    // 0E9A : .word 0x0000     ; HID 0x00-0x01
 0000    // 0E9B : .word 0x0000     ; HID 0x02-0x03
@@ -3825,7 +3830,7 @@ A700    // 0EE9 : .word 0xA700     ; HID 0x38-0x39
 302E    // 0EFE : .word 0x302E     ; HID 0x62-0x63
 3E00    // 0EFF : .word 0x3E00     ; HID 0x64-0x65
 @0F60
-7DC1    // 0F60 : rp_lp:  JAL  rl_lp
+7DC6    // 0F60 : rp_lp:  JAL  rl_lp
 4410    // 0F61 : rl_end2: LI   R2, BUF
 540F    // 0F62 :   (suite)
 04A0    // 0F63 : ADD  R2, R2, R4
@@ -3835,7 +3840,7 @@ A700    // 0EE9 : .word 0xA700     ; HID 0x38-0x39
 3881    // 0F67 : SW   R4, 1(R2)          ; LONGUEUR
 7056    // 0F68 : CALL rl_sv              ; memorise la ligne dans l'historique
 120D    // 0F69 : ADDI R1, R0, 13
-7D9D    // 0F6A : CALL fp_putc
+7DA2    // 0F6A : CALL fp_putc
 0300    // 0F6B : MOV  R1, R4
 2B80    // 0F6C : POP  R5
 1D81    // 0F6D :   (suite)
@@ -3859,12 +3864,12 @@ A700    // 0EE9 : .word 0xA700     ; HID 0x38-0x39
 63E0    // 0F7F : BEQ  rp_lp
 127F    // 0F80 : ADDI R1, R1, -1
 3282    // 0F81 : rl_hs:  SW   R1, 2(R2)          ; R1 = nouvelle position dans l'historique
-7E0B    // 0F82 : CALL rl_ed              ; curseur en fin de ligne
+7E10    // 0F82 : CALL rl_ed              ; curseur en fin de ligne
 0103    // 0F83 : rl_h1:  TST  R4                 ; efface la ligne affichee (retour arriere en boucle)
 6204    // 0F84 : BEQ  rl_h2
 193F    // 0F85 : ADDI R4, R4, -1
 1208    // 0F86 : ADDI R1, R0, 8
-7D80    // 0F87 : CALL fp_putc
+7D85    // 0F87 : CALL fp_putc
 61FA    // 0F88 : J    rl_h1
 0A00    // 0F89 : rl_h2:  MOV  R5, R0
 440A    // 0F8A : LI   R2, RLV
@@ -3893,7 +3898,7 @@ A700    // 0EE9 : .word 0xA700     ; HID 0x38-0x39
 1B41    // 0FA1 : ADDI R5, R5, 1
 61F6    // 0FA2 : J    rl_h3
 0A00    // 0FA3 : rl_h4:  MOV  R5, R0
-7DE9    // 0FA4 : CALL rl_ed              ; reaffiche la ligne rappelee, curseur a la fin
+7DEE    // 0FA4 : CALL rl_ed              ; reaffiche la ligne rappelee, curseur a la fin
 61BA    // 0FA5 : J    rp_lp
 703F    // 0FA6 : rl_esc2: CALL rl_pol            ; ESC [ lettre : fleches du terminal (un ESC seul est ignore apres 10 ms)
 445B    // 0FA7 : LLI  R2, 0x5B
@@ -3911,7 +3916,7 @@ A700    // 0EE9 : .word 0xA700     ; HID 0x38-0x39
 2280    // 0FB3 : LW   R1, 0(R2)
 0043    // 0FB4 : TST  R1
 63AA    // 0FB5 : BEQ  rp_lp
-7D6C    // 0FB6 : JAL  rl_dp              ; meme traitement qu'une touche
+7D71    // 0FB6 : JAL  rl_dp              ; meme traitement qu'une touche
 0010    // 0FB7 : rl_et:  .word 16, 14, 6, 2, 0, 5, 0, 1     ;     . Fin . Debut
 000E    // 0FB8 :   (suite)
 0006    // 0FB9 :   (suite)

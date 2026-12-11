@@ -428,46 +428,46 @@
 .equ M_wt_hit, 0x0CE1
 .equ M_wt_none, 0x0CE4
 .equ M_wc_tab, 0x0CE9
-.equ M_fp_putc, 0x0D08
-.equ M_fp_puts, 0x0D0A
-.equ M_fp_getc, 0x0D0C
-.equ M_fp_putsp, 0x0D0E
-.equ M_fp_main, 0x0D11
-.equ M_fp_parse, 0x0D14
-.equ M_rl_main, 0x0D17
-.equ M_rl_lp, 0x0D22
-.equ M_rl_dp, 0x0D23
-.equ M_rl_i1, 0x0D4A
-.equ M_rl_i2, 0x0D53
-.equ M_rl_bs, 0x0D5F
-.equ M_rl_dl, 0x0D63
-.equ M_rl_del, 0x0D65
-.equ M_rl_d1, 0x0D67
-.equ M_rl_d2, 0x0D70
-.equ M_rl_lf, 0x0D73
-.equ M_rl_rt, 0x0D75
-.equ M_rl_hm, 0x0D77
-.equ M_rl_nd, 0x0D7B
-.equ M_rl_up, 0x0D7D
-.equ M_rl_dn, 0x0D7E
-.equ M_rl_esc, 0x0D7F
-.equ M_rl_end, 0x0D80
-.equ M_rl_l1, 0x0D81
-.equ M_rl_r1, 0x0D86
-.equ M_rl_ed, 0x0D8E
-.equ M_rl_ed1, 0x0D90
-.equ M_rl_ed2, 0x0D94
-.equ M_rl_ret, 0x0D96
-.equ M_rl_tl, 0x0D97
-.equ M_rl_t1, 0x0D9D
-.equ M_rl_t2, 0x0DA6
-.equ M_rl_t3, 0x0DAD
-.equ M_rl_t4, 0x0DB4
-.equ M_msg_banner, 0x0DB9
-.equ M_msg_prompt, 0x0DC6
-.equ M_msg_colon, 0x0DC9
-.equ M_msg_err, 0x0DCC
-.equ M_msg_help, 0x0DCF
+.equ M_fp_putc, 0x0D0D
+.equ M_fp_puts, 0x0D0F
+.equ M_fp_getc, 0x0D11
+.equ M_fp_putsp, 0x0D13
+.equ M_fp_main, 0x0D16
+.equ M_fp_parse, 0x0D19
+.equ M_rl_main, 0x0D1C
+.equ M_rl_lp, 0x0D27
+.equ M_rl_dp, 0x0D28
+.equ M_rl_i1, 0x0D4F
+.equ M_rl_i2, 0x0D58
+.equ M_rl_bs, 0x0D64
+.equ M_rl_dl, 0x0D68
+.equ M_rl_del, 0x0D6A
+.equ M_rl_d1, 0x0D6C
+.equ M_rl_d2, 0x0D75
+.equ M_rl_lf, 0x0D78
+.equ M_rl_rt, 0x0D7A
+.equ M_rl_hm, 0x0D7C
+.equ M_rl_nd, 0x0D80
+.equ M_rl_up, 0x0D82
+.equ M_rl_dn, 0x0D83
+.equ M_rl_esc, 0x0D84
+.equ M_rl_end, 0x0D85
+.equ M_rl_l1, 0x0D86
+.equ M_rl_r1, 0x0D8B
+.equ M_rl_ed, 0x0D93
+.equ M_rl_ed1, 0x0D95
+.equ M_rl_ed2, 0x0D99
+.equ M_rl_ret, 0x0D9B
+.equ M_rl_tl, 0x0D9C
+.equ M_rl_t1, 0x0DA2
+.equ M_rl_t2, 0x0DAB
+.equ M_rl_t3, 0x0DB2
+.equ M_rl_t4, 0x0DB9
+.equ M_msg_banner, 0x0DBE
+.equ M_msg_prompt, 0x0DCB
+.equ M_msg_colon, 0x0DCE
+.equ M_msg_err, 0x0DD1
+.equ M_msg_help, 0x0DD4
 .equ M_TAB_N, 0x0E9A
 .equ M_TAB_S, 0x0ECD
 .equ M_rp_lp, 0x0F60
@@ -502,6 +502,7 @@
 ;    0x9000  entrée API : opérations 6 à 10 de l'API fichiers 0x15 (lecture et écriture EN FLUX)
 ;    0x9001  commande BK [a] [b]  : affiche ou change BANK0 / BANK1
 ;    0x9002  commande MT [n] [s]  : test de la SDRAM (n banques, pause de s secondes)
+;    0x9003  commande GIF nom.ima : lecteur de GIF animé (rapport 14), texte généré par outils/gif_ext.py
 ;
 ;  Conventions (comme le moniteur) : arguments R1-R4, résultat R1, R6 = pile, R7 = retour.
 ;  Les routines du moniteur détruisent R1-R3 et gardent R4-R5. Les macros LDV, STV, CP32, ADDK... sont celles d'asmpp.py.
@@ -561,6 +562,11 @@
         J    x_api              ; 0x9000
         J    x_bk               ; 0x9001
         J    x_mt               ; 0x9002
+        JAL  x_gif              ; 0x9003 (JAL : x_gif est à la fin de la ROM, trop loin pour un J ; R7 écrasé sans importance)
+
+; =============================================================================
+;  GIF nom.ima : équivaut à « run gif.imx nom.ima » (le texte de x_gif est ajouté par outils/mk_monitor_ext.py).
+; =============================================================================
 
 ; =============================================================================
 ;  API : R1 = opération (6 à 10). Appelée par JALR R7 depuis fs_api ; R2-R4 = arguments du programme.
@@ -1498,6 +1504,10 @@ x_wcl_st:
         POP  R4
         POP  R7
         RET
+x_gif:  LI   R4, x_gif_n
+        LI   R3, M_cmd_run
+        JALR R0, R3, 0
+x_gif_n: .string " gif.imx"
 
 ; ---- relais vers le moniteur (R3 est libre : les routines appelées reçoivent leurs arguments dans R1, R2) ----
 rl_alloc_one: LI   R3, M_alloc_one
