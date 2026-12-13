@@ -1,0 +1,96 @@
+// =============================================================================
+//  es_ref.cst : brochage de la CARTE E/S (sommet im1es_top), rapport 15 §5.3
+//  Carte : Sipeed Tang Nano 20K — GW2AR-LV18QN88C8/I7
+// =============================================================================
+//  Bus : mêmes numéros de broches que sur la carte CPU (câblage « tout droit »).
+//  Tirages internes : sans carte CPU (ou avant qu'elle soit programmée), REQ, WE, RST_N et CLK lisent 0 :
+//  la carte reste en reset et ne fait rien (§5.4).
+//  Si Gowin signale une broche « dual-purpose », coche l'option correspondante
+//  dans Project → Configuration → Place & Route → Dual-Purpose Pin (comme pour la carte CPU).
+
+// ---------------- Horloge 27 MHz de CETTE carte (LED 0 et WS2812 seulement) ----------------
+IO_LOC  "clk27" 4;
+IO_PORT "clk27" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+
+// ---------------- Boutons (actifs à l'état HAUT) : lisibles en 0xF031 ----------------
+IO_LOC  "s1" 88;
+IO_PORT "s1" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC  "s2" 87;
+IO_PORT "s2" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+
+// ---------------- 6 LEDs (allumées à l'état BAS) ----------------
+IO_LOC  "led_n[0]" 15;
+IO_PORT "led_n[0]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "led_n[1]" 16;
+IO_PORT "led_n[1]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "led_n[2]" 17;
+IO_PORT "led_n[2]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "led_n[3]" 18;
+IO_PORT "led_n[3]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "led_n[4]" 19;
+IO_PORT "led_n[4]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "led_n[5]" 20;
+IO_PORT "led_n[5]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+
+// ---------------- LED RGB WS2812 (maintenue éteinte) ----------------
+IO_LOC  "ws2812" 79;
+IO_PORT "ws2812" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;
+
+// ---------------- Bus partagé (rapport 15 §5.3) ----------------
+IO_LOC  "bus_clk" 77;                    // GCLKT_1 : entrée d'horloge globale
+IO_PORT "bus_clk" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC  "bus_rst_n" 73;
+IO_PORT "bus_rst_n" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC  "bus_we" 74;
+IO_PORT "bus_we" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[0]" 75;
+IO_PORT "bus_ad[0]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[1]" 27;
+IO_PORT "bus_ad[1]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[2]" 28;
+IO_PORT "bus_ad[2]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[3]" 25;
+IO_PORT "bus_ad[3]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[4]" 26;
+IO_PORT "bus_ad[4]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[5]" 29;
+IO_PORT "bus_ad[5]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[6]" 30;
+IO_PORT "bus_ad[6]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[7]" 31;
+IO_PORT "bus_ad[7]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_req" 80;
+IO_PORT "bus_req" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC  "bus_ack" 86;
+IO_PORT "bus_ack" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_rdy_n" 48;
+IO_PORT "bus_rdy_n" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+
+// ---------------- UART via le BL616 de CETTE carte (étape 2 : câble USB-C = port série du Mac) ----------------
+IO_LOC  "uart_tx" 69;
+IO_PORT "uart_tx" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_LOC  "uart_rx" 70;
+IO_PORT "uart_rx" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+
+// ---------------- Port USB 1 (étapes 3 et 5) : connecteur USB-A soudé, 2 × 15 kΩ vers GND (comme sur la carte CPU) ----------------
+IO_LOC  "usb_dp" 41;
+IO_PORT "usb_dp" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "usb_dm" 42;
+IO_PORT "usb_dm" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+
+// ---------------- Port USB 2 (étape 5) : 2e connecteur USB-A, 2 × 15 kΩ vers GND, même câblage que le port 1 ----------------
+// (72 et 71 sont REQ_GFX / ACK_GFX de la future carte graphique : libres sur la carte E/S ; pas d'EDID ni de SD sur ces broches)
+IO_LOC  "usb2_dp" 72;
+IO_PORT "usb2_dp" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "usb2_dm" 71;
+IO_PORT "usb2_dm" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+
+// ---------------- Son (étape 4) : ampli MAX98357A + haut-parleur de CETTE carte (mêmes broches que la carte CPU) ----------------
+IO_LOC  "hp_bck" 56;
+IO_PORT "hp_bck" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "hp_ws"  55;
+IO_PORT "hp_ws"  IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "hp_din" 54;
+IO_PORT "hp_din" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "pa_en"  51;
+IO_PORT "pa_en"  IO_TYPE=LVCMOS33 PULL_MODE=DOWN DRIVE=8 BANK_VCCIO=3.3;

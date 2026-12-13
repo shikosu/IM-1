@@ -19,3 +19,8 @@ __pycache__/
 
 # Contrôleur SDRAM : sorties Gowin
 sdram/impl/
+
+# Carte E/S : sorties Gowin (on garde impl/im1_es_process_config.json)
+es/impl/gwsynthesis/
+es/impl/pnr/
+es/impl/temp/

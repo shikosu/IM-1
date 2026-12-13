@@ -89,3 +89,37 @@ IO_LOC  "hp_din" 54;
 IO_PORT "hp_din" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
 IO_LOC  "pa_en"  51;
 IO_PORT "pa_en"  IO_TYPE=LVCMOS33 PULL_MODE=DOWN DRIVE=8 BANK_VCCIO=3.3;
+
+// ---------------- Bus vers la carte E/S (rapport 15 §5.3) ----------------
+// Même numéro de broche sur les deux cartes : on câble « tout droit » (77 ↔ 77, 27 ↔ 27…).
+// Masse commune OBLIGATOIRE entre les cartes ; ne jamais relier leurs broches 5 V.
+// Tirages internes choisis pour que « carte E/S absente ou pas encore programmée » = « rien ne se passe » (§5.4) :
+// ACK lu 0, RDY_N lu 1 (pas prête), AD lu 0xFF quand personne ne conduit.
+IO_LOC  "bus_clk" 77;
+IO_PORT "bus_clk" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_rst_n" 73;
+IO_PORT "bus_rst_n" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_we" 74;
+IO_PORT "bus_we" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[0]" 75;
+IO_PORT "bus_ad[0]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[1]" 27;
+IO_PORT "bus_ad[1]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[2]" 28;
+IO_PORT "bus_ad[2]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[3]" 25;
+IO_PORT "bus_ad[3]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[4]" 26;
+IO_PORT "bus_ad[4]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[5]" 29;
+IO_PORT "bus_ad[5]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[6]" 30;
+IO_PORT "bus_ad[6]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[7]" 31;
+IO_PORT "bus_ad[7]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_req_es" 80;
+IO_PORT "bus_req_es" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ack_es" 86;
+IO_PORT "bus_ack_es" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC  "bus_rdy_n_es" 48;
+IO_PORT "bus_rdy_n_es" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
