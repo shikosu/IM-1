@@ -26,12 +26,26 @@
 //  différente de celle de l'hôte, ce qui évite qu'une même erreur se retrouve
 //  des deux côtés. Il répond aux requêtes standard, garde un journal de ce qu'il
 //  reçoit, et peut injecter des fautes.
+//  Étape 5 : le même modèle sait faire un appareil FULL-SPEED (FS = 1, BIT = 83.333 ns : tirage sur D+, J et K inversés)
+//  et plusieurs sortes d'appareils (KIND) : 0 clavier HID boot, 1 clé USB (classe 8 / 6 / 0x50), 2 autre chose (imprimante,
+//  classe 7). MPS = taille des paquets de l'endpoint 0 (8 en low-speed ; 8, 16, 32 ou 64 en full-speed).
 module fake_keyboard (inout wire dp, inout wire dm);
-    parameter real BIT = 666.667;              // ns par bit à 1,5 Mbit/s
+    parameter real BIT = 666.667;              // ns par bit à 1,5 Mbit/s (full-speed : 83.333)
+    parameter      FS   = 0;                   // 1 = full-speed
+    parameter      KIND = 0;                   // 0 clavier, 1 clé USB, 2 autre
+    parameter      MPS  = 8;                   // taille des paquets de l'EP0
+    parameter      BMPS = 64;                  // KIND 1 : taille des paquets des endpoints bulk (8, 16, 32 ou 64)
+    parameter      NSEC = 1000;                // KIND 1 : nombre de secteurs de 512 octets
+    parameter      IMG  = "";                  // KIND 1 : si non vide, fichier image lu a la demande (secteur L = octets 512*L ...) au lieu du motif de secbyte
+    localparam [1:0] JV = FS ? 2'b10 : 2'b01;  // {D+, D-} à l'état J
+    localparam [1:0] KV = FS ? 2'b01 : 2'b10;  //             à l'état K
+    wire is_J = FS ? (dp === 1'b1 && dm === 1'b0) : (dp === 1'b0 && dm === 1'b1);
+    wire is_K = FS ? (dp === 1'b0 && dm === 1'b1) : (dp === 1'b1 && dm === 1'b0);
 
-    // ---- Électrique : tirage 1,5 kΩ sur D- (low-speed) quand il est branché ----
+    // ---- Électrique : tirage 1,5 kΩ sur D- (low-speed) ou sur D+ (full-speed) quand il est branché ----
     reg connected = 1'b1;
-    assign (pull1, highz0) dm = connected;
+    assign (pull1, highz0) dm = (FS == 0) ? connected : 1'b0;
+    assign (pull1, highz0) dp = (FS != 0) ? connected : 1'b0;
     reg oe = 1'b0, odp = 1'b0, odm = 1'b1;
     assign dp = oe ? odp : 1'bz;
     assign dm = oe ? odm : 1'bz;
@@ -51,6 +65,7 @@ module fake_keyboard (inout wire dp, inout wire dm);
     // ---- Descripteurs (clavier HP fictif) ----
     reg  [7:0] dev_desc [0:17];
     reg  [7:0] cfg_desc [0:33];
+    integer    cfg_len = 34;
     integer i;
     initial begin
         {dev_desc[0],dev_desc[1],dev_desc[2],dev_desc[3],dev_desc[4],dev_desc[5],dev_desc[6],dev_desc[7],
@@ -65,6 +80,23 @@ module fake_keyboard (inout wire dp, inout wire dm);
         {8'h09,8'h21,8'h11,8'h01,8'h00,8'h01,8'h22,8'h41,8'h00};                       // HID
         {cfg_desc[27],cfg_desc[28],cfg_desc[29],cfg_desc[30],cfg_desc[31],cfg_desc[32],cfg_desc[33]} =
         {8'h07,8'h05,8'h81,8'h03,8'h08,8'h00,8'h0A};                                    // endpoint 1 IN
+        dev_desc[7] = MPS;
+        if (KIND == 1) begin                                                            // clé USB : classe 8, sous-classe 6, protocole 0x50
+            cfg_desc[2] = 8'h20; cfg_desc[3] = 8'h00;
+            {cfg_desc[9],cfg_desc[10],cfg_desc[11],cfg_desc[12],cfg_desc[13],cfg_desc[14],cfg_desc[15],cfg_desc[16],cfg_desc[17]} =
+            {8'h09,8'h04,8'h00,8'h00,8'h02,8'h08,8'h06,8'h50,8'h00};
+            {cfg_desc[18],cfg_desc[19],cfg_desc[20],cfg_desc[21],cfg_desc[22],cfg_desc[23],cfg_desc[24]} =
+            {8'h07,8'h05,8'h81,8'h02,8'h40,8'h00,8'h00};                                // bulk IN 1
+            {cfg_desc[25],cfg_desc[26],cfg_desc[27],cfg_desc[28],cfg_desc[29],cfg_desc[30],cfg_desc[31]} =
+            {8'h07,8'h05,8'h02,8'h02,8'h40,8'h00,8'h00};                                // bulk OUT 2
+            cfg_desc[22] = BMPS; cfg_desc[29] = BMPS;
+            cfg_len = 32;
+        end else if (KIND == 2) begin                                                   // imprimante : classe 7, sous-classe 1, protocole 2
+            cfg_desc[2] = 8'h12; cfg_desc[3] = 8'h00;
+            {cfg_desc[9],cfg_desc[10],cfg_desc[11],cfg_desc[12],cfg_desc[13],cfg_desc[14],cfg_desc[15],cfg_desc[16],cfg_desc[17]} =
+            {8'h09,8'h04,8'h00,8'h00,8'h00,8'h07,8'h01,8'h02,8'h00};
+            cfg_len = 18;
+        end
     end
 
     // ---- File de rapports clavier (8 octets chacun) ----
@@ -91,6 +123,7 @@ module fake_keyboard (inout wire dp, inout wire dm);
     // ---- Journal ----
     reg  [7:0] slog [0:2047];           // requêtes SETUP reçues : 8 octets + 2 octets de CRC
     integer    n_setup = 0, n_reset = 0, n_keep = 0, n_bad = 0, n_ep1_data = 0;
+    integer    n_sof = 0, n_sof_bad = 0, n_frame_jump = 0, last_frame = -1;    // paquets SOF reçus (full-speed) : CRC5 et numéros consécutifs
     reg        seen_tok_2d0010 = 0, seen_tok_2d01e8 = 0, seen_tok_6981 = 0;
 
     // ---- Injection de fautes (une seule fois chacune) ----
@@ -110,10 +143,10 @@ module fake_keyboard (inout wire dp, inout wire dm);
             crc5f = c;
         end
     endfunction
-    reg  [7:0] pk  [0:15];              // paquet reçu (sans SYNC)
+    reg  [7:0] pk  [0:79];              // paquet reçu (sans SYNC)
     integer    plen;
     reg        pk_ok;
-    reg  [7:0] tp  [0:15];              // paquet à émettre
+    reg  [7:0] tp  [0:79];              // paquet à émettre
     function [15:0] crc16_pk;           // sur pk[from .. to-1]
         input integer from, to;
         integer a, j; reg [15:0] c;
@@ -147,19 +180,19 @@ module fake_keyboard (inout wire dp, inout wire dm);
         begin
             done = 0;
             while (!done) begin
-                wait (!(dp === 1'b0 && dm === 1'b1));               // la ligne quitte J
+                wait (!is_J);                                       // la ligne quitte J
                 if (dp === 1'b0 && dm === 1'b0) begin               // SE0
                     t0 = $realtime;
                     wait (!(dp === 1'b0 && dm === 1'b0));
                     if ($realtime - t0 > 2500.0) begin             // reset bus (> 2,5 µs)
                         n_reset = n_reset + 1; addr = 0; configured = 0; ctrl_stage = 0;
-                        addr_pend = 0; ep1_tog = 0;
+                        addr_pend = 0; ep1_tog = 0; ep2_tog = 0; bphase = 0; cbw_n = 0;
                     end else n_keep = n_keep + 1;
-                end else if (dp === 1'b1 && dm === 1'b0) begin      // K : début de SYNC
+                end else if (is_K) begin                            // K : début de SYNC
                     #(BIT/2);
                     prev_j = 1'b1; ones = 0; nb = 0; sh = 8'h00; plen = -1; err = 0;
                     while (!(dp === 1'b0 && dm === 1'b0)) begin
-                        lvl_j = (dp === 1'b0 && dm === 1'b1);
+                        lvl_j = is_J;
                         b = (lvl_j == prev_j); prev_j = lvl_j;
                         if (ones == 6) begin if (b) err = 1; ones = 0; end
                         else begin
@@ -168,15 +201,21 @@ module fake_keyboard (inout wire dp, inout wire dm);
                             if (nb == 8) begin
                                 nb = 0;
                                 if (plen < 0) begin if (sh != 8'h80) err = 1; plen = 0; end
-                                else if (plen < 16) begin pk[plen] = sh; plen = plen + 1; end
+                                else if (plen < 80) begin pk[plen] = sh; plen = plen + 1; end
                                 else err = 1;
                             end
                         end
                         #(BIT);
                     end
-                    wait (dp === 1'b0 && dm === 1'b1);              // fin de l'EOP
+                    wait (is_J);                                    // fin de l'EOP
                     pk_ok = (err == 0) && (plen > 0) && (pk[0][3:0] == ~pk[0][7:4]);
                     if (!pk_ok) n_bad = n_bad + 1;
+                    else if (plen == 3 && pk[0] == 8'hA5) begin                 // SOF : CRC5 juste, numéro de trame +1
+                        n_sof = n_sof + 1;
+                        if (crc5f({pk[2][2:0], pk[1]}) != ~{pk[2][3], pk[2][4], pk[2][5], pk[2][6], pk[2][7]}) n_sof_bad = n_sof_bad + 1;
+                        if (last_frame >= 0 && {pk[2][2:0], pk[1]} != ((last_frame + 1) % 2048)) n_frame_jump = n_frame_jump + 1;
+                        last_frame = {pk[2][2:0], pk[1]};
+                    end
                     done = 1;
                 end else #(BIT/8);
             end
@@ -190,23 +229,23 @@ module fake_keyboard (inout wire dp, inout wire dm);
         reg lvl_j; reg [7:0] by;
         begin
             #(2*BIT);                                               // délai de réponse
-            oe = 1'b1; lvl_j = 1'b1; {odp, odm} = 2'b01; ones = 0;
+            oe = 1'b1; lvl_j = 1'b1; {odp, odm} = JV; ones = 0;
             for (a = -1; a < n; a = a + 1) begin
                 by = (a < 0) ? 8'h80 : tp[a];
                 for (j = 0; j < 8; j = j + 1) begin
                     if (by[j] == 1'b0) begin lvl_j = ~lvl_j; ones = 0; end
                     else ones = ones + 1;
-                    {odp, odm} = lvl_j ? 2'b01 : 2'b10;
+                    {odp, odm} = lvl_j ? JV : KV;
                     #(BIT);
                     if (ones == 6) begin                            // bit de stuffing
                         lvl_j = ~lvl_j; ones = 0;
-                        {odp, odm} = lvl_j ? 2'b01 : 2'b10;
+                        {odp, odm} = lvl_j ? JV : KV;
                         #(BIT);
                     end
                 end
             end
             {odp, odm} = 2'b00; #(2*BIT);                           // EOP
-            {odp, odm} = 2'b01; #(BIT);
+            {odp, odm} = JV; #(BIT);
             oe = 1'b0;
         end
     endtask
@@ -228,6 +267,139 @@ module fake_keyboard (inout wire dp, inout wire dm);
         end
     endtask
 
+    // =========================================================================
+    //  Clé USB (KIND 1) : protocole BOT (« Bulk-Only Transport ») + commandes SCSI, comme un vrai lecteur
+    //   EP1 IN (bulk), EP2 OUT (bulk). Phases : 0 repos, 1 données à envoyer, 2 CSW à envoyer, 3 STALL (erreur)
+    // =========================================================================
+    reg        ep2_tog = 1'b0;
+    integer    bphase = 0, cbw_n = 0, b_dlen = 0, b_off = 0, nak_left = 0;
+    reg  [7:0] cbw  [0:30];
+    reg  [7:0] bdat [0:511];
+    reg [31:0] b_tag = 32'd0;
+    integer    b_stat = 0;
+    integer    sense_key = 0;
+    // réglages d'un test
+    integer    nrdy_left = 0;               // les n premiers TEST UNIT READY répondent « pas prête » (CSW d'état 1)
+    integer    nak_per_cmd = 0;             // NAK avant les données et avant le CSW de chaque commande
+    reg [31:0] stall_lba = 32'hFFFF_FFFF;   // lire ce secteur : STALL sur l'endpoint d'entrée (comme un vrai lecteur en erreur)
+    reg        inj_csw_fail = 1'b0;         // le prochain READ(10) envoie ses données puis un CSW d'état 1 (sense key 3)
+    reg        inj_lose_ack_bulk = 1'b0;    // le prochain ACK de l'hôte sur l'endpoint d'entrée est « perdu »
+    reg        inj_nak_out_once = 1'b0;     // le prochain paquet OUT reçoit un NAK
+    reg        inj_bad_csw = 1'b0;          // le prochain CSW porte une mauvaise signature
+    reg [31:0] bad_blk = 32'd0;             // si non nul : taille de bloc annoncée par READ CAPACITY (au lieu de 512)
+    // statistiques
+    integer    n_cbw = 0, n_tur = 0, n_sense = 0, n_cap = 0, n_read = 0, n_csw = 0, n_bad_cbw = 0, n_out_dup = 0, n_stall_sent = 0, n_lost_ack = 0;
+    reg [31:0] last_lba = 32'hFFFF_FFFF;
+    function [7:0] secbyte;                 // octet j du secteur L : motif connu ; 55 AA aux octets 510 / 511 du secteur 0
+        input [31:0] L; input integer j;
+        begin
+            if (L == 0 && j == 510) secbyte = 8'h55;
+            else if (L == 0 && j == 511) secbyte = 8'hAA;
+            else secbyte = (j*13 + L*101 + (j/256)*7) & 8'hFF;
+        end
+    endfunction
+    integer img_fd = 0, img_r;
+    initial if (IMG != "") img_fd = $fopen(IMG, "rb");
+    task process_cbw;
+        integer k; reg [31:0] lb;
+        begin
+            n_cbw = n_cbw + 1;
+            if (!(cbw[0] == 8'h55 && cbw[1] == 8'h53 && cbw[2] == 8'h42 && cbw[3] == 8'h43 && cbw[13] == 8'h00)) begin
+                n_bad_cbw = n_bad_cbw + 1; bphase = 0;
+            end else begin
+                b_tag = {cbw[7], cbw[6], cbw[5], cbw[4]};
+                b_stat = 0; b_dlen = 0; b_off = 0; bphase = 2; nak_left = nak_per_cmd;
+                case (cbw[15])
+                8'h00: begin
+                    n_tur = n_tur + 1;
+                    if (nrdy_left > 0) begin nrdy_left = nrdy_left - 1; b_stat = 1; sense_key = 2; end
+                    else sense_key = 0;
+                end
+                8'h03: begin
+                    n_sense = n_sense + 1;
+                    for (k = 0; k < 18; k = k + 1) bdat[k] = 8'h00;
+                    bdat[0] = 8'h70; bdat[2] = sense_key; bdat[7] = 8'd10; bdat[12] = 8'h3A;
+                    b_dlen = 18; bphase = 1;
+                end
+                8'h25: begin
+                    n_cap = n_cap + 1;
+                    lb = NSEC - 1;
+                    bdat[0] = lb[31:24]; bdat[1] = lb[23:16]; bdat[2] = lb[15:8]; bdat[3] = lb[7:0];
+                    {bdat[4], bdat[5], bdat[6], bdat[7]} = (bad_blk != 0) ? bad_blk : 32'h0000_0200;
+                    b_dlen = 8; bphase = 1;
+                end
+                8'h28: begin
+                    lb = {cbw[17], cbw[18], cbw[19], cbw[20]};
+                    last_lba = lb; n_read = n_read + 1;
+                    if (lb >= NSEC) begin b_stat = 1; sense_key = 5; end
+                    else if (lb == stall_lba) begin bphase = 3; stall_lba = 32'hFFFF_FFFF; end
+                    else begin
+                        if (IMG != "") begin
+                            img_r = $fseek(img_fd, lb * 512, 0);
+                            img_r = $fread(bdat, img_fd, 0, 512);
+                        end else
+                            for (k = 0; k < 512; k = k + 1) bdat[k] = secbyte(lb, k);
+                        b_dlen = 512; bphase = 1;
+                        if (inj_csw_fail) begin inj_csw_fail = 1'b0; b_stat = 1; sense_key = 3; end
+                    end
+                end
+                default: begin b_stat = 1; sense_key = 5; end
+                endcase
+            end
+        end
+    endtask
+    // un jeton IN sur l'endpoint 1 d'une clé
+    task bot_in;
+        integer k, nb;
+        begin
+            if (!configured) tx_hs(P_STALL);
+            else if (bphase == 0) tx_hs(P_NAK);
+            else if (bphase == 3) begin n_stall_sent = n_stall_sent + 1; tx_hs(P_STALL); end
+            else if (nak_left > 0) begin nak_left = nak_left - 1; tx_hs(P_NAK); end
+            else begin
+                if (bphase == 1) begin
+                    nb = b_dlen - b_off; if (nb > BMPS) nb = BMPS;
+                    for (k = 0; k < nb; k = k + 1) tp[1+k] = bdat[b_off + k];
+                end else begin                                          // CSW
+                    nb = 13;
+                    tp[1] = 8'h55; tp[2] = 8'h53; tp[3] = 8'h42; tp[4] = 8'h53;
+                    if (inj_bad_csw) tp[1] = 8'h56;
+                    tp[5] = b_tag[7:0]; tp[6] = b_tag[15:8]; tp[7] = b_tag[23:16]; tp[8] = b_tag[31:24];
+                    tp[9] = 8'h00; tp[10] = 8'h00; tp[11] = 8'h00; tp[12] = 8'h00; tp[13] = b_stat;
+                end
+                tx_data(ep1_tog ? P_D1 : P_D0, nb, 1'b0);
+                rx_pkt;
+                if (pk_ok && plen == 1 && pk[0] == P_ACK) begin
+                    if (inj_lose_ack_bulk) begin inj_lose_ack_bulk = 1'b0; n_lost_ack = n_lost_ack + 1; end
+                    else begin
+                        ep1_tog = ~ep1_tog;
+                        if (bphase == 1) begin
+                            b_off = b_off + nb;
+                            if (b_off >= b_dlen) begin bphase = 2; nak_left = nak_per_cmd; end
+                        end else begin bphase = 0; n_csw = n_csw + 1; inj_bad_csw = 1'b0; end
+                    end
+                end else have_pending = 1'b1;
+            end
+        end
+    endtask
+    // un jeton OUT sur l'endpoint 2 d'une clé : morceaux du CBW (31 octets)
+    task bot_out;
+        integer k, nb;
+        begin
+            rx_pkt;
+            if (configured && pk_ok && (pk[0] == P_D0 || pk[0] == P_D1) && crc16_pk(1, plen) == 16'h800D) begin
+                if (inj_nak_out_once) begin inj_nak_out_once = 1'b0; tx_hs(P_NAK); end
+                else if ((pk[0] == P_D1) == ep2_tog) begin
+                    nb = plen - 3;
+                    for (k = 0; k < nb; k = k + 1) if (cbw_n + k < 31) cbw[cbw_n + k] = pk[1+k];
+                    cbw_n = cbw_n + nb; ep2_tog = ~ep2_tog;
+                    tx_hs(P_ACK);
+                    if (nb < BMPS || cbw_n >= 31) begin process_cbw; cbw_n = 0; end
+                end else begin n_out_dup = n_out_dup + 1; tx_hs(P_ACK); end     // doublon : on acquitte sans le prendre
+            end
+        end
+    endtask
+
     // ---- Traitement d'une requête SETUP ----
     task handle_setup;
         integer wlen;
@@ -238,11 +410,11 @@ module fake_keyboard (inout wire dp, inout wire dm);
                 cin_len = (wlen < 18) ? wlen : 18; cin_off = 0; cin_tog = 1; ctrl_stage = 1;
             end else if (st[0] == 8'h80 && st[1] == 8'h06 && st[3] == 8'h02) begin
                 for (i = 0; i < 34; i = i + 1) cin[i] = cfg_desc[i];
-                cin_len = (wlen < 34) ? wlen : 34; cin_off = 0; cin_tog = 1; ctrl_stage = 1;
+                cin_len = (wlen < cfg_len) ? wlen : cfg_len; cin_off = 0; cin_tog = 1; ctrl_stage = 1;
             end else if (st[0] == 8'h00 && st[1] == 8'h05) begin
                 pend_addr = st[2][6:0]; addr_pend = 1; ctrl_stage = 2;
             end else if (st[0] == 8'h00 && st[1] == 8'h09) begin
-                configured = 1; ep1_tog = 0; ctrl_stage = 2;
+                configured = 1; ep1_tog = 0; ep2_tog = 0; bphase = 0; cbw_n = 0; ctrl_stage = 2;
             end else if (st[0] == 8'h21 && st[1] == 8'h0B) begin
                 protocol = st[2]; ctrl_stage = 2;
             end else if (st[0] == 8'h21 && st[1] == 8'h0A) begin
@@ -278,14 +450,14 @@ module fake_keyboard (inout wire dp, inout wire dm);
                     // ======== IN sur EP0 ========
                     else if (pk[0] == P_IN && tok_ep == 0) begin
                         if (ctrl_stage == 1) begin
-                            n = cin_len - cin_off; if (n > 8) n = 8;
+                            n = cin_len - cin_off; if (n > MPS) n = MPS;
                             for (i = 0; i < n; i = i + 1) tp[1+i] = cin[cin_off + i];
                             tx_data(cin_tog ? P_D1 : P_D0, n, inj_crc_once);
                             inj_crc_once = 1'b0;
                             rx_pkt;
                             if (pk_ok && plen == 1 && pk[0] == P_ACK) begin
                                 cin_off = cin_off + n; cin_tog = ~cin_tog;
-                                if (n < 8 || cin_off >= cin_len) ctrl_stage = 3;
+                                if (n < MPS || cin_off >= cin_len) ctrl_stage = 3;
                             end else have_pending = 1'b1;
                         end else if (ctrl_stage == 2) begin
                             if (inj_nak_status_once) begin
@@ -309,6 +481,8 @@ module fake_keyboard (inout wire dp, inout wire dm);
                         end
                     end
                     // ======== IN sur EP1 (rapports clavier) ========
+                    else if (pk[0] == P_IN && tok_ep == 1 && KIND == 1) bot_in;
+                    else if (pk[0] == P_OUT && tok_ep == 2 && KIND == 1) bot_out;
                     else if (pk[0] == P_IN && tok_ep == 1) begin
                         if (!configured) tx_hs(P_STALL);
                         else if (rq_head == rq_tail) tx_hs(P_NAK);
@@ -1758,7 +1932,7 @@ module tb_top_kbd;
     assign (highz1, weak0) dp = 1'b0;
     assign (highz1, weak0) dm = 1'b0;
     fake_keyboard kbd (.dp(dp), .dm(dm));
-    im1r_top #(.MONITOR_HEX("monitor_ref.hex"), .FONT_HEX("font_ref.hex"), .LED_MODE(3)) dut (
+    im1r_top #(.MONITOR_HEX("monitor_ref.hex"), .FONT_HEX("font_ref.hex"), .LED_MODE(3), .REMOTE_MASK(16'h0000), .REMOTE_SAFE(16'h0000)) dut (   // tout LOCAL (IM-1 d'avant la carte E/S) : ces bancs testent l'hote USB de la carte CPU, que REMOTE_MASK[0] = 1 (etape 3 et 4) met en reset
         .clk27(clk27), .s1(s1), .s2(s2), .led_n(led_n), .uart_tx(utx), .uart_rx(urx),
         .sd_clk(), .sd_cmd(), .sd_dat0(1'b1), .sd_dat3(),
         .usb_dp(dp), .usb_dm(dm), .tmds_clk_p(cp), .tmds_clk_n(cn), .tmds_d_p(dpp), .tmds_d_n(dnn));
@@ -1795,7 +1969,7 @@ module tb_top_noise;
     assign dp = spike ? 1'b1 : 1'bz;
     always begin #3100; if (noise) begin spike = 1'b1; #80; spike = 1'b0; end end
     fake_keyboard kbd (.dp(dp), .dm(dm));
-    im1r_top #(.MONITOR_HEX("monitor_ref.hex"), .FONT_HEX("font_ref.hex"), .LED_MODE(3)) dut (
+    im1r_top #(.MONITOR_HEX("monitor_ref.hex"), .FONT_HEX("font_ref.hex"), .LED_MODE(3), .REMOTE_MASK(16'h0000), .REMOTE_SAFE(16'h0000)) dut (   // tout LOCAL (IM-1 d'avant la carte E/S) : ces bancs testent l'hote USB de la carte CPU, que REMOTE_MASK[0] = 1 (etape 3 et 4) met en reset
         .clk27(clk27), .s1(s1), .s2(s2), .led_n(led_n), .uart_tx(utx), .uart_rx(urx),
         .sd_clk(), .sd_cmd(), .sd_dat0(1'b1), .sd_dat3(),
         .usb_dp(dp), .usb_dm(dm), .tmds_clk_p(cp), .tmds_clk_n(cn), .tmds_d_p(dpp), .tmds_d_n(dnn));
@@ -1830,7 +2004,7 @@ module tb_top_health;
     assign (highz1, weak0) dp = 1'b0;
     assign (highz1, weak0) dm = 1'b0;
     fake_keyboard kbd (.dp(dp), .dm(dm));
-    im1r_top #(.MONITOR_HEX("monitor_ref.hex"), .FONT_HEX("font_ref.hex")) dut (   // LED_MODE par défaut du sommet
+    im1r_top #(.MONITOR_HEX("monitor_ref.hex"), .FONT_HEX("font_ref.hex"), .REMOTE_MASK(16'h0000), .REMOTE_SAFE(16'h0000)) dut (   // LED_MODE par défaut du sommet ; tout LOCAL : les 6 LEDs de la carte CPU seule (la LED 5 = clavier local enuméré ; avec REMOTE_MASK[0] = 1 elle reste éteinte, rapport 15 §12 point 13)
         .clk27(clk27), .s1(s1), .s2(s2), .led_n(led_n), .ws2812(ws), .uart_tx(utx), .uart_rx(urx),
         .sd_clk(), .sd_cmd(), .sd_dat0(1'b1), .sd_dat3(),
         .usb_dp(dp), .usb_dm(dm), .tmds_clk_p(cp), .tmds_clk_n(cn), .tmds_d_p(dpp), .tmds_d_n(dnn));
@@ -1872,6 +2046,41 @@ module tb_top_health;
         if (ngap !== 1 || gap_min < 280000.0) begin $display("ECHEC : repos entre trames : %0d repos, minimum %0f ns (attendu >= 280 us)", ngap, gap_min); err = err + 1; end
         if (err == 0) $display("OK   tb_top_health : 6 LEDs allumees (LED_MODE 4 par defaut) ; WS2812 : 2 trames de 24 bits a 0 (0,40 us / 1,23 us), repos %0f us", gap_min / 1000.0);
         else          $display("ECHEC tb_top_health : %0d erreur(s)", err);
+        $finish;
+    end
+endmodule
+
+
+// =============================================================================
+//  tb_top_health_es : le sommet avec les réglages PAR DÉFAUT de la carte CPU livrée (étape 4 : REMOTE_MASK = 0299, REMOTE_SAFE = 0091),
+//  sans carte E/S branchée. LED_MODE 4 : les LEDs 0 à 4 s'allument (PLL vidéo, PLL USB, CPU en marche, SDRAM, bannière écrite),
+//  la LED 5 (clavier énuméré de la carte CPU) RESTE ÉTEINTE : le clavier est sur la carte E/S et l'hôte USB local est tenu en reset
+//  (rapport 15 §12 point 13). Même chose que ce que montre la vraie carte CPU (LEDs 0-4 allumées, 5 éteinte).
+// =============================================================================
+module tb_top_health_es;
+    reg clk27 = 0, s1 = 0, s2 = 0, urx = 1;
+    always #18.5185 clk27 = ~clk27;
+    wire [5:0] led_n; wire utx, cp, cn; wire [2:0] dpp, dnn; wire dp, dm; wire ws;
+    assign (highz1, weak0) dp = 1'b0;
+    assign (highz1, weak0) dm = 1'b0;
+    fake_keyboard kbd (.dp(dp), .dm(dm));                 // un clavier est branché sur les broches USB de la carte CPU : il ne doit PAS être vu
+    im1r_top #(.MONITOR_HEX("monitor_ref.hex"), .FONT_HEX("font_ref.hex")) dut (   // tous les réglages par défaut
+        .clk27(clk27), .s1(s1), .s2(s2), .led_n(led_n), .ws2812(ws), .uart_tx(utx), .uart_rx(urx),
+        .sd_clk(), .sd_cmd(), .sd_dat0(1'b1), .sd_dat3(),
+        .usb_dp(dp), .usb_dm(dm), .tmds_clk_p(cp), .tmds_clk_n(cn), .tmds_d_p(dpp), .tmds_d_n(dnn));
+    defparam dut.u_core.USB_MS_TICKS = 300;
+    defparam dut.u_core.USB_POLL_MS = 2;
+    reg oe_seen = 1'b0;
+    always @(dut.u_core.usb_oe) if (dut.u_core.usb_oe === 1'b1) oe_seen = 1'b1;
+    integer err = 0, n;
+    initial begin
+        for (n = 0; n < 400 && led_n !== 6'b100000; n = n + 1) #50000;
+        if (led_n !== 6'b100000) begin $display("ECHEC : LEDs 0 a 4 allumees et 5 eteinte attendues (led_n = 100000), led_n = %b", led_n); err = err + 1; end
+        #8000000;                                          // 8 ms de plus : le clavier branche sur la carte CPU ne doit jamais etre enumere
+        if (led_n !== 6'b100000) begin $display("ECHEC : led_n = %b apres 8 ms (le clavier local ne doit pas etre enumere)", led_n); err = err + 1; end
+        if (oe_seen) begin $display("ECHEC : l'hote USB de la carte CPU a pilote D+ / D- : il doit rester en reset (broches relachees)"); err = err + 1; end
+        if (err == 0) $display("OK   tb_top_health_es : reglages par defaut (etape 4), sans carte E/S : LEDs 0-4 allumees, LED 5 eteinte (clavier local jamais enumere, ligne USB relachee)");
+        else          $display("ECHEC tb_top_health_es : %0d erreur(s)", err);
         $finish;
     end
 endmodule

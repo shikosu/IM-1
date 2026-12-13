@@ -53,6 +53,7 @@ run tb_top_ref    tb_system_ref.v
 run tb_top_kbd    tb_system_ref.v      # sommet complet + faux clavier USB (LED_MODE 3)
 run tb_top_noise  tb_system_ref.v      # idem avec des parasites sur D+ (filtre de la ligne J)
 run tb_top_health tb_system_ref.v      # reglages par defaut (LED_MODE 4) : 6 LEDs allumees quand tout va bien ; WS2812 eteinte (pixel noir en boucle)
+run tb_top_health_es tb_system_ref.v   # reglages par defaut de l'etape 4, sans carte E/S : LEDs 0-4 allumees, LED 5 eteinte, hote USB local au repos
 run tb_leds_sante tb_system_ref.v      # LED_MODE 4 au niveau du coeur : 111111, prise de main par W F030, retour apres reset
 run tb_monitor_uart_ref tb_system_ref.v # console UART du moniteur de mise en route
 run tb_sd_ref     tb_system_ref.v      # carte microSD : init, S, L, erreurs
@@ -112,6 +113,121 @@ for tbm in tb_sdram_ok tb_sdram_fault; do   # IM-1 complet (im1r_core) + modele 
     echo "$out"
     case "$out" in OK*) ;; *) status=1 ;; esac
 done
+python3 outils/im1asm.py exemples/link_sim.asm build/link_prog.hex > /dev/null
+sed -e 's/^\.equ NOUT,   16 /.equ NOUT,   2  /' -e 's/^\.equ NIN,    0  /.equ NIN,    200/' exemples/link_test.asm > build/link_test_rtl.asm
+python3 outils/im1send.py build/link_test_rtl.asm --words-out build/link_test_rtl_words.hex > /dev/null
+# carte E/S (rapport 15) : pont + esclave avec retards des fils ; CPU complet avec et sans la carte ;
+# tb_link_prog* : moniteur + link_test.asm raccourci, liaison juste (environ 40 s) puis fil AD[3] coupe (environ 3 min)
+python3 outils/im1asm.py exemples/uart_sim.asm build/uart_prog.hex > /dev/null
+python3 outils/im1send.py exemples/hello.asm --words-out build/hello_words.hex > /dev/null
+# etape 2 (rapport 15) : l'UART est sur la carte E/S. tb_uart_sys* : programme direct (retrait d'un octet par lecture, emission) ;
+# tb_uart_mon : le moniteur pilote par l'UART de la carte E/S comme im1send.py (120 mots + hello, echo exact ; quelques minutes) ;
+# tb_uart_mon_absent : sans carte, invite affichee puis curseur immobile ; tb_uart_mon_nozero : controle negatif (sans REMOTE_SAFE il bouge)
+printf '%-21s ' mk_es_usb
+out=$(python3 outils/mk_es_usb.py --check | tail -1); echo "$out"   # es/usb_kbd_es.v (hote USB low-speed de l etape 3, plus utilise depuis l etape 5) = copie a jour de im1_ref.v
+case "$out" in OK*) ;; *) status=1 ;; esac
+printf '%-21s ' mk_es_audio
+out=$(python3 outils/mk_es_audio.py --check | tail -1); echo "$out"   # es/audio_es.v (FIFO + I2S de la carte E/S) = copie a jour de im1_ref.v
+case "$out" in OK*) ;; *) status=1 ;; esac
+for tbm in tb_link tb_link_sys tb_link_absent tb_link_prog tb_link_prog_fault tb_uart_sys tb_uart_sys_absent tb_uart_mon_absent tb_uart_mon_absent3 tb_uart_mon_nozero tb_uart_mon; do
+    printf '%-21s ' "$tbm"
+    if ! iverilog -g2005 -DIM1_SIM -s "$tbm" -o "build/$tbm" tb_link.v es/es_ref.v es/usb_host_es.v es/audio_es.v im1_ref.v 2> "build/$tbm.log"; then
+        echo "ECHEC de compilation (voir build/$tbm.log)"; status=1; continue
+    fi
+    out=$(vvp -n "build/$tbm" | tee -a "build/$tbm.log" | grep -E '^(OK|ECHEC)' | tail -1)
+    echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+done
+# etape 3 (rapport 15) : le clavier USB est branche sur la carte E/S (REMOTE_MASK = 0219, REMOTE_SAFE = 0011).
+# tb_kbd_sys : kbd_sim.asm, faux clavier sur les broches USB de la carte E/S (enumeration, FIFO, debordement, LEDs) ;
+# tb_kbd_sys_absent : sans carte, tout lit 0 ; tb_kbd_sys_nosafe : controle negatif (sans le bit clavier de REMOTE_SAFE : FFFF) ;
+# tb_kbd_mon : le moniteur tape au clavier de la carte E/S, echo par l'UART de la carte E/S (tb_uart_mon_absent3 est dans la boucle ci-dessus)
+python3 outils/im1asm.py exemples/kbd_sim.asm build/kbd_prog.hex > /dev/null
+for tbm in tb_kbd_sys tb_kbd_sys_led3 tb_kbd_sys_absent tb_kbd_sys_nosafe tb_kbd_mon; do
+    printf '%-21s ' "$tbm"
+    if ! iverilog -g2005 -DIM1_SIM -s "$tbm" -o "build/$tbm" tb_kbd.v tb_system_ref.v es/es_ref.v es/usb_host_es.v es/audio_es.v im1_ref.v 2> "build/$tbm.log"; then
+        echo "ECHEC de compilation (voir build/$tbm.log)"; status=1; continue
+    fi
+    out=$(vvp -n "build/$tbm" | tee -a "build/$tbm.log" | grep -E '^(OK|ECHEC)' | tail -1)
+    echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+done
+# etape 4 (rapport 15) : le son est sur la carte E/S (REMOTE_MASK = 0299, REMOTE_SAFE = 0091).
+# tb_aud_sys : aud_sim.asm (registres, lecture de 64 mots, flux continu de 1 400 mots comme play.asm), sortie I2S de la carte E/S relue par un
+# recepteur independant (echantillons justes, trames espacees de 1 600 cycles exactement, BCLK intact, pa_en juste ; environ 3 min) ;
+# tb_aud_sys_absent : sans carte, tout lit 0 ; tb_aud_sys_nosafe : controle negatif (sans le bit du son de REMOTE_SAFE : FFFF, le programme se bloque)
+python3 outils/im1asm.py exemples/aud_sim.asm build/aud_prog.hex > /dev/null
+for tbm in tb_aud_sys tb_aud_sys_absent tb_aud_sys_nosafe; do
+    printf '%-21s ' "$tbm"
+    if ! iverilog -g2005 -DIM1_SIM -s "$tbm" -o "build/$tbm" tb_aud.v es/es_ref.v es/usb_host_es.v es/audio_es.v im1_ref.v 2> "build/$tbm.log"; then
+        echo "ECHEC de compilation (voir build/$tbm.log)"; status=1; continue
+    fi
+    out=$(vvp -n "build/$tbm" | tee -a "build/$tbm.log" | grep -E '^(OK|ECHEC)' | tail -1)
+    echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+done
+# etape 5 (rapport 15) : DEUX ports USB sur la carte E/S, low-speed ET full-speed, n'importe quel appareil sur n'importe quel port (REMOTE_MASK = 0399, REMOTE_SAFE = 0191).
+# tb_usb5_* : usb_sim.asm recopie USB_PORTS (0xF080), KBD_STATUS et les evenements clavier en RAM ; faux appareils (tb_system_ref.v : low/full-speed, clavier, cle classe 8/6/0x50,
+# imprimante) sur les deux ports : mix = clavier LS + cle FS (1B15) ; fskbd = clavier FS seul (1700) ; 2kbd / 2cle = un seul clavier / une seule cle geres (arbitre) ;
+# cle8 = EP0 de 8 octets (descripteur en 3 paquets) + appareil inconnu ; plug = debranchements / rebranchements ; none = rien (0000) ;
+# skewp / skewm = horloges des appareils a +/- 0,25 % ; SOF full-speed (CRC5, numeros consecutifs) et keep-alive low-speed verifies. Environ 15 s chacun
+python3 outils/im1asm.py exemples/usb_sim.asm build/usb_prog.hex > /dev/null
+for tbm in tb_usb5_mix tb_usb5_fskbd tb_usb5_2kbd tb_usb5_cle8 tb_usb5_2cle tb_usb5_plug tb_usb5_none tb_usb5_skewp tb_usb5_skewm; do
+    printf '%-21s ' "$tbm"
+    if ! iverilog -g2005 -DIM1_SIM -s "$tbm" -o "build/$tbm" tb_usb5.v tb_system_ref.v es/es_ref.v es/usb_host_es.v es/audio_es.v im1_ref.v 2> "build/$tbm.log"; then
+        echo "ECHEC de compilation (voir build/$tbm.log)"; status=1; continue
+    fi
+    out=$(vvp -n "build/$tbm" | tee -a "build/$tbm.log" | grep -E '^(OK|ECHEC)' | tail -1)
+    echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+done
+# etape 6 (rapport 15) : lecture de secteurs d'une cle USB (protocole BOT + commandes SCSI TEST UNIT READY / REQUEST SENSE / READ CAPACITY / READ(10)).
+# tb_usb6u (SCEN 0 a 8) : l'hote USB de la carte E/S seul, face a une cle simulee (tb_system_ref.v, KIND 1) : paquets bulk de 64 / 16 / 8 octets (CBW en plusieurs morceaux),
+# NAK, cle « pas prete », ACK perdu (doublon), CSW d'etat 1 (code 5 + sense key), STALL (re-enumeration), CSW faux, blocs de 2048 octets (refusee), cle debranchee en pleine lecture.
+# tb_usb6_* : systeme complet, le CPU lit des secteurs par les registres DSK_* (exemples/usb_disk.asm) : a = cle port 1, b = cle port 2 + clavier port 1, c = pas de cle,
+# d = cle debranchee en pleine lecture, e = bulk de 8 octets.
+python3 outils/im1asm.py exemples/usb_disk.asm build/disk_prog.hex > /dev/null
+for sc in 0 1 2 3 4 5 6 7 8; do
+    bm=64; [ $sc = 1 ] && bm=8; [ $sc = 2 ] && bm=16
+    tbm="tb_usb6u_s$sc"
+    printf '%-21s ' "$tbm"
+    if ! iverilog -g2005 -DIM1_SIM -Ptb_usb6u.SCEN=$sc -Ptb_usb6u.BM=$bm -s tb_usb6u -o "build/$tbm" tb_usb6u.v tb_system_ref.v im1_ref.v es/usb_host_es.v 2> "build/$tbm.log"; then
+        echo "ECHEC de compilation (voir build/$tbm.log)"; status=1; continue
+    fi
+    out=$(vvp -n "build/$tbm" | tee -a "build/$tbm.log" | grep -E '^(OK|ECHEC)' | tail -1)
+    echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+done
+for tbm in tb_usb6_a tb_usb6_b tb_usb6_c tb_usb6_d tb_usb6_e; do
+    printf '%-21s ' "$tbm"
+    if ! iverilog -g2005 -DIM1_SIM -s "$tbm" -o "build/$tbm" tb_usb6.v tb_system_ref.v es/es_ref.v es/usb_host_es.v es/audio_es.v im1_ref.v 2> "build/$tbm.log"; then
+        echo "ECHEC de compilation (voir build/$tbm.log)"; status=1; continue
+    fi
+    out=$(vvp -n "build/$tbm" | tee -a "build/$tbm.log" | grep -E '^(OK|ECHEC)' | tail -1)
+    echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+done
+# etape 7 (rapport 15 §19) : lire une cle FAT32 et copier ses fichiers sur la SD. exemples/usb.asm et exemples/usb_fat_sim.asm sont GENERES par outils/mk_usb.py
+# (outils/usb_main.asm + usb_drv.asm + le code FAT32 du moniteur outils/fs_fragment.asm) : on verifie qu'ils sont a jour.
+# test_usb_emu : usb.asm dans l'emulateur (cle emulee DiskKey sur les registres DSK_*, SD emulee du moniteur) : ls, cp /usb/X /sd/Y avec verification, tailles limites,
+#                clusters de 512 / 4096 / 16384 octets, fichier fragmente, noms longs, erreurs (absent, dossier, cle absente, secteur en erreur, cle retiree), fsck.fat de la SD.
+# tb_usb7 : le code FAT32 reel sur le CPU RTL + la carte E/S RTL + la cle simulee qui sert une IMAGE FAT32 (build/usb7.img, outils/mk_usb7.py) : montage, racine, A.BIN, FRAG.BIN.
+printf '%-21s ' mk_usb
+out=$(python3 outils/mk_usb.py --check | tr '\n' ' '); echo "$out"
+case "$out" in *PAS*) status=1 ;; esac
+printf '%-21s ' test_usb_emu
+out=$(python3 outils/test_usb_emu.py 2>&1 | tail -1); echo "$out"
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+python3 outils/im1asm.py exemples/usb_fat_sim.asm build/usb_fat_sim.hex > /dev/null
+python3 outils/mk_usb7.py > /dev/null
+printf '%-21s ' tb_usb7
+if ! iverilog -g2005 -DIM1_SIM -s tb_usb7 -o build/tb_usb7 tb_usb7.v tb_usb6.v tb_system_ref.v es/es_ref.v es/usb_host_es.v es/audio_es.v im1_ref.v 2> build/tb_usb7.log; then
+    echo "ECHEC de compilation (voir build/tb_usb7.log)"; status=1
+else
+    out=$(vvp -n build/tb_usb7 | tee -a build/tb_usb7.log | grep -E '^(OK|ECHEC)' | tail -1)
+    echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+fi
 run tb_system_ref tb_system_ref.v      # le plus long (environ 1 minute)
 [ $status -eq 0 ] && echo "Tous les tests passent." || echo "Au moins un test a echoue."
 exit $status

@@ -14,6 +14,7 @@ Instructions : ADD SUB AND OR XOR SLL SRL SRA, ADDI, LW, SW, LLI, LUI,
 Pseudo : NOP MOV CMP TST NEG INC DEC LI(2 mots) J(=B) CALL(=JAL) RET JR PUSH(2) POP(2)
 """
 import os, re, sys, unicodedata
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 ALU = {'ADD': 0, 'SUB': 1, 'AND': 2, 'OR': 3, 'XOR': 4, 'SLL': 5, 'SRL': 6, 'SRA': 7}
 MULDIV = {'MUL': 0, 'MULHU': 1, 'MULH': 2, 'DIVU': 4, 'REMU': 5, 'DIV': 6, 'REM': 7}   # ISA v1.1 : opcode 0xA, fn
@@ -268,7 +269,12 @@ class Asm:
 
 if __name__ == '__main__':
     src, dst = sys.argv[1], sys.argv[2]
-    a = Asm(open(src, encoding='utf-8').read(), os.path.dirname(os.path.abspath(src)))
+    _base = os.path.dirname(os.path.abspath(src))
+    _text = open(src, encoding='utf-8').read()
+    if re.search(r'^\s*([A-Za-z0-9_]+:\s*)?(LDV|STV|CP32|ADD32|SUB32|CMP32|ADDK|SUBK|SHL32|SHR32|CLR32|BEQI|BNEI|BLTUI|BGEUI)\s', _text, re.M):
+        import asmpp                      # le programme utilise les macros d'asmpp.py (LDV, STV, CP32...)
+        _text = asmpp.expand(expand_includes(_text, _base))
+    a = Asm(_text, _base)
     a.assemble()
     open(dst, 'w', encoding='utf-8').write(a.hexfile(sys.argv[3] if len(sys.argv) > 3 else src))
     for name in sorted(a.labels, key=lambda k: a.labels[k]):

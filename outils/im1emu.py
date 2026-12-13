@@ -209,6 +209,90 @@ SD_WORD_CYCLES = 68                # SD_WORD : durée d'un échange de 16 bits e
 AUD_FIRST = 8 * 50                 # le 1er échantillon est choisi ~8 périodes de BCLK après le reset
 
 
+class DiskKey:
+    """Une cle USB telle que la voit le CPU a travers la carte E/S : registres DSK_* 0xF080-0xF08A (rapport 15, etape 6).
+    image : bytes (secteurs de 512 octets) ; latency : cycles entre la commande et la fin de la lecture (le programme doit sonder « occupe »).
+    Comme la carte reelle : DSK_CMD = 1 lit le secteur DSK_LBA (tampon de 256 mots, mot k = {octet 2k, octet 2k+1}, DSK_DATA avance le pointeur),
+    2 = ecriture refusee (0x20), secteur hors de la cle = 0x21, cle absente / pas prete = 0x01. `fail` : dict LBA -> valeur de DSK_ERR a rendre
+    (ex. {7: 0x0305}) ; `present` peut etre mis a False en cours de route (cle debranchee)."""
+
+    def __init__(self, image, latency=3000):
+        self.image = bytes(image)
+        self.size = len(self.image) // 512
+        self.latency = latency
+        self.present = True
+        self.fail = {}
+        self.lba = 0
+        self.ptr = 0
+        self.err = 0
+        self.buf = [0] * 256
+        self.busy_until = None
+        self.pending = None
+        self.reads = []                # LBA lus, dans l'ordre (pour les tests)
+
+    def _settle(self, cycles):
+        if self.busy_until is not None and cycles >= self.busy_until:
+            self.busy_until = None
+            lba = self.pending
+            if not self.present:
+                self.err = 0x0002
+            elif lba in self.fail:
+                self.err = self.fail[lba]
+            else:
+                sec = self.image[lba * 512:(lba + 1) * 512]
+                self.buf = [(sec[2 * k] << 8) | sec[2 * k + 1] for k in range(256)]
+                self.reads.append(lba)
+                self.err = 0
+
+    def read(self, r, cycles):
+        self._settle(cycles)
+        busy = self.busy_until is not None
+        if r == 0x80:
+            return 0x001B if self.present else 0
+        if r == 0x81:
+            return (int(self.present) << 3) | (int((self.err & 0xFF) != 0) << 2) | (int(busy) << 1) | int(self.present and not busy)
+        if r == 0x83:
+            return self.lba & 0xFFFF
+        if r == 0x84:
+            return (self.lba >> 16) & 0xFFFF
+        if r == 0x85:
+            v = self.buf[self.ptr]
+            self.ptr = (self.ptr + 1) & 0xFF
+            return v
+        if r == 0x86:
+            return self.ptr
+        if r == 0x87:
+            return self.size & 0xFFFF
+        if r == 0x88:
+            return (self.size >> 16) & 0xFFFF
+        if r == 0x89:
+            return self.err
+        return 0
+
+    def write(self, r, v, cycles):
+        self._settle(cycles)
+        if r == 0x82:
+            if self.busy_until is not None:
+                return
+            if v == 2:
+                self.err = 0x0020
+            elif v == 1:
+                if not self.present:
+                    self.err = 0x0001
+                elif self.lba >= self.size:
+                    self.err = 0x0021
+                else:
+                    self.err = 0
+                    self.pending = self.lba
+                    self.busy_until = cycles + self.latency
+        elif r == 0x83:
+            self.lba = (self.lba & 0xFFFF0000) | (v & 0xFFFF)
+        elif r == 0x84:
+            self.lba = (self.lba & 0xFFFF) | ((v & 0xFFFF) << 16)
+        elif r == 0x86:
+            self.ptr = v & 0xFF
+
+
 class IM1:
     """sdram_wait : cycles d'attente AJOUTÉS à chaque LW/SW dans une fenêtre SDRAM (0 = aussi rapide que la BSRAM).
     Par défaut (None) : 7 cycles par LW et 5 par SW, soit LW = 12 cycles et SW = 8, MESURÉS en simulation de l'IM-1 complet
@@ -240,6 +324,7 @@ class IM1:
         self.cursor = 0
         self.cursor_ctrl = 0
         self.leds = 0
+        self.key = None            # DiskKey : cle USB sur la carte E/S (registres 0xF080-0xF08A), None = pas de carte E/S
         self.sd_cs = 0
         self.sd_fast = 0
         self.sd_rx = 0xFF
@@ -365,6 +450,8 @@ class IM1:
             self.watch[a](v)
 
     def io_read(self, r):
+        if self.key is not None and 0x80 <= r <= 0x8A:
+            return self.key.read(r, self.cycles)
         if r == 0x00:
             return 1 if self.kbd else 0       # clavier USB : file d'événements {modificateurs, code HID}
         if r == 0x01:
@@ -423,6 +510,9 @@ class IM1:
         return 0
 
     def io_write(self, r, v):
+        if self.key is not None and 0x80 <= r <= 0x8A:
+            self.key.write(r, v, self.cycles)
+            return
         if r == 0x10:
             self.cursor = v & 0xFFF
         elif r == 0x11:
