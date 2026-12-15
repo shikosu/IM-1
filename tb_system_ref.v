@@ -171,6 +171,9 @@ module fake_keyboard (inout wire dp, inout wire dm);
     endfunction
 
     // ---- Réception d'un paquet (gère aussi reset bus et keep-alive) ----
+    // (declarees ici, avant la tache rx_pkt qui les remet a 0 : Icarus 13 refuse une variable employee avant sa declaration)
+    reg        ep2_tog = 1'b0;
+    integer    bphase = 0, cbw_n = 0, b_dlen = 0, b_off = 0, nak_left = 0;
     reg have_pending = 1'b0;            // un paquet déjà reçu reste à traiter
     task rx_pkt;
         integer ones, nb, done, err;
@@ -271,8 +274,6 @@ module fake_keyboard (inout wire dp, inout wire dm);
     //  Clé USB (KIND 1) : protocole BOT (« Bulk-Only Transport ») + commandes SCSI, comme un vrai lecteur
     //   EP1 IN (bulk), EP2 OUT (bulk). Phases : 0 repos, 1 données à envoyer, 2 CSW à envoyer, 3 STALL (erreur)
     // =========================================================================
-    reg        ep2_tog = 1'b0;
-    integer    bphase = 0, cbw_n = 0, b_dlen = 0, b_off = 0, nak_left = 0;
     reg  [7:0] cbw  [0:30];
     reg  [7:0] bdat [0:511];
     reg [31:0] b_tag = 32'd0;

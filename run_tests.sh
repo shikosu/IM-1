@@ -75,8 +75,8 @@ out=$(python3 outils/test_stream_emu.py 2>&1 | tail -1); echo "$out"   # M6 : AP
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 for sc in flat1 mbr8 far frag full run; do   # systeme de fichiers FAT32 du moniteur (emulateur Python + fsck.fat/mtools)
     printf '%-21s ' "fat32_$sc"
-    out=$(python3 outils/test_fs_emu.py $sc 2>&1 | grep -c '^ECHEC')
-    [ "$out" = "0" ] && echo "OK" || { echo "ECHEC ($out)"; status=1; }
+    out=$(python3 outils/test_fs_emu.py $sc 2>&1 | tail -1)   # derniere ligne « echecs : 0 » (un script qui plante n'est plus compte comme juste)
+    [ "$out" = "echecs : 0" ] && echo "OK" || { echo "ECHEC ($out)"; status=1; }
 done
 printf '%-21s ' test_readline_emu
 out=$(python3 outils/test_readline_emu.py 2>&1 | tail -1); echo "$out"   # edition de la ligne de commande : curseur, insertion, historique, flèches USB et terminal
