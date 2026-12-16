@@ -325,6 +325,7 @@ class IM1:
         self.cursor_ctrl = 0
         self.leds = 0
         self.key = None            # DiskKey : cle USB sur la carte E/S (registres 0xF080-0xF08A), None = pas de carte E/S
+        self.gfx = None            # GfxCard (outils/gfx_card.py) : carte graphique (rapport 16) ; None = IM-1 sans carte graphique, comme avant
         self.sd_cs = 0
         self.sd_fast = 0
         self.sd_rx = 0xFF
@@ -426,6 +427,8 @@ class IM1:
             return self.sdram_get((self.bank[(a >> 14) & 1] << 13) | (a & 0x1FFF))
         if (a >> 8) == 0xF0:
             return self.io_read(a & 0xFF)
+        if self.gfx is not None and self.gfx.win and a < 0xF000:   # 0xE000-0xEFFF : fenêtre sur la SDRAM de la carte graphique
+            return self.gfx.read(a, self)
         return 0
 
     def write(self, a, v):
@@ -446,12 +449,16 @@ class IM1:
             self._sd()[(self.bank[(a >> 14) & 1] << 13) | (a & 0x1FFF)] = v
         elif (a >> 8) == 0xF0:
             self.io_write(a & 0xFF, v)
+        if self.gfx is not None and a >= 0x8000:       # carte graphique : registres, miroir (EN PLUS de l'écriture locale), fenêtre
+            self.gfx.write(a, v, self)
         if a in self.watch:
             self.watch[a](v)
 
     def io_read(self, r):
         if self.key is not None and 0x80 <= r <= 0x8A:
             return self.key.read(r, self.cycles)
+        if self.gfx is not None and (0xA0 <= r <= 0xBF or r == 0xF0):   # registres de la carte graphique ; LINK_STAT [2], [3]
+            return self.gfx.io_read(r, self)
         if r == 0x00:
             return 1 if self.kbd else 0       # clavier USB : file d'événements {modificateurs, code HID}
         if r == 0x01:

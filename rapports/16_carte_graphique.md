@@ -354,9 +354,9 @@ naturellement (1 mot = 1 pixel). F32Z est abandonné.
 
 | Usage | Taille | Blocs |
 |---|---|---|
-| VRAM miroir | 3 072 × 16 | 3 |
+| VRAM miroir (3 mémoires de 1 024 × 16 : une seule de 3 072 mots prenait 4 blocs) | 3 072 × 16 | 3 |
 | Attributs miroir | 384 × 16 | 1 |
-| Police 8×16 (2 ports de lecture, §8.2) | 4 096 × 8 | 2 |
+| Police 8×16 (un port, lu 2 fois par pixel en 720p, §8.2) | 4 096 × 8 | 2 |
 | Tampons de ligne image F16 (2 × 1 280 pixels, 2 horloges) | 2 560 × 16 | 3 |
 | Tampon de ligne image 4 bits (2 × 64 mots) | 128 × 16 | 1 |
 | FIFO de commandes | 1 024 × 16 | 1 |
@@ -389,8 +389,10 @@ lignes 93-94, positives) pour les bancs qui ne regardent que la mécanique (mire
    compteur d'images, soulignement).
    - 480p : **identique** à la carte CPU, pixel pour pixel.
    - 720p : texte en cellules de **16×24** : ×2 en horizontal ; en vertical, la ligne de sortie k (0 … 23) de la cellule
-     vaut `police[ligne ⌊2k/3⌋] OU police[ligne ⌊(2k+1)/3⌋]`. Les deux lignes sont lues en même temps par les **deux
-     ports** de la ROM de police. Le curseur occupe les lignes k où ⌊(2k+1)/3⌋ ≥ 14 (k = 21-23). 80 × 16 = 1 280,
+     vaut `police[ligne ⌊2k/3⌋] OU police[ligne ⌊(2k+1)/3⌋]`. Les deux lignes sont lues l'une après l'autre par le
+     **seul port** de la ROM de police : en 720p un pixel de police dure 2 cycles (×2 horizontal), ligne ⌊2k/3⌋ au cycle
+     pair, ⌊(2k+1)/3⌋ au cycle impair, OU gardé 1 cycle. (Prévu d'abord avec les deux ports lus ensemble : la synthèse
+     recopie alors la ROM, 4 blocs au lieu de 2 ; mesuré à l'étape 2.) Le curseur occupe les lignes k où ⌊(2k+1)/3⌋ ≥ 14 (k = 21-23). 80 × 16 = 1 280,
      30 × 24 = 720 : plein écran.
      *Pourquoi* : un simple ×1,5 « au plus proche » répète une ligne sur deux : un trait horizontal fait 1 ou 2 lignes
      selon sa position, l'écriture paraît inégale. Avec le OU, chaque ligne de la police couvre exactement 2 lignes de
@@ -462,7 +464,7 @@ blanking vertical aussi (copie des registres d'affichage, §4.2).
 
 Les commandes sont écrites mot par mot dans `GFX_CMD` (0xF0A3) et passent par une FIFO de 1 024 mots. En-tête :
 [15:8] = code, [7:0] = paramètre ; la longueur est **fixe** pour chaque code. Une commande inconnue est sautée (son
-en-tête seul) et comptée dans `GFX_CERR` (`GFX_ERR` ne compte que les paquets mal formés sur le bus).
+en-tête seul) et comptée dans `GFX_CERR` (`GFX_ERR` ne compte que les incidents du bus : paquets mal formés, transactions abandonnées).
 
 **Contrôle de flux par le programme** : la carte n'attend jamais (§5.2). Un mot écrit dans `GFX_CMD` quand la FIFO est
 pleine est **perdu** : `GFX_LOST` + 1 et `GFX_STAT[10]` = 1 (collant jusqu'à la lecture de `GFX_LOST`). Règle : lire
@@ -787,4 +789,106 @@ IDIV = 15 (ou un multiple), donc une fréquence de comparaison de 27/15 = 1,8 MH
   parallèle ; 20 min 35 s pour le premier passage, machine moins chargée).
 - `gw_sh` marche en ligne de commande (§13.1) : resynthèse de la carte E/S = chiffres identiques au rapport Gowin de Téo.
 
-## 20. Étape 1 — (à rédiger quand elle est faite)
+## 20. Étape 1 — la liaison
+
+### 20.1 Les fichiers
+
+| Fichier | Contenu |
+|---|---|
+| `im1_ref.v` | **carte CPU** : nouveau module `im1r_gbridge` (pont vers la carte graphique, FIFO de 8 écritures postées) ; `im1r_bridge` + entrée `bus_free` ; `im1r_core` : paramètres `GFX_MASK`, `GFX_MIRROR`, `GFX_WIN`, décodage, `LINK_STAT[3:2]` ; `im1r_top` : ports `bus_req_gfx`/`bus_ack_gfx`/`bus_rdy_n_gfx`, hôte USB local et `pll_usb` seulement en simulation |
+| `im1_ref.cst`, `im1_ref.sdc` | broches 41/71/72 ; contraintes de la carte CPU (nouvelles : l'ancien projet Gowin n'en avait pas) |
+| `gfx/gfx_ref.v` | **carte graphique** : `im1gfx_link` (esclave du bus), `im1gfx_afifo` (FIFO asynchrone, Gray), `im1gfx_core`, `im1gfx_top` |
+| `gfx/gfx_ref.cst`, `gfx/gfx_ref.sdc`, `gfx/build_gfx.tcl` | broches, horloges, synthèse en ligne de commande (`sh gfx/gw_build.sh gfx/build_gfx.tcl <dossier>`) |
+| `tb_glink.v`, `exemples/gfx_link_sim.asm` | bancs (écrits par le vérificateur à partir de ce rapport) |
+| `tb_top_sansusb.v` | carte CPU vue par la synthèse (sans hôte USB local) |
+| `exemples/gfx_link_test.asm` | **essai de la liaison sur les vraies cartes** |
+| `outils/gfx_card.py`, `outils/im1emu.py`, `outils/test_gfx_link_emu.py` | émulation de la carte graphique (registres, miroir, coût du pont, défauts injectables) ; crochets de 7 lignes dans l'émulateur |
+| `gfx/run_gfx_tests.sh`, `gfx/mutants.py` | bancs de la carte graphique (appelés par `run_tests.sh`) ; mutants |
+
+### 20.2 Ce que les bancs vérifient
+
+| Banc | Vérifie |
+|---|---|
+| `tb_glink` | pont + carte avec retards de fils, 6 réglages (fils 2-15 ns, `clk_core` 74,25 et 54 MHz, 720p/480p) + 1 réglage piégé (AD[3] coupé, doit échouer) ; ≈ 11 500 transactions aléatoires avec `bus_free` qui tombe au hasard ; `GFX_ID`, valeurs au reset, `GFX_CNT`, 8 écritures postées sans attente et la 9e en attente, ordre écriture → lecture dans le domaine du cœur, paquets mal formés (`GFX_ERR`, pas d'`ACK`, la liaison repart), `bus_rst_n` au milieu d'un paquet, collisions, établissement/maintien |
+| `tb_glink_absent` | carte absente : écritures jetées sans attente, lecture 0x0000 + `rfail` au cycle suivant, bus jamais pris |
+| `tb_glink_timeout` | carte muette : délai, lecture 0x0000, `stat[1]` collant jusqu'à `stat_clr`, la liaison repart |
+| `tb_glink_sys` | IM-1 complet + carte E/S + carte graphique sur le bus partagé : `gfx_link_sim.asm`, 100 tours mêlant les deux cartes, rafale de 12 écritures postées, compteurs des deux cartes justes, jamais deux `REQ` ensemble, aucune collision |
+| `tb_glink_sys_absent` | le même programme sans carte graphique : il finit, lit 0, la carte E/S reste juste |
+| `tb_top_sansusb` | la carte CPU telle que synthétisée (sans hôte USB local) : invite du moniteur, touche tapée au clavier de la carte E/S |
+| `test_gfx_link_emu` | `gfx_link_test.asm` dans l'émulateur : carte présente (« RESULTAT : OK »), absente, muette, fil AD collé, paquets mal formés |
+
+**Résultats en simulation (15/12/2026)** : les 7 tests de l'étape 1 passent (`tb_glink` : 11 511 transactions sur
+6 réglages, le réglage piégé échoue comme prévu ; `tb_glink_sys` : 0 erreur des deux cartes). Mutants (`python3 gfx/mutants.py
+gfx/gfx_ref.v im1_ref.v`, ≈ 40 s) : **les 20 défauts injectés sont détectés**, chaque banc en détecte au moins un
+(tb_glink 11, tb_glink_timeout 11, tb_glink_sys 7, tb_glink_absent 1, tb_glink_sys_absent 1). Au premier passage, M09
+(« la réponse en retard d'une lecture abandonnée n'est pas jetée ») passait : dans le scénario du banc, la valeur
+périmée était écrasée par la bonne avant d'être prise (le cœur est 3 fois plus rapide que le bus) ; le vérificateur a
+rendu l'essai robuste (cœur ralenti à 7,4 MHz, 3 dates de reprise, valeurs toutes différentes). **Suite complète** (`run_tests.sh`, qui appelle `gfx/run_gfx_tests.sh`) : « Tous les tests passent » ; **contrôle
+croisé** avec l'étape 8 non commitée (`im1emu.py`, `run_tests.sh`, `tb_system_ref.v` fusionnés sans conflit) : tout passe aussi,
+bancs `tb_usb8u_s0-7`, `tb_usb8`, `tb_usb8_fsck` compris. Durée des tests de la carte graphique : ≈ 45 s (dont 25 s pour
+`tb_top_sansusb`).
+
+**Synthèse (`gw_sh`, GW2AR-LV18QN88C8/I7)** :
+
+| | Logique (LUT + ALU + SSRAM) | Registres | BSRAM | rPLL | E/S | Fmax | Marge de setup |
+|---|---|---|---|---|---|---|---|
+| Carte CPU avant (51f71cc, sans `.sdc`) | 2 518 / 20 736 (13 %) | 1 015 | 44/46 | 2/2 | 44/66 | `clk_pix` 47,9 MHz | 9 violations sur l'horloge inventée `O_sdram_clk_d_4` (pire −2,628 ns) |
+| Carte CPU après (étape 1, avec `im1_ref.sdc`) | 2 899 (14 %) : 2 620 LUT | 1 410 | 44/46 | **1/2** | 45/66 | `clk_pix` 50,0 MHz | **0 violation** : +17,134 ns (setup), +0,211 ns (hold) |
+| Carte graphique (étape 1) | 547 (3 %) | 440 | 0/46 | 1/2 | 31/66 | `clk_core` 141,7 MHz (74,25 visés), `bus_clk` 153,4 MHz | +6,411 ns (setup), +0,334 ns (hold) |
+
+Le pont et le miroir coûtent ≈ 380 LUT et 395 bascules sur la carte CPU ; une rPLL y est libérée (`pll_usb`). Les 9
+« violations » de la carte CPU disparaissent avec le fichier de contraintes : elles venaient d'une horloge à 100 MHz que
+Gowin inventait faute de `.sdc` (point de §2). **[À VÉRIFIER]** : le nom `O_sdram_clk_d_s0` cité par `im1_ref.sdc` vient
+de la synthèse ; s'il change, l'horloge inventée revient (regarder le rapport de timing après chaque synthèse).
+
+Choix faits pendant l'étape :
+- `im1r_bridge` a aussi une sortie `on_bus` ; le pont graphique part si `~on_bus_E/S & ~attente_E/S` : la carte E/S passe
+  d'abord ;
+- le pont graphique n'est construit que si un paramètre `GFX_*` est non nul : avec les défauts de `im1r_core`, la logique
+  est celle d'avant ;
+- carte graphique : `RESET` des rPLL = S1 seul ; LED 0 comptée sur `clk_core` (si elle clignote, quartz et PLL du cœur
+  tournent) ; le consommateur de la FIFO asynchrone prend un mot par cycle de `clk_core` sans jamais attendre ;
+- émulateur : coût du pont compté (lecture 5 + 12 cycles, écriture postée 3 cycles, bus occupé 12 cycles) ; défauts
+  injectables (fil `AD[n]` collé, paquets mal formés, carte muette).
+
+### 20.3 Câblage (en plus de celui de la carte E/S, rapport 15 §13.3)
+
+| Fil | Broche carte CPU | Broche carte graphique |
+|---|---|---|
+| `CLK` | 77 | 77 |
+| `RST_N` | 73 | 73 |
+| `WE` | 74 | 74 |
+| `AD[0]` … `AD[7]` | 75, 27, 28, 25, 26, 29, 30, 31 | mêmes numéros |
+| `REQ_GFX` | **72** | **80** |
+| `ACK_GFX` | **71** | **86** |
+| `RDY_N_GFX` | **41** | **48** |
+| **GND** | au moins 3 fils GND, dont un qui longe `CLK` | |
+| 5 V | **jamais relié** | |
+
+**Jamais** `REQ_GFX`/`ACK_GFX` vers 71/72 de la carte E/S (2e port USB). `CLK` en étoile depuis la carte CPU (deux fils
+de même longueur), pas en chaîne.
+
+### 20.4 Mise en route, dans l'ordre (fiche d'essai)
+
+0. **Avant de câbler** : carte CPU hors tension, **ohmmètre entre la broche 41 et GND** : > 1 MΩ attendu. Si on lit ≈ 15 kΩ
+   (résistance de l'ancien hôte USB, rapport 15 §15), la retirer : sinon la carte absente serait vue présente.
+1. **Carte CPU** : `im1_ref.v`, `im1_ref.cst` **et** `im1_ref.sdc` de la branche dans le projet `FPGA/im1` (la copie se fait à
+   l'étape 10, après sauvegarde de l'ancien fichier sous `im1_ref_avant_GFX.v` ; ajouter `im1_ref.sdc` à la liste des
+   fichiers du projet). Sans carte graphique : l'IM-1 marche comme avant ; `R F0F0` → bit 2 = 0.
+2. **Carte graphique** : `sh gfx/gw_build.sh gfx/build_gfx.tcl <dossier>` → `impl/pnr/gfx_720.fs`, programmation en flash.
+   Seule (sans bus) : **LED 0 clignote**, LED 2 allumée (PLL du cœur), LED 4 éteinte (pas d'horloge de bus).
+3. Couper les alimentations, câbler (§20.3), rallumer **les trois cartes ensemble** (une carte éteinte reliée au bus
+   peut être alimentée par ses broches). LEDs de la carte graphique : 0 clignote, 2 et 4 allumées.
+4. `python3 outils/im1send.py exemples/gfx_link_test.asm --follow` : attendre « RESULTAT : OK » (≈ 2,5 s) ;
+   pendant ce temps, la LED 5 de la carte graphique s'allume (activité) et ses LEDs recopient l'état du test.
+5. Oscilloscope (4 voies) pendant `gfx_link_test` : voie 1 `CLK` à la broche 77 **de la carte graphique** (forme,
+   rebonds), voie 2 `REQ_GFX` (80), voie 3 `ACK_GFX` (86), voie 4 `AD[0]` (75). Attendu : `REQ` haut 4 cycles (écriture)
+   ou 2 cycles (lecture) ; `ACK` 2 cycles, ≈ 4 cycles après la chute de `REQ` (écriture) ; lecture : 2 octets tenus
+   2 cycles chacun, `ACK` haut, ≈ 9 cycles après `REQ` ; jamais `REQ` (80) et `REQ` de la carte E/S en même temps (le
+   vérifier avec la voie 4 sur `REQ` de la carte E/S pendant que la carte E/S travaille, ex. `link_test.asm`).
+
+Si ça ne marche pas : même grille que le rapport 15 §13.5 (`RESULTAT : ECHEC` avec le premier mot faux : bit n et n+8
+faux → fil `AD[n]` ; « ABSENTE » → `RDY_N_GFX` (41 ↔ 48), `CLK`, `RST_N`, masse ; « NE REPOND PAS » → `ACK_GFX`
+(71 ↔ 86) ou `WE`).
+
+## 21. Étape 2 — (à rédiger quand elle est faite)

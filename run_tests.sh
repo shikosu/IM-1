@@ -102,6 +102,7 @@ case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_cube_mv_emu
 out=$(python3 outils/test_cube_mv_emu.py 2>&1 | tail -1); echo "$out"   # cube_mv.asm : 3 axes, vitesses, touches UART et USB
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+sh gfx/run_gfx_tests.sh || status=1   # carte graphique (rapport 16) : bancs tb_glink*, tb_top_sansusb, emulateur ; mutants a part : python3 gfx/mutants.py
 python3 outils/gen_sdram_test.py --start 509 --nb 3 --nw 512 -o build/sdram_test_rtl.asm > /dev/null
 python3 outils/im1send.py build/sdram_test_rtl.asm --words-out build/sdram_test_rtl_words.hex > /dev/null
 for tbm in tb_sdram_ok tb_sdram_fault; do   # IM-1 complet (im1r_core) + modele de la puce SDRAM (sdram/sdram_model.v) : sdram_test.asm par les fenetres (environ 30 s chacun)

@@ -19,6 +19,7 @@
 //   10. im1r_usb_kbd      USB couche 4 (énumération, scrutation, événements touches)
 //  10b. im1r_sdram        contrôleur de la SDRAM intégrée (8 Mo), fenêtres 0xA000–0xDFFF (phase M5, rapport 08)
 //  10c. im1r_bridge       pont de bus vers la carte E/S : bus partagé 8 bits, registres 0xF0xx distants (rapport 15)
+//  10d. im1r_gbridge      pont de bus vers la carte graphique : même bus, écritures postées, lectures bloquantes (rapport 16)
 //   11. im1r_core         tout le système SANS primitive Gowin (simulable tel quel)
 //   12. im1r_top          sommet pour la Tang Nano 20K (rPLL, CLKDIV, OSER10, TLVDS_OBUF)
 //
@@ -2074,6 +2075,13 @@ endmodule
 //  RX_NEG = 1 : ACK et AD sont échantillonnés sur le front DESCENDANT de clk, puis recopiés sur le front
 //  montant. La carte fille travaille sur l'horloge inversée et ses réponses arrivent environ une
 //  demi-période après le front montant : le front descendant suivant les prend au milieu (§6, banc tb_link).
+//
+//  Partage du bus avec la carte graphique (rapport 16 §5.2) : bus_free = 0 quand le pont de la carte
+//  graphique (im1r_gbridge) occupe le bus. Aucun NOUVEAU paquet ne part alors : la demande reste mémorisée
+//  (pend) et le CPU attend comme d'habitude ; un paquet déjà commencé va toujours au bout.
+//  on_bus = 1 tant qu'un paquet de la carte E/S occupe le bus (envoi, attente de l'ACK, réponse, silence
+//  qui suit) : le pont graphique ne démarre rien pendant ce temps.
+//  Avec bus_free = 1 en permanence, le pont se comporte EXACTEMENT comme avant (cycle pour cycle).
 module im1r_bridge #(
     parameter RX_NEG  = 1,
     parameter TIMEOUT = 1023
@@ -2090,6 +2098,9 @@ module im1r_bridge #(
     output reg         rfail,             // 1 = la dernière lecture n'a PAS abouti (carte absente ou délai dépassé) : rdata vaut 0xFFFF
     output wire [1:0]  stat,              // [0] carte prête, [1] un accès a dépassé le délai (collant)
     input  wire        stat_clr,          // lecture de LINK_STAT : remet stat[1] à 0
+    // ---- partage du bus avec la carte graphique (rapport 16) ----
+    input  wire        bus_free,          // 1 = la carte graphique n'occupe pas le bus : un paquet peut partir
+    output wire        on_bus,            // 1 = un paquet de la carte E/S occupe le bus
     // ---- côté bus ----
     output reg         req_o,
     output reg         we_o,
@@ -2133,8 +2144,9 @@ module im1r_bridge #(
     reg        tmo_flag;
 
     wire new_req = start_rd | start_wr;
-    assign stall = new_req | busy;
-    assign stat  = {tmo_flag, ready};
+    assign stall  = new_req | busy;
+    assign stat   = {tmo_flag, ready};
+    assign on_bus = (st != S_IDLE);
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -2154,13 +2166,14 @@ module im1r_bridge #(
             // 2. le bus
             case (st)
                 S_IDLE: if (pend) begin
-                    pend <= 1'b0;
-                    if (!ready) begin rdata <= 16'hFFFF; rfail <= 1'b1; busy <= 1'b0; end     // la carte vient de disparaître
-                    else begin
+                    if (!ready) begin                                   // la carte vient de disparaître
+                        pend <= 1'b0; rdata <= 16'hFFFF; rfail <= 1'b1; busy <= 1'b0;
+                    end else if (bus_free) begin                        // bus libre : le paquet part
+                        pend <= 1'b0;
                         req_o <= 1'b1; we_o <= p_we; ad_o <= p_addr; ad_oe <= 1'b1;
                         cur_we <= p_we; wbuf <= p_wdata; nb <= p_we ? 2'd2 : 2'd0;
                         st <= S_SEND;
-                    end
+                    end                                                 // sinon : la carte graphique a le bus, on attend
                 end
                 S_SEND: begin                                   // un octet par cycle, REQ maintenu
                     if (nb == 2'd2)      begin ad_o <= wbuf[15:8]; nb <= 2'd1; end
@@ -2191,6 +2204,210 @@ endmodule
 
 
 // =============================================================================
+// 10d. Pont de bus vers la CARTE GRAPHIQUE (rapport 16 §5) : même bus partagé, avec son propre fil REQ_GFX
+// =============================================================================
+//  Paquets (rapport 16 §5.1) : 2 octets d'adresse, parce que la carte graphique reçoit des adresses de VRAM,
+//  de fenêtre et de registres.
+//    écriture : REQ = 1 pendant 4 cycles, AD = A[15:8], A[7:0], D[15:8], D[7:0] ; la carte répond ACK (2 cycles)
+//               quand elle a ACCEPTÉ l'écriture (elle peut le retarder si sa FIFO de commandes est pleine)
+//    lecture  : REQ = 1 pendant 2 cycles, AD = A[15:8], A[7:0] ; silence ; la carte conduit AD = D[15:8] (2 cycles)
+//               puis D[7:0] (2 cycles), avec ACK = 1 pendant ces 4 cycles
+//  Les réponses sont prises EXACTEMENT comme dans im1r_bridge (RX_NEG, octet haut avec le 1er ACK vu,
+//  octet bas 2 cycles plus tard).
+//
+//  Côté CPU (rapport 16 §5.2) :
+//    - écritures POSTÉES : rangées dans une FIFO de FIFO_D écritures {adresse, donnée} faite de bascules ; le CPU
+//      n'attend pas (stall = 0), sauf si la FIFO est pleine. Une écriture reste dans la FIFO jusqu'à son ACK (ou
+//      jusqu'au délai dépassé) : avec FIFO_D = 8, il y a au plus 8 écritures en route et la 9e attend une place ;
+//    - lectures BLOQUANTES et ORDONNÉES : une lecture ne part que quand la FIFO est vide, elle voit donc l'effet
+//      des écritures d'avant ; stall = 1 du cycle de la demande jusqu'à la réponse ; rdata est valide le cycle
+//      qui suit le dernier cycle de stall (même contrat que im1r_bridge et la SDRAM, rapport 08 §3.2) ;
+//    - délai maximum : GTIMEOUT cycles entre la fin de l'envoi et l'ACK, pour CHAQUE paquet. Au-delà : écriture
+//      perdue, ou lecture = 0x0000 avec rfail = 1 ; stat[1] = 1 (collant, remis à 0 par stat_clr) ; et la carte
+//      est jugée en panne : les écritures qui attendaient dans la FIFO sont JETÉES (rapport 16 §5.2), pour qu'un
+//      accès du CPU n'attende jamais plus d'un délai de plus (la carte répond toujours en moins de 768 cycles) ;
+//    - carte absente (rdy_n_i = 1, tirage vers le haut) : les écritures sont jetées sans attente (et celles qui
+//      attendaient dans la FIFO aussi), une lecture rend 0x0000 au cycle suivant avec rfail = 1. Jamais 0xFFFF :
+//      un programme qui attend « FIFO de commandes non pleine » ou « moteur libre » ne se bloque pas.
+//  Partage du bus avec im1r_bridge (carte E/S) : un paquet ne démarre que si bus_free = 1 (la carte E/S n'occupe pas
+//  le bus et ne demande rien ce cycle-ci) ; on_bus = 1 du début d'un paquet jusqu'au retour au repos (silence
+//  compris). Quand les deux ponts attendent, la carte E/S passe donc d'abord : le CPU est bloqué sur elle, alors
+//  que les écritures postées ne bloquent personne.
+//  Comme im1r_bridge : au moins 1 cycle de silence entre deux paquets, pas de nouveau paquet avant la chute de
+//  l'ACK + 1 cycle (rapport 15 §6.3), chaque accès fait UNE fois, sans nouvel essai.
+//  Contrat avec le CPU : start_rd / start_wr n'arrivent jamais pendant que stall = 1 (le CPU attend).
+module im1r_gbridge #(
+    parameter RX_NEG   = 1,
+    parameter GTIMEOUT = 1023,            // cycles (40 µs à 25,2 MHz, comme la carte E/S) ; au plus 131 071 (compteur de 17 bits)
+    parameter FIFO_D   = 8                // écritures postées en route au plus (2 à 16)
+) (
+    input  wire        clk,
+    input  wire        rst_n,
+    // ---- côté CPU (domaine clk_pix) ----
+    input  wire        start_rd,          // impulsion : LW vers la carte graphique
+    input  wire        start_wr,          // impulsion : SW vers la carte graphique (ou écriture miroir)
+    input  wire [15:0] addr,              // adresse complète
+    input  wire [15:0] wdata,
+    output wire        stall,             // 1 = le CPU doit attendre (entre dans d_ready)
+    output reg  [15:0] rdata,
+    output reg         rfail,             // 1 = la dernière lecture n'a PAS abouti (carte absente ou délai dépassé) : rdata vaut 0x0000
+    output wire [1:0]  stat,              // [0] carte prête, [1] un paquet a dépassé le délai (collant)
+    input  wire        stat_clr,          // lecture de LINK_STAT : remet stat[1] à 0
+    // ---- partage du bus ----
+    input  wire        bus_free,          // 1 = la carte E/S n'occupe pas le bus et ne démarre pas ce cycle-ci
+    output wire        on_bus,            // 1 = un paquet graphique occupe le bus
+    // ---- broches ----
+    output reg         req_o,
+    output reg         we_o,
+    output reg  [7:0]  ad_o,
+    output reg         ad_oe,
+    input  wire [7:0]  ad_i,
+    input  wire        ack_i,
+    input  wire        rdy_n_i
+);
+    localparam [2:0] S_IDLE = 3'd0, S_SEND = 3'd1, S_WAIT = 3'd2, S_RX = 3'd3, S_GAP = 3'd4;
+    localparam integer PW = (FIFO_D <= 2) ? 1 : (FIFO_D <= 4) ? 2 : (FIFO_D <= 8) ? 3 : 4;   // bits d'un pointeur
+
+    // ---- entrées venues de la carte graphique : exactement comme im1r_bridge ----
+    reg       ack_r;
+    reg [7:0] ad_r;
+    generate if (RX_NEG) begin : g_neg
+        reg       ack_n;
+        reg [7:0] ad_n;
+        always @(negedge clk) begin ack_n <= ack_i; ad_n <= ad_i; end
+        always @(posedge clk) begin ack_r <= ack_n; ad_r <= ad_n; end
+    end else begin : g_pos
+        always @(posedge clk) begin ack_r <= ack_i; ad_r <= ad_i; end
+    end endgenerate
+
+    // RDY_N peut changer à tout moment (carte qui démarre) : 2 bascules de synchronisation
+    reg [1:0] rdy_s;
+    always @(posedge clk or negedge rst_n)
+        if (!rst_n) rdy_s <= 2'b00; else rdy_s <= {rdy_s[0], ~rdy_n_i};
+    wire ready = rdy_s[1];
+
+    // ---- FIFO des écritures postées : {adresse, donnée}, en bascules (la BSRAM de la carte CPU est presque pleine) ----
+    reg  [31:0]   fifo [0:FIFO_D-1] /* synthesis syn_ramstyle = "registers" */;
+    reg  [PW-1:0] f_wp, f_rp;             // pointeurs d'écriture et de lecture
+    reg  [PW:0]   f_n;                    // nombre d'écritures dans la FIFO (celle qui est sur le bus comprise)
+    wire          f_full  = (f_n == FIFO_D);
+    wire          f_empty = (f_n == 0);
+    wire [31:0]   f_head  = fifo[f_rp];   // la plus ancienne : la prochaine à partir (ou celle qui est en route)
+
+    // ---- demandes du CPU ----
+    reg        pw_pend;                   // écriture arrivée FIFO pleine : le CPU attend qu'une place se libère
+    reg [15:0] pw_addr, pw_data;
+    reg        rd_busy;                   // une lecture est en cours (de la demande à la réponse) : le CPU attend
+    reg        rd_pend;                   // cette lecture n'est pas encore partie sur le bus
+    reg [15:0] rd_addr;
+
+    // ---- le bus ----
+    reg [2:0]  st;
+    reg        cur_we;                    // le paquet en cours est une écriture
+    reg [1:0]  nb;                        // octets encore à envoyer après celui qui est sur le bus
+    reg [23:0] sbuf;                      // ces octets, le prochain en tête
+    reg [16:0] tmo;
+    reg        rxc;
+    reg        tmo_flag;
+
+    // une écriture entre dans la FIFO : la nouvelle (place libre) ou celle qui attendait
+    wire push_new = start_wr & ready & ~f_full;
+    wire push_pw  = pw_pend & ready & ~f_full;
+    // l'écriture en tête de FIFO est finie : ACK reçu, ou délai dépassé (elle est perdue)
+    wire pop      = (st == S_WAIT) & cur_we & (ack_r | (tmo == GTIMEOUT));
+    // on jette les écritures qui attendent : carte absente (rien sur le bus), ou délai dépassé (carte en panne)
+    wire tmo_hit  = (st == S_WAIT) & ~ack_r & (tmo == GTIMEOUT);
+    wire flush    = ((st == S_IDLE) & ~ready) | tmo_hit;
+
+    assign stall  = start_rd | rd_busy | pw_pend | (start_wr & ready & f_full);
+    assign stat   = {tmo_flag, ready};
+    assign on_bus = (st != S_IDLE);
+
+    always @(posedge clk) begin           // la mémoire de la FIFO (pas de reset : f_n dit ce qui est valable)
+        if (push_new)     fifo[f_wp] <= {addr, wdata};
+        else if (push_pw) fifo[f_wp] <= {pw_addr, pw_data};
+    end
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            f_wp <= {PW{1'b0}}; f_rp <= {PW{1'b0}}; f_n <= {(PW+1){1'b0}};
+            pw_pend <= 1'b0; pw_addr <= 16'd0; pw_data <= 16'd0;
+            rd_busy <= 1'b0; rd_pend <= 1'b0; rd_addr <= 16'd0;
+            st <= S_IDLE; cur_we <= 1'b0; nb <= 2'd0; sbuf <= 24'd0; tmo <= 17'd0; rxc <= 1'b0; tmo_flag <= 1'b0;
+            rdata <= 16'h0000; rfail <= 1'b0;
+            req_o <= 1'b0; we_o <= 1'b0; ad_o <= 8'd0; ad_oe <= 1'b0;
+        end else begin
+            if (stat_clr) tmo_flag <= 1'b0;
+
+            // 1. demandes du CPU
+            if (start_rd) begin
+                if (!ready) begin rdata <= 16'h0000; rfail <= 1'b1; end   // carte absente : réponse au cycle suivant
+                else begin rd_busy <= 1'b1; rd_pend <= 1'b1; rd_addr <= addr; end
+            end
+            if (start_wr & ready & f_full) begin                          // FIFO pleine : l'écriture attend ici
+                pw_pend <= 1'b1; pw_addr <= addr; pw_data <= wdata;
+            end
+            if (push_pw | (pw_pend & ~ready)) pw_pend <= 1'b0;            // entrée dans la FIFO, ou jetée (carte absente)
+
+            // 2. la FIFO : pointeurs et nombre d'écritures
+            if (push_new | push_pw) f_wp <= (f_wp == FIFO_D - 1) ? {PW{1'b0}} : f_wp + 1'b1;
+            if (pop)                f_rp <= (f_rp == FIFO_D - 1) ? {PW{1'b0}} : f_rp + 1'b1;
+            if (flush) begin                                              // une écriture qui entre ce cycle-ci est gardée
+                f_rp <= f_wp; f_n <= {{PW{1'b0}}, push_new | push_pw};    // (carte absente : ready = 0, rien n'entre)
+            end else case ({push_new | push_pw, pop})
+                2'b10:   f_n <= f_n + 1'b1;
+                2'b01:   f_n <= f_n - 1'b1;
+                default: ;
+            endcase
+
+            // 3. le bus
+            case (st)
+                S_IDLE: begin
+                    if (!ready) begin                                     // carte absente : la lecture en attente rend 0
+                        if (rd_pend) begin rd_pend <= 1'b0; rd_busy <= 1'b0; rdata <= 16'h0000; rfail <= 1'b1; end
+                    end else if (bus_free) begin
+                        if (!f_empty) begin                               // d'abord les écritures, dans l'ordre
+                            req_o <= 1'b1; we_o <= 1'b1; ad_o <= f_head[31:24]; ad_oe <= 1'b1;
+                            sbuf <= f_head[23:0]; nb <= 2'd3; cur_we <= 1'b1;
+                            st <= S_SEND;
+                        end else if (rd_pend) begin                       // puis la lecture (FIFO vide)
+                            rd_pend <= 1'b0;
+                            req_o <= 1'b1; we_o <= 1'b0; ad_o <= rd_addr[15:8]; ad_oe <= 1'b1;
+                            sbuf <= {rd_addr[7:0], 16'h0000}; nb <= 2'd1; cur_we <= 1'b0;
+                            st <= S_SEND;
+                        end
+                    end
+                end
+                S_SEND: begin                                             // un octet par cycle, REQ maintenu
+                    if (nb != 2'd0) begin
+                        ad_o <= sbuf[23:16]; sbuf <= {sbuf[15:0], 8'h00}; nb <= nb - 2'd1;
+                    end else begin                                        // le dernier octet vient de passer : on lâche le bus
+                        req_o <= 1'b0; we_o <= 1'b0; ad_oe <= 1'b0; ad_o <= 8'd0;
+                        tmo <= 17'd0; st <= S_WAIT;
+                    end
+                end
+                S_WAIT: begin
+                    if (ack_r) begin
+                        if (cur_we) st <= S_GAP;                                         // écriture acceptée (pop)
+                        else begin rdata[15:8] <= ad_r; rxc <= 1'b0; st <= S_RX; end      // octet haut : même cycle que l'ACK
+                    end else if (tmo == GTIMEOUT) begin                                  // délai dépassé
+                        tmo_flag <= 1'b1; st <= S_GAP;                                   // (écriture : perdue, pop)
+                        if (!cur_we) begin rdata <= 16'h0000; rfail <= 1'b1; rd_busy <= 1'b0; end
+                    end else tmo <= tmo + 17'd1;
+                end
+                S_RX: begin                                               // octet bas : 2 cycles après l'octet haut
+                    if (!rxc) rxc <= 1'b1;
+                    else begin rdata[7:0] <= ad_r; rfail <= 1'b0; rd_busy <= 1'b0; st <= S_GAP; end
+                end
+                S_GAP: if (!ack_r) st <= S_IDLE;                          // la carte a lâché le bus ; S_IDLE ajoute 1 cycle de silence
+                default: st <= S_IDLE;
+            endcase
+        end
+    end
+endmodule
+
+
+// =============================================================================
 // 11. Cœur du système : CPU + mémoires + bus + E/S + vidéo + USB + UART
 // =============================================================================
 //  Aucune primitive Gowin ici : ce module se simule directement avec Icarus.
@@ -2202,7 +2419,8 @@ endmodule
 //    0x8000–0x8BFF VRAM (2 400 cases utiles, 0x8960–0x8BFF inutilisé)
 //    0x8C00–0x8D7F attributs de couleur par case 8 × 8 (384 mots, rapport 11)
 //    0xA000–0xBFFF fenêtre 0 sur la SDRAM (8 K mots, banque = BANK0 = 0xF060), 0xC000–0xDFFF fenêtre 1 (banque = BANK1 = 0xF061)
-//    0xE000–0xEFFF libre (l'image 4 bits par pixel est en SDRAM : banques FB_BANK0 … +3, rapport 12 ; 0xF015 = FB_SHOW)
+//    0xE000–0xEFFF libre, lit 0 (l'image 4 bits par pixel est en SDRAM : banques FB_BANK0 … +3, rapport 12 ; 0xF015 = FB_SHOW) ;
+//                  avec GFX_WIN = 1 : fenêtre sur la SDRAM de la carte graphique (rapport 16)
 //    0xF000–0xF0FF registres d'E/S (0xF050–0xF052 = carte microSD en SPI ; 0xF060–0xF062 = BANK0, BANK1, SDRAM_STAT) ; tout le reste lit 0
 module im1r_core #(
     parameter MONITOR_HEX  = "monitor_ref.hex",
@@ -2232,7 +2450,19 @@ module im1r_core #(
     // Même chose pour USB_PORTS (0xF080, étape 5) : 0x0000 = « rien de branché » au lieu de 0xFFFF = « deux appareils partout ».
     // 0 (défaut) = étape 1 (0xFFFF), rapport 15 §4.3.
     parameter [15:0] REMOTE_SAFE = 16'h0000,
-    parameter BUS_RX_NEG   = 1            // pont : réponses de la carte échantillonnées sur le front descendant (§6)
+    parameter BUS_RX_NEG   = 1,           // pont : réponses de la carte échantillonnées sur le front descendant (§6)
+    // Carte graphique (rapport 16 §5.5) : toutes ces valeurs à 0 (défaut) = l'IM-1 d'avant, sans pont graphique.
+    //   GFX_MASK   : bit n = 1 → les registres 0xF0n0–0xF0nF sont sur la carte graphique (lecture bloquante, écriture postée).
+    //                Ne doit JAMAIS recouvrir REMOTE_MASK (vérifié en simulation). Étape 1 : 16'h0C00 (0xF0Ax, 0xF0Bx).
+    //   GFX_MIRROR : zones « miroir » (§5.4) : l'écriture est faite en local COMME AVANT et, en plus, postée vers la carte
+    //                graphique avec son adresse complète ; les lectures restent locales.
+    //                [0] VRAM 0x8000–0x8BFF + registres vidéo 0xF010–0xF017 ; [1] attributs 0x8C00–0x8D7F ;
+    //                [2] BANK0/BANK1 (0xF060–0xF061) + fenêtres SDRAM 0xA000–0xDFFF quand leur banque est une des 4 banques
+    //                de l'image 4 bits (FB_BANK0 … FB_BANK0 + 3).
+    //   GFX_WIN    : 1 → 0xE000–0xEFFF est une fenêtre sur la SDRAM de la carte graphique (lecture bloquante, écriture postée).
+    parameter [15:0] GFX_MASK   = 16'h0000,
+    parameter [2:0]  GFX_MIRROR = 3'b000,
+    parameter        GFX_WIN    = 0
 ) (
     input  wire       clk_pix,
     input  wire       rst_pix_n,          // reset CPU/E-S synchronisé sur clk_pix (PLL + S1)
@@ -2266,6 +2496,10 @@ module im1r_core #(
     input  wire [7:0]  bus_ad_i,
     input  wire        bus_ack_es,
     input  wire        bus_rdy_n_es,
+    // ---- fils propres à la carte graphique (rapport 16 §5) : AD et WE sont ceux du bus partagé ----
+    output wire        bus_req_gfx,
+    input  wire        bus_ack_gfx,
+    input  wire        bus_rdy_n_gfx,
     output wire       halted
 );
     // ======================= CPU =======================
@@ -2279,7 +2513,8 @@ module im1r_core #(
     wire        sdr_req, sdr_busy;
     reg         cp_pend, own_cpu;
     wire        br_stall;                 // le pont vers la carte E/S fait attendre le CPU (rapport 15)
-    wire        d_ready = ~(sdr_req | cp_pend | (own_cpu & sdr_busy) | br_stall);
+    wire        gb_stall;                 // le pont vers la carte graphique fait attendre le CPU (rapport 16) : lecture, ou FIFO pleine
+    wire        d_ready = ~(sdr_req | cp_pend | (own_cpu & sdr_busy) | br_stall | gb_stall);
     im1r_cpu u_cpu (
         .clk(clk_pix), .rst_n(rst_pix_n),
         .i_addr(i_addr), .i_data(i_data),
@@ -2309,15 +2544,20 @@ module im1r_core #(
     wire attr_we  = d_we & sel_attr;
     // Registres distants (carte E/S, rapport 15) : choisis par le 2e chiffre hexa de l'adresse (0xF0n_)
     wire io_remote = sel_io & REMOTE_MASK[d_addr[7:4]];
-    wire io_we    = d_we & sel_io & ~io_remote;      // registres LOCAUX seulement
-    wire io_re    = d_re & sel_io & ~io_remote;
+    // Carte graphique (rapport 16 §5.3) : registres 0xF0n_ choisis par GFX_MASK, et fenêtre 0xE000–0xEFFF si GFX_WIN = 1
+    // (sans GFX_WIN, 0xE000–0xEFFF n'est rien : lecture 0, écriture ignorée, comme avant)
+    wire io_gfx   = sel_io & GFX_MASK[d_addr[7:4]];
+    wire sel_gwin = (GFX_WIN != 0) && (d_addr[15:12] == 4'hE);
+    wire io_we    = d_we & sel_io & ~io_remote & ~io_gfx;      // registres LOCAUX seulement
+    wire io_re    = d_re & sel_io & ~io_remote & ~io_gfx;
 
     // La donnée revient 1 cycle après l'adresse : on mémorise QUI a été choisi
-    reg [2:0] rsel;                       // 0 RAM, 1 VRAM, 2 E/S, 3 rien (lit 0), 4 attributs, 5 E/S distante, 6 SDRAM, 7 ROM d'extension
+    // (4 bits : les 8 valeurs de 3 bits servaient déjà ; 8 = carte graphique)
+    reg [3:0] rsel;                       // 0 RAM, 1 VRAM, 2 E/S, 3 rien (lit 0), 4 attributs, 5 E/S distante, 6 SDRAM, 7 ROM d'extension, 8 carte graphique
     reg       rz, rz_st;                  // lecture distante : « valeur sans danger si ça a échoué » demandée pour ce registre (REMOTE_SAFE) ; rz_st : c'est UART_STATUS
     always @(posedge clk_pix) begin
-        rsel <= sel_ram ? 3'd0 : sel_attr ? 3'd4 : sel_sdr ? 3'd6 : sel_ext ? 3'd7 : sel_vram ? 3'd1 :
-                sel_io ? (io_remote ? 3'd5 : 3'd2) : 3'd3;
+        rsel <= sel_ram ? 4'd0 : sel_attr ? 4'd4 : sel_sdr ? 4'd6 : sel_ext ? 4'd7 : sel_vram ? 4'd1 :
+                sel_io ? (io_remote ? 4'd5 : io_gfx ? 4'd8 : 4'd2) : sel_gwin ? 4'd8 : 4'd3;
         rz   <= REMOTE_SAFE[d_addr[7:4]];
         rz_st <= (d_addr[7:0] == 8'h40);
     end
@@ -2329,13 +2569,15 @@ module im1r_core #(
     reg  [15:0] io_q;
     wire [15:0] br_rdata;                 // réponse de la carte E/S (pont de bus)
     wire        br_rfail;                 // la lecture distante n'a pas abouti (carte absente / délai dépassé)
-    assign d_rdata = (rsel == 3'd0) ? ram_q  :
-                     (rsel == 3'd5) ? ((rz & br_rfail) ? (rz_st ? 16'h0002 : 16'h0000) : br_rdata) :
-                     (rsel == 3'd1) ? vram_q :
-                     (rsel == 3'd2) ? io_q   :
-                     (rsel == 3'd4) ? attr_rd :
-                     (rsel == 3'd6) ? sdr_rdata :
-                     (rsel == 3'd7) ? ext_q : 16'h0000;
+    wire [15:0] gb_rdata;                 // réponse de la carte graphique (0x0000 si la lecture a raté : jamais de REMOTE_SAFE ici)
+    assign d_rdata = (rsel == 4'd0) ? ram_q  :
+                     (rsel == 4'd5) ? ((rz & br_rfail) ? (rz_st ? 16'h0002 : 16'h0000) : br_rdata) :
+                     (rsel == 4'd1) ? vram_q :
+                     (rsel == 4'd2) ? io_q   :
+                     (rsel == 4'd4) ? attr_rd :
+                     (rsel == 4'd6) ? sdr_rdata :
+                     (rsel == 4'd7) ? ext_q :
+                     (rsel == 4'd8) ? gb_rdata : 16'h0000;
 
     // ======================= Mémoires =======================
     // Les instructions sont toujours lues dans la RAM (PC replié sur 15 bits)
@@ -2476,14 +2718,65 @@ module im1r_core #(
 
     // ======================= Pont vers la carte E/S (rapport 15) =======================
     wire [1:0] br_stat;                   // LINK_STAT (0xF0F0) : [0] carte E/S prête, [1] délai dépassé (remis à 0 à la lecture)
+    wire       br_on_bus, gb_on_bus;      // partage du bus (rapport 16 §5.2) : quel pont a un paquet sur le bus
+    wire       br_we, gb_we, br_ad_oe, gb_ad_oe;
+    wire [7:0] br_ad_o, gb_ad_o;
     im1r_bridge #(.RX_NEG(BUS_RX_NEG)) u_bridge (
         .clk(clk_pix), .rst_n(rst_pix_n),
         .start_rd(d_re & io_remote), .start_wr(d_we & io_remote),
         .addr(d_addr[7:0]), .wdata(d_wdata), .stall(br_stall), .rdata(br_rdata), .rfail(br_rfail),
         .stat(br_stat), .stat_clr(io_re & (d_addr[7:0] == 8'hF0)),
-        .req_o(bus_req_es), .we_o(bus_we), .ad_o(bus_ad_o), .ad_oe(bus_ad_oe),
+        .bus_free(~gb_on_bus), .on_bus(br_on_bus),
+        .req_o(bus_req_es), .we_o(br_we), .ad_o(br_ad_o), .ad_oe(br_ad_oe),
         .ad_i(bus_ad_i), .ack_i(bus_ack_es), .rdy_n_i(bus_rdy_n_es)
     );
+
+    // ======================= Pont vers la carte graphique (rapport 16 §5) =======================
+    // Écritures « miroir » (§5.4) : faites en local comme avant (VRAM, attributs, registres, SDRAM) ET postées vers la
+    // carte graphique avec leur adresse complète. Les lectures de ces zones restent locales.
+    wire [8:0] win_bank = sel_win1 ? bank1 : bank0;              // banque de la fenêtre SDRAM visée
+    wire [8:0] fb_rel   = win_bank - FB_BANK0;                   // 0 … 3 : une des 4 banques de l'image 4 bits (rapport 12)
+    wire mir_vram = GFX_MIRROR[0] & (d_addr[15:12] == 4'h8) & (d_addr[11:10] != 2'b11);   // 0x8000–0x8BFF (pas les attributs)
+    wire mir_vreg = GFX_MIRROR[0] & (d_addr[15:3] == 13'h1E02);                          // 0xF010–0xF017 (registres vidéo)
+    wire mir_attr = GFX_MIRROR[1] & sel_attr;                                            // 0x8C00–0x8D7F
+    wire mir_bank = GFX_MIRROR[2] & (d_addr[15:1] == 15'h7830);                          // 0xF060–0xF061 (BANK0, BANK1)
+    wire mir_win  = GFX_MIRROR[2] & sel_sdr & (fb_rel < 9'd4);                           // fenêtre SDRAM sur l'image 4 bits
+    wire gfx_rd   = io_gfx | sel_gwin;                                                   // lectures sur la carte graphique
+    wire gfx_wr   = io_gfx | sel_gwin | mir_vram | mir_vreg | mir_attr | mir_bank | mir_win;
+    // UNE écriture postée par SW : d_we est une impulsion d'UN cycle (im1r_cpu), même si le CPU reste ensuite bloqué en
+    // FETCH par la SDRAM, le pont E/S ou la FIFO pleine ; le pont graphique la garde (FIFO ou attente) jusqu'à ce qu'elle parte.
+    wire [1:0] gb_stat;                   // LINK_STAT [2] carte graphique prête, [3] délai dépassé côté graphique
+    generate if ((GFX_MASK != 16'h0000) || (GFX_MIRROR != 3'b000) || (GFX_WIN != 0)) begin : g_gfx
+        im1r_gbridge #(.RX_NEG(BUS_RX_NEG)) u_gbridge (
+            .clk(clk_pix), .rst_n(rst_pix_n),
+            .start_rd(d_re & gfx_rd), .start_wr(d_we & gfx_wr),
+            .addr(d_addr), .wdata(d_wdata), .stall(gb_stall), .rdata(gb_rdata), .rfail(),
+            .stat(gb_stat), .stat_clr(io_re & (d_addr[7:0] == 8'hF0)),
+            .bus_free(~br_on_bus & ~br_stall), .on_bus(gb_on_bus),   // la carte E/S passe d'abord (br_stall : demande en cours)
+            .req_o(bus_req_gfx), .we_o(gb_we), .ad_o(gb_ad_o), .ad_oe(gb_ad_oe),
+            .ad_i(bus_ad_i), .ack_i(bus_ack_gfx), .rdy_n_i(bus_rdy_n_gfx)
+        );
+    end else begin : g_nogfx              // pas de carte graphique (défaut) : rien ne change, REQ_GFX reste à 0
+        assign gb_stall    = 1'b0;
+        assign gb_rdata    = 16'h0000;
+        assign gb_stat     = 2'b00;
+        assign gb_on_bus   = 1'b0;
+        assign bus_req_gfx = 1'b0;
+        assign gb_we       = 1'b0;
+        assign gb_ad_o     = 8'h00;
+        assign gb_ad_oe    = 1'b0;
+    end endgenerate
+    // Un seul paquet à la fois sur le bus : les sorties des deux ponts se combinent sans conflit
+    assign bus_we    = br_we | gb_we;
+    assign bus_ad_oe = br_ad_oe | gb_ad_oe;
+    assign bus_ad_o  = gb_ad_oe ? gb_ad_o : br_ad_o;
+`ifdef IM1_SIM
+    initial if ((GFX_MASK & REMOTE_MASK) != 16'h0000) begin
+        $display("ECHEC im1r_core : GFX_MASK (%h) et REMOTE_MASK (%h) se recouvrent : un registre ne peut pas être sur deux cartes",
+                 GFX_MASK, REMOTE_MASK);
+        $finish;
+    end
+`endif
 
     // ======================= Registres d'E/S =======================
     reg  [15:0] kbd_leds;
@@ -2587,7 +2880,7 @@ module im1r_core #(
             8'h62: io_q <= {15'd0, sdr_init};                      // SDRAM_STAT : [0] initialisation terminée
             8'h70: io_q <= {8'd0, aud_ctrl_q};                     // AUD_CTRL
             8'h72: io_q <= aud_stat_q;                             // AUD_STAT
-            8'hF0: io_q <= {14'd0, br_stat};                       // LINK_STAT (rapport 15)
+            8'hF0: io_q <= {12'd0, gb_stat, br_stat};              // LINK_STAT : [0] E/S prête, [1] délai E/S (rapport 15), [2] graphique prête, [3] délai graphique (rapport 16)
             default: io_q <= 16'h0000;
         endcase
     end
@@ -2620,7 +2913,8 @@ module im1r_core #(
     always @(posedge clk_pix or negedge rst_pix_n)
         if (!rst_pix_n) vram_seen <= 1'b0; else if (vram_we) vram_seen <= 1'b1;
     //   LED_MODE 4 (état de santé : TOUT ALLUMÉ = tout fonctionne ; une LED éteinte désigne le maillon qui manque) :
-    //   [0] PLL vidéo verrouillée, [1] PLL USB verrouillée, [2] CPU en marche (sorti du reset, pas en HALT),
+    //   [0] PLL vidéo verrouillée, [1] PLL USB verrouillée (en synthèse, sans hôte USB local : suit le reset du CPU,
+    //   voir im1r_top), [2] CPU en marche (sorti du reset, pas en HALT),
     //   [3] SDRAM initialisée, [4] le moniteur a écrit dans la VRAM (bannière affichée), [5] clavier USB énuméré.
     //   Dès qu'un programme écrit dans LEDS (0xF030, ex. W F030 003F), les LEDs lui appartiennent jusqu'au prochain reset.
     wire [5:0] leds_ok = {s_enum, vram_seen, sdr_init, rst_pix_n & ~halted, rst_usb_n, rst_vid_n};
@@ -2745,7 +3039,7 @@ endmodule
 // =============================================================================
 //  Horloges :
 //    27 MHz → rPLL #1 → 126 MHz (série TMDS) → CLKDIV ÷5 → 25,2 MHz (pixel + CPU)
-//    27 MHz → rPLL #2 → 12 MHz (USB low-speed)
+//    27 MHz → rPLL #2 → 12 MHz (USB low-speed) : en SIMULATION seulement (voir « Hôte USB local » plus bas)
 //  Les paramètres des rPLL suivent le calcul de Gowin :
 //    f_out = 27 × (FBDIV_SEL+1) / (IDIV_SEL+1) ; VCO = f_out × ODIV_SEL
 //    #1 : 27 × 14 / 3 = 126 MHz, VCO = 504 MHz
@@ -2756,6 +3050,21 @@ endmodule
 //  (le CPU n'attend plus la PLL USB : voir « Resets synchronisés »)
 //  La vidéo et le CLKDIV ne dépendent que des PLLs : l'image reste stable
 //  pendant un appui sur S1.
+//
+//  Hôte USB local (rapport 16 §5.6) : depuis l'étape 3 du rapport 15, le clavier est branché sur la carte E/S et l'hôte
+//  USB de la carte CPU ne sert plus. Ses broches 41/42 servent maintenant aux fils de la carte graphique. Les ports
+//  usb_dp / usb_dm, la PLL #2 (pll_usb) et l'horloge clk_usb n'existent donc QUE si IM1_SIM est défini et IM1_NO_LOCAL_USB
+//  ne l'est pas (les anciens bancs, qui câblent .usb_dp, compilent sans changement). En synthèse (et en simulation avec
+//  -DIM1_NO_LOCAL_USB, la « vue de synthèse » du banc tb_top_sansusb) : clk_usb = 0, lignes USB au repos, hôte tenu en
+//  reset : la synthèse le retire, et une rPLL est libérée.
+//
+//  Carte graphique (rapport 16) : fils bus_req_gfx (72), bus_ack_gfx (71), bus_rdy_n_gfx (41) ; AD, WE, CLK et RST_N sont
+//  ceux du bus partagé de la carte E/S.
+`ifdef IM1_SIM
+ `ifndef IM1_NO_LOCAL_USB
+  `define IM1R_USB_LOCAL                     // macro locale à im1r_top (retirée par `undef à la fin du module)
+ `endif
+`endif
 module im1r_top #(
     parameter MONITOR_HEX = "monitor_ref.hex",
     parameter EXT_HEX     = "monitor_ext.hex",
@@ -2764,7 +3073,11 @@ module im1r_top #(
     parameter [15:0] REMOTE_MASK = 16'h0399, // rapport 15, étape 5 : clavier (0xF00x), LEDs/boutons (0xF03x), UART (0xF04x), son (0xF07x), USB_PORTS (0xF08x) et registres de test (0xF09x) sur la carte E/S
                                              //   (étape 4 : 16'h0299, sans 0xF08x ; étape 3 : 16'h0219, son sur la carte CPU ; étape 2 : 16'h0218, clavier aussi ; étape 1 : 16'h0208 ; tout local comme avant : 16'h0000)
     parameter [15:0] REMOTE_SAFE = 16'h0191, // une lecture ratée de l'UART, du clavier, du son ou de USB_PORTS (carte absente) rend « rien reçu, émetteur libre » / « aucune touche » / « FIFO vide » / « rien de branché » au lieu de 0xFFFF (étape 4 : 16'h0091)
-    parameter BUS_RX_NEG  = 1                // 1 : réponses de la carte E/S prises sur le front descendant (changer si link_test échoue)
+    parameter BUS_RX_NEG  = 1,               // 1 : réponses de la carte E/S prises sur le front descendant (changer si link_test échoue)
+    // carte graphique (rapport 16 §5.5) : étape 1 = registres 0xF0Ax/0xF0Bx seulement, pas encore de miroir ni de fenêtre
+    parameter [15:0] GFX_MASK   = 16'h0C00,  // registres 0xF0A0–0xF0BF sur la carte graphique
+    parameter [2:0]  GFX_MIRROR = 3'b000,    // étapes 2-7 : 3'b001 (VRAM + registres vidéo) ; étape 8 : 3'b111
+    parameter        GFX_WIN    = 0          // à partir de l'étape 3 : 1 (fenêtre 0xE000–0xEFFF)
 ) (
     input  wire       clk27,            // quartz 27 MHz (broche 4)
     input  wire       s1,               // bouton S1 = reset (actif haut)
@@ -2777,8 +3090,10 @@ module im1r_top #(
     output wire       sd_cmd,           //          MOSI (broche 82)
     input  wire       sd_dat0,          //          MISO (broche 84)
     output wire       sd_dat3,          //          CS, actif bas (broche 81)
-    inout  wire       usb_dp,           // connecteur USB-A soudé (2 × 15 kΩ vers GND)
+`ifdef IM1R_USB_LOCAL
+    inout  wire       usb_dp,           // connecteur USB-A soudé (2 × 15 kΩ vers GND) : SIMULATION seulement (voir l'en-tête)
     inout  wire       usb_dm,
+`endif
     output wire       tmds_clk_p, tmds_clk_n,
     output wire [2:0] tmds_d_p, tmds_d_n,  // [0] bleu, [1] vert, [2] rouge
     output wire       hp_bck,           // ampli MAX98357A de la carte : BCLK (broche 56)
@@ -2803,7 +3118,11 @@ module im1r_top #(
     inout  wire [7:0]  bus_ad,           // broches 75, 27, 28, 25, 26, 29, 30, 31
     output wire        bus_req_es,       // broche 80
     input  wire        bus_ack_es,       // broche 86 (tirage interne vers le bas)
-    input  wire        bus_rdy_n_es      // broche 48 (tirage interne vers le haut : carte absente = pas prête)
+    input  wire        bus_rdy_n_es,     // broche 48 (tirage interne vers le haut : carte absente = pas prête)
+    // ---- fils de la carte graphique (rapport 16 §5.6) : vers ses broches 80, 86, 48 ; JAMAIS vers 71/72 de la carte E/S ----
+    output wire        bus_req_gfx,      // broche 72
+    input  wire        bus_ack_gfx,      // broche 71 (tirage interne vers le bas)
+    input  wire        bus_rdy_n_gfx     // broche 41 (tirage interne vers le haut : carte absente = pas prête)
 );
     // ---------------- PLL #1 : 126 MHz ----------------
     wire clk_ser, lock1;
@@ -2841,7 +3160,8 @@ module im1r_top #(
     defparam u_clkdiv.DIV_MODE = "5";
     defparam u_clkdiv.GSREN = "false";
 
-    // ---------------- PLL #2 : 12 MHz ----------------
+`ifdef IM1R_USB_LOCAL
+    // ---------------- PLL #2 : 12 MHz (simulation seulement) ----------------
     wire clk_usb, lock2;
     rPLL pll_usb (
         .CLKOUT(clk_usb), .LOCK(lock2), .CLKOUTP(), .CLKOUTD(), .CLKOUTD3(),
@@ -2870,52 +3190,74 @@ module im1r_top #(
     defparam pll_usb.CLKOUTD_SRC = "CLKOUT";
     defparam pll_usb.CLKOUTD3_SRC = "CLKOUT";
     defparam pll_usb.DEVICE = "GW2AR-18C";
+`else
+    // ---------------- Pas d'hôte USB local : ni PLL #2, ni horloge USB ----------------
+    wire clk_usb = 1'b0;
+`endif
 
     // ---------------- Resets synchronisés (assertion asynchrone, relâchement synchrone) ----------------
     // Le CPU (domaine clk_pix) ne dépend QUE de la PLL #1 : si la PLL USB n'accroche pas, le
     // moniteur démarre quand même (écran, UART, LEDs) ; seul le clavier USB est absent.
     wire cpu_ok = lock1 & ~s1;
-    wire usb_ok = lock2 & ~s1;
-    reg [1:0] rp_vid, rp_sys, ru;
+    reg [1:0] rp_vid, rp_sys;
     always @(posedge clk_pix or negedge lock1)
         if (!lock1) rp_vid <= 2'b00; else rp_vid <= {rp_vid[0], 1'b1};
     always @(posedge clk_pix or negedge cpu_ok)
         if (!cpu_ok) rp_sys <= 2'b00; else rp_sys <= {rp_sys[0], 1'b1};
-    always @(posedge clk_usb or negedge usb_ok)
-        if (!usb_ok) ru <= 2'b00; else ru <= {ru[0], 1'b1};
     wire rst_vid_n = rp_vid[1];
     wire rst_pix_n = rp_sys[1];
+`ifdef IM1R_USB_LOCAL
+    wire usb_ok = lock2 & ~s1;
+    reg [1:0] ru;
+    always @(posedge clk_usb or negedge usb_ok)
+        if (!usb_ok) ru <= 2'b00; else ru <= {ru[0], 1'b1};
     wire rst_usb_n = ru[1];
+`else
+    // Sans hôte local, rst_usb_n ne sert plus qu'aux LEDs de santé (LED_MODE 4 : LED 1) : elle suit le reset du CPU, pour
+    // que « tout allumé = tout va bien » reste vrai. L'hôte, lui, est en reset quoi qu'il arrive : REMOTE_MASK[0] = 1
+    // (clavier sur la carte E/S) le tient en reset dans im1r_core ; avec REMOTE_MASK[0] = 0, rst_usb_n = 0 le tient en reset.
+    wire rst_usb_n = REMOTE_MASK[0] ? rst_pix_n : 1'b0;
+`endif
 
     // ---------------- Cœur ----------------
     wire [5:0] leds;
     wire       sd_cs;
     wire [9:0] q_r, q_g, q_b;
+`ifdef IM1R_USB_LOCAL
     wire       dp_o, dm_o, usb_oe;
+`endif
     wire [31:0] sdr_dq_i, sdr_dq_o;
     wire        sdr_dq_oe;
     wire [7:0]  bus_ad_o;
     wire        bus_ad_oe;
     im1r_core #(.MONITOR_HEX(MONITOR_HEX), .EXT_HEX(EXT_HEX), .FONT_HEX(FONT_HEX), .LED_MODE(LED_MODE),
-                .REMOTE_MASK(REMOTE_MASK), .REMOTE_SAFE(REMOTE_SAFE), .BUS_RX_NEG(BUS_RX_NEG)) u_core (
+                .REMOTE_MASK(REMOTE_MASK), .REMOTE_SAFE(REMOTE_SAFE), .BUS_RX_NEG(BUS_RX_NEG),
+                .GFX_MASK(GFX_MASK), .GFX_MIRROR(GFX_MIRROR), .GFX_WIN(GFX_WIN)) u_core (
         .clk_pix(clk_pix), .rst_pix_n(rst_pix_n), .rst_vid_n(rst_vid_n),
         .clk_usb(clk_usb), .rst_usb_n(rst_usb_n),
         .btn_s2(s2), .leds(leds), .uart_tx(uart_tx), .uart_rx(uart_rx),
         .sd_sck(sd_clk), .sd_mosi(sd_cmd), .sd_cs(sd_cs), .sd_miso(sd_dat0),
+`ifdef IM1R_USB_LOCAL
         .usb_dp_i(usb_dp), .usb_dm_i(usb_dm), .usb_dp_o(dp_o), .usb_dm_o(dm_o), .usb_oe(usb_oe),
+`else
+        .usb_dp_i(1'b0), .usb_dm_i(1'b0), .usb_dp_o(), .usb_dm_o(), .usb_oe(),   // lignes au repos (SE0 : rien de branché)
+`endif
         .tmds_r(q_r), .tmds_g(q_g), .tmds_b(q_b),
         .i2s_bclk(hp_bck), .i2s_ws(hp_ws), .i2s_din(hp_din), .pa_en(pa_en),
         .sd_cke(O_sdram_cke), .sd_cs_n(O_sdram_cs_n), .sd_ras_n(O_sdram_ras_n), .sd_cas_n(O_sdram_cas_n),
         .sd_we_n(O_sdram_wen_n), .sd_addr(O_sdram_addr), .sd_ba(O_sdram_ba), .sd_dqm(O_sdram_dqm),
         .sd_dq_i(sdr_dq_i), .sd_dq_o(sdr_dq_o), .sd_dq_oe(sdr_dq_oe),
         .bus_req_es(bus_req_es), .bus_we(bus_we), .bus_ad_o(bus_ad_o), .bus_ad_oe(bus_ad_oe), .bus_ad_i(bus_ad),
-        .bus_ack_es(bus_ack_es), .bus_rdy_n_es(bus_rdy_n_es), .halted()
+        .bus_ack_es(bus_ack_es), .bus_rdy_n_es(bus_rdy_n_es),
+        .bus_req_gfx(bus_req_gfx), .bus_ack_gfx(bus_ack_gfx), .bus_rdy_n_gfx(bus_rdy_n_gfx), .halted()
     );
     assign led_n  = ~leds;
     im1r_ws_off u_ws_off (.clk(clk_pix), .rst_n(rst_vid_n), .dout(ws2812));
     assign sd_dat3 = ~sd_cs;                 // CS actif bas ; repos = 1 (carte non sélectionnée)
+`ifdef IM1R_USB_LOCAL
     assign usb_dp = usb_oe ? dp_o : 1'bz;    // l'hôte parle, ou relâche la ligne
     assign usb_dm = usb_oe ? dm_o : 1'bz;
+`endif
 
     // ---------------- SDRAM : bus de données bidirectionnel et horloge de la puce ----------------
     // La puce reçoit l'horloge INVERSÉE (décision D7, validée sur la carte le 06/12/2026 par le bitstream sdram/sdt_test).
@@ -2923,8 +3265,8 @@ module im1r_top #(
     assign sdr_dq_i     = IO_sdram_dq;
     assign O_sdram_clk  = ~clk_pix;
 
-    // ---------------- Bus vers la carte E/S (rapport 15) ----------------
-    // Horloge envoyée INVERSÉE, comme pour la SDRAM (D7) : la carte E/S prend nos données au milieu du bit.
+    // ---------------- Bus vers la carte E/S (rapport 15) et la carte graphique (rapport 16) ----------------
+    // Horloge envoyée INVERSÉE, comme pour la SDRAM (D7) : les cartes filles prennent nos données au milieu du bit.
     assign bus_clk   = ~clk_pix;
     assign bus_rst_n = rst_pix_n;
     assign bus_ad    = bus_ad_oe ? bus_ad_o : 8'bz;
@@ -2934,6 +3276,9 @@ module im1r_top #(
     pullup   (bus_ad[4]); pullup (bus_ad[5]); pullup (bus_ad[6]); pullup (bus_ad[7]);
     pulldown (bus_ack_es);
     pullup   (bus_rdy_n_es);
+    // idem pour les fils de la carte graphique (rapport 16) : sans elle, ACK_GFX = 0 et RDY_N_GFX = 1 (pas prête)
+    pulldown (bus_ack_gfx);
+    pullup   (bus_rdy_n_gfx);
 `endif
 
     // ---------------- Sérialisation TMDS + sorties différentielles ----------------
@@ -2955,6 +3300,9 @@ module im1r_top #(
     TLVDS_OBUF u_obuf_d2  (.I(ser[2]), .O(tmds_d_p[2]), .OB(tmds_d_n[2]));
     TLVDS_OBUF u_obuf_clk (.I(ser[3]), .O(tmds_clk_p),  .OB(tmds_clk_n));
 endmodule
+`ifdef IM1R_USB_LOCAL
+ `undef IM1R_USB_LOCAL
+`endif
 
 // =============================================================================
 //  im1r_ws_off : maintient éteinte la LED RGB WS2812 de la Tang Nano 20K (broche 79)

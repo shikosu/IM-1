@@ -1,0 +1,89 @@
+// =============================================================================
+//  gfx_ref.cst : brochage de la CARTE GRAPHIQUE (sommet im1gfx_top), rapport 16 §2 et §5
+//  Carte : Sipeed Tang Nano 20K — GW2AR-LV18QN88C8/I7
+// =============================================================================
+//  Bus partagé : mêmes numéros de broches que la carte CPU et la carte E/S (câblage « tout droit », rapport 15 §5.3).
+//  Les 3 fils à elle : REQ 80, ACK 86, RDY_N 48 (comme la carte E/S) ; sur la carte CPU ils arrivent sur
+//  REQ_GFX 72, ACK_GFX 71, RDY_N_GFX 41 (rapport 16 §5.6). JAMAIS ces fils vers 71/72 de la carte E/S (2e port USB).
+//  Tirages internes (rapport 15 §5.4) : sans carte CPU (ou avant qu'elle soit programmée), CLK, RST_N, WE et REQ
+//  lisent 0 : la carte reste en reset du bus, son horloge de bus est arrêtée, elle affichera sa mire (étape 2).
+//  SDRAM intégrée : les ports O_sdram_* / IO_sdram_dq ont des noms RÉSERVÉS par Gowin : ils ne vont PAS dans ce fichier.
+
+// ---------------- Horloge 27 MHz de CETTE carte : entrée des 2 PLL ----------------
+IO_LOC  "clk27" 4;
+IO_PORT "clk27" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+
+// ---------------- Bouton S1 (actif à l'état HAUT) = reset local ----------------
+// (S2, broche 87, n'est pas utilisé : pas de port s2 dans im1gfx_top)
+IO_LOC  "s1" 88;
+IO_PORT "s1" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+
+// ---------------- 6 LEDs (allumées à l'état BAS) ----------------
+IO_LOC  "led_n[0]" 15;
+IO_PORT "led_n[0]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "led_n[1]" 16;
+IO_PORT "led_n[1]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "led_n[2]" 17;
+IO_PORT "led_n[2]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "led_n[3]" 18;
+IO_PORT "led_n[3]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "led_n[4]" 19;
+IO_PORT "led_n[4]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "led_n[5]" 20;
+IO_PORT "led_n[5]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+
+// ---------------- LED RGB WS2812 (maintenue éteinte) ----------------
+IO_LOC  "ws2812" 79;
+IO_PORT "ws2812" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8;
+
+// ---------------- Bus partagé (rapport 15 §5.3) ----------------
+IO_LOC  "bus_clk" 77;                    // GCLKT_1 : entrée d'horloge globale
+IO_PORT "bus_clk" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC  "bus_rst_n" 73;
+IO_PORT "bus_rst_n" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC  "bus_we" 74;
+IO_PORT "bus_we" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[0]" 75;
+IO_PORT "bus_ad[0]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[1]" 27;
+IO_PORT "bus_ad[1]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[2]" 28;
+IO_PORT "bus_ad[2]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[3]" 25;
+IO_PORT "bus_ad[3]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[4]" 26;
+IO_PORT "bus_ad[4]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[5]" 29;
+IO_PORT "bus_ad[5]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[6]" 30;
+IO_PORT "bus_ad[6]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ad[7]" 31;
+IO_PORT "bus_ad[7]" IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_req" 80;
+IO_PORT "bus_req" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC  "bus_ack" 86;
+IO_PORT "bus_ack" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_rdy_n" 48;
+IO_PORT "bus_rdy_n" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+
+// ---------------- HDMI (broches 33-40) : PROVISOIRE (étape 1) ----------------
+// Les ports TMDS existent déjà (interface du rapport 16 §12.2) mais ne sont pas encore conduits. Sans contrainte, Gowin
+// les place sur des broches libres prises au hasard (essai gw_sh du 15/12/2026 : banque 4 en LVCMOS18, dont 41 et 42).
+// On les fixe donc dès l'étape 1 sur LEURS broches, en simple LVCMOS33, non conduits (haute impédance).
+// Étape 2 : remplacer ces 16 lignes par les 4 paires de im1_ref.cst (IO_LOC "tmds_clk_p" 33,34; IO_TYPE=LVDS25 …).
+IO_LOC  "tmds_clk_p" 33;
+IO_PORT "tmds_clk_p" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "tmds_clk_n" 34;
+IO_PORT "tmds_clk_n" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "tmds_d_p[0]" 35;
+IO_PORT "tmds_d_p[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "tmds_d_n[0]" 36;
+IO_PORT "tmds_d_n[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "tmds_d_p[1]" 37;
+IO_PORT "tmds_d_p[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "tmds_d_n[1]" 38;
+IO_PORT "tmds_d_n[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "tmds_d_p[2]" 39;
+IO_PORT "tmds_d_p[2]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_LOC  "tmds_d_n[2]" 40;
+IO_PORT "tmds_d_n[2]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
