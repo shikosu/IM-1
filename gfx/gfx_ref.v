@@ -6,7 +6,8 @@
 //    (sur la carte CPU : REQ_GFX 72, ACK_GFX 71, RDY_N_GFX 41 ; sur cette carte : 80, 86, 48).
 //
 //  Étape 1 du plan (rapport 16 §14) : la LIAISON et le squelette. Étape 2 : la VIDÉO (voir plus bas et
-//  gfx/video_gfx.v). Étape 3 : la SDRAM de la carte (gfx/sdram_gfx.v), son auto-test et la fenêtre 0xE000.
+//  gfx/video_gfx.v). Étape 3 : la SDRAM de la carte (gfx/sdram_gfx.v), son auto-test et la fenêtre 0xE000. Étape 4 :
+//  les IMAGES F16 lues dans la SDRAM (lecteur de lignes im1gfx_fetch → tampon de ligne im1gfx_linebuf → balayage).
 //    - paquet à 2 octets d'adresse (§5.1) :
 //        écriture : REQ = 1 pendant 4 cycles (A[15:8], A[7:0], D[15:8], D[7:0]) → ACK 2 cycles quand l'écriture
 //                   est ACCEPTÉE (entrée dans la FIFO asynchrone, qui ne se remplit que si clk_core est arrêtée) ;
@@ -20,16 +21,20 @@
 //        0xF0A7  GFX_ERR    L    paquets mal formés + transactions abandonnées (délai de la carte dépassé)
 //    - registres du DOMAINE DU CŒUR (clk_core), atteints par la FIFO asynchrone (une lecture voit donc les écritures
 //      envoyées avant elle) ; valeurs au reset du bus du §6.2 :
-//        0xF0A1  GFX_STAT   L    [0] = 1 (carte prête), [4] SDRAM prête (auto-test réussi), [5] = 1 en 720p,
+//        0xF0A1  GFX_STAT   L    [0] = 1 (carte prête), [3] échange de DISP_BASE en attente (écrit, pas encore pris : voir
+//                                5.4), [4] SDRAM prête (auto-test réussi), [5] = 1 en 720p,
 //                                [6] balayage dans le blanking vertical, [8] auto-test fini, [9] erreur d'auto-test,
-//                                [10] mot de commande perdu (0 jusqu'à l'étape 5) ; les autres bits : étapes 4 à 8 (lus 0)
+//                                [10] mot de commande perdu (0 jusqu'à l'étape 5),
+//                                [11] AJOUT (étape 4) : une ligne d'image est arrivée en retard (collant, remis à 0 par une
+//                                écriture de GFX_DISP) ; les autres bits : étapes 5 à 8 (lus 0)
 //        0xF0A4  GFX_VFRAME L    + 1 au début de chaque blanking vertical de la carte graphique
 //        0xF0A8  GWIN_BANK  L/É  [9:0]
-//        0xF0A9  GFX_DISP   L/É  [3:0]
+//        0xF0A9  GFX_DISP   L/É  [3:0] : [1:0] couche (0 hérité, 1 image F16, 2 mire), [2] ×2, [3] texte par-dessus
 //        0xF0AA  DISP_BASE_H L/É [5:0]
 //        0xF0AB  DISP_BASE_L L/É bit 0 forcé à 0
-//        0xF0AC  DISP_W     L/É  640 au reset
+//        0xF0AC  DISP_W     L/É  640 au reset (le bit 0 est ignoré par l'affichage : largeur paire)
 //        0xF0AD  DISP_H     L/É  360 (720p) ou 480 (480p) au reset
+//                (GFX_DISP, DISP_BASE, DISP_W, DISP_H sont pris par le balayage au début du blanking vertical)
 //        0xF0AE  GFX_SDCAL  L/É  [1:0] rd_extra, [2] front de capture (0 montant, 1 descendant) ; SDCAL_INIT au reset
 //                                LOCAL ; écrire avec [15] = 1 relance l'auto-test (avec le nouveau réglage)
 //        0xF0AF  GFX_LEDS   L/É  [6] = 1 : les LEDs montrent [5:0] ; 0 : LEDs d'état (§8.5)
@@ -43,14 +48,15 @@
 //      0xF010-0xF017 (CURSOR_POS, CURSOR_CTRL, VID_MODE, VID_COLORS, FB_SHOW, PAL_ADDR, PAL_DATA) : écrits seulement
 //      (le CPU les lit chez lui), lecture 0x0000.
 //    - FENÊTRE 0xE000-0xEFFF (étape 3, §5.3) sur la SDRAM de la carte : mot de 16 bits n° GWIN_BANK × 4 096 + (A − 0xE000)
-//      (adresse A16 du §7.1). Une lecture attend la SDRAM (≤ ≈ 550 cycles de clk_core, voir 5.7) ; une écriture reçoit
+//      (adresse A16 du §7.1). Une lecture attend la SDRAM (≤ ≈ 550 cycles de clk_core pour UN accès, balayage actif compris, voir 5.7) ; une écriture reçoit
 //      son ACK dès qu'elle est dans la FIFO asynchrone et elle est faite ensuite, dans l'ordre.
 //    - les autres adresses du §5.3 (attributs 0x8C00-0x8D7F, fenêtres 0xA000-0xDFFF, BANK0/1 0xF060-0xF061) sont
 //      DÉCODÉES et leurs écritures acceptées (ACK) puis ignorées : elles seront traitées à l'étape 8. Lecture : 0x0000.
 //
 //  Vidéo (étape 2, §8 ; gfx/video_gfx.v) : 1280×720 (VIDEO_720P = 1) ou 640×480 ; MIRE tant que le bus est en reset ou
 //  que bus_clk ne bat plus, ou si GFX_DISP[1:0] = 2 ; TEXTE 80×30 de la carte CPU (GFX_DISP = 0, VID_MODE[0] = 0) ;
-//  noir pour les couches et modes des étapes suivantes. Les registres d'affichage sont recopiés vers le balayage au
+//  IMAGE F16 si GFX_DISP[1:0] = 1 (étape 4 : ×1 ou ×2, centrée, noir autour, texte par-dessus si GFX_DISP[3] = 1) ;
+//  noir pour les modes des étapes suivantes. Les registres d'affichage sont recopiés vers le balayage au
 //  début de chaque blanking vertical (une écriture n'apparaît qu'à l'image suivante).
 //
 //  LEDs d'état (§8.5, allumée = vrai), quand GFX_LEDS[6] = 0 :
@@ -616,14 +622,21 @@ module im1gfx_core #(
     reg  [1:0]   vbl_s;                   // vblank_p recopié (GFX_STAT[6])
     reg          cp_go, cp_tgl;
     reg  [221:0] cp_snap;                 // photo (pas de reset : elle n'est lue qu'après un changement de cp_tgl)
+    wire [43:0]  scan_geo;                // géométrie de l'image (étape 4), calculée par le lecteur de lignes (5.6)
+    wire         scan_ok;                 // impulsion : scan_geo est final (4 cycles après vb_new)
+    wire         go_tgl_p, done_tgl_c, late_tgl_p;      // dialogue balayage ↔ lecteur de lignes (5.6)
+    reg  [2:0]   late_s;                  // late_tgl_p recopié (2 bascules) + valeur précédente
     reg  [15:0]  vframe;                  // GFX_VFRAME : + 1 au début de chaque blanking vertical
     wire         vb_new = vb_s[2] ^ vb_s[1];
 
-    // GFX_STAT : [0] carte prête, [4] SDRAM prête, [5] 720p, [6] blanking vertical, [8] auto-test fini, [9] erreur
-    // d'auto-test, [10] mot de commande perdu ; [1]-[3], [7] : étapes 5 à 8
+    // GFX_STAT : [0] carte prête, [3] échange de DISP_BASE en attente (étape 4), [4] SDRAM prête, [5] 720p, [6] blanking
+    // vertical, [8] auto-test fini, [9] erreur d'auto-test, [10] mot de commande perdu, [11] ligne d'image en retard
+    // (étape 4, AJOUT au rapport : voir 5.6) ; [1], [2], [7] : étapes 5 et 8
     wire        st_fini, st_err;          // auto-test (5.7, reset LOCAL)
     wire        st_ok = st_fini & ~st_err;
-    wire [15:0] gfx_stat = {5'd0, lost_flag, st_err, st_fini, 1'b0, vbl_s[1], V720, st_ok, 3'd0, 1'b1};
+    reg         swap_pend;                // DISP_BASE écrit, pas encore pris par le balayage (jusqu'au prochain blanking vertical)
+    reg         late_flag;                // une ligne d'image est arrivée en retard (collant jusqu'à l'écriture de GFX_DISP)
+    wire [15:0] gfx_stat = {4'd0, late_flag, lost_flag, st_err, st_fini, 1'b0, vbl_s[1], V720, st_ok, swap_pend, 2'd0, 1'b1};
 
     // ---- lecture (combinatoire, prise dans c_resp_data au front suivant) ----
     reg  [15:0] c_rdata;
@@ -666,6 +679,7 @@ module im1gfx_core #(
             cursor_pos <= 12'd0; cursor_ctrl <= 2'b00; vid_mode <= 4'd0; vid_colors <= 8'h0F; fb_show <= 1'b0;
             pal_wa <= 4'd0;
             vb_s <= 3'b000; vbl_s <= 2'b00; cp_go <= 1'b0; cp_tgl <= 1'b0; vframe <= 16'd0;
+            swap_pend <= 1'b0; late_flag <= 1'b0; late_s <= 3'b000;
         end else begin
             // prise de l'entrée en tête de la FIFO
             c_v <= cf_pop;
@@ -707,9 +721,17 @@ module im1gfx_core #(
             // blanking vertical : compteur d'images, puis signal « photo prête » au cycle suivant
             vb_s  <= {vb_s[1:0], vb_tgl};
             vbl_s <= {vbl_s[0], vblank_p};
-            cp_go <= vb_new;
+            cp_go <= scan_ok;                                      // 4 cycles après vb_new : la géométrie de l'image est prête
             if (vb_new) vframe <= vframe + 16'd1;
             if (cp_go)  cp_tgl <= ~cp_tgl;
+            // GFX_STAT[3] : une écriture de DISP_BASE_H/L attend le prochain blanking vertical (la photo prise à vb_new ne
+            // contient pas encore une écriture faite à ce même front : l'écriture gagne)
+            if (c_wr && z_reg && (c_a[4:0] == 5'h0A || c_a[4:0] == 5'h0B)) swap_pend <= 1'b1;
+            else if (vb_new) swap_pend <= 1'b0;
+            // GFX_STAT[11] : ligne d'image en retard (late_tgl du balayage, 2 bascules) ; remis à 0 par une écriture de GFX_DISP
+            late_s <= {late_s[1:0], late_tgl_p};
+            if (late_s[2] ^ late_s[1]) late_flag <= 1'b1;
+            else if (c_wr && z_reg && c_a[4:0] == 5'h09) late_flag <= 1'b0;
         end
     end
 
@@ -761,11 +783,33 @@ module im1gfx_core #(
         .wclk(clk_core), .we(w_vram), .waddr(c_a[11:0]), .wdata(c_d),
         .rclk(clk_pix),  .raddr(vid_vram_addr), .q(vid_vram_q)
     );
-    //  Balayage, mire, texte, TMDS : reset LOCAL (rst_pl_n) ; registres d'affichage : reset du bus (rst_p_n).
+    //  Image F16 (étape 4, §8.2) : lecteur de lignes (client 0 de la SDRAM, 5.7) → tampon de ligne (3 BSRAM, 2 horloges) →
+    //  balayage. Le lecteur prend sa propre photo des registres au même instant que la photo des registres d'affichage
+    //  (vb_new) et calcule la géométrie de l'image (centrage, ×1 / ×2, coupure) qu'il joint à la photo (cp_data[265:222]) ;
+    //  la poignée de main de la photo (cp_go) attend que cette géométrie soit prête (scan_ok : 4 cycles après vb_new).
+    //  Le balayage lui répond par go_tgl (« lis la ligne suivante ») et lui dit combien de lignes sont arrivées (done_tgl).
+    //  Débit et latence : rapport 16 §23 (en-tête de im1gfx_fetch).
+    localparam integer H_ACT_G = SIM_PETIT ? 160 : V720 ? 1280 : 640;     // mêmes valeurs que dans im1gfx_video
+    localparam integer H_TOT_G = SIM_PETIT ? 200 : V720 ? 1650 : 800;
+    localparam integer V_ACT_G = SIM_PETIT ? 90  : V720 ? 720  : 480;
+    localparam integer V_TOT_G = SIM_PETIT ? 100 : V720 ? 750  : 525;
+    wire        lb_wr_we, lb_wr_buf;
+    wire [9:0]  lb_wr_idx;
+    wire [31:0] lb_wr_data;
+    wire        lb_rd_buf;
+    wire [10:0] lb_rd_idx;
+    wire [15:0] lb_rd_q;
+    im1gfx_linebuf u_lbuf (
+        .wclk(clk_core), .we(lb_wr_we), .wbuf(lb_wr_buf), .widx(lb_wr_idx), .wdata(lb_wr_data),
+        .rclk(clk_pix),  .rbuf(lb_rd_buf), .ridx(lb_rd_idx), .q(lb_rd_q)
+    );
+    //  Balayage, mire, texte, image, TMDS : reset LOCAL (rst_pl_n) ; registres d'affichage : reset du bus (rst_p_n).
     im1gfx_video #(.VIDEO_720P(VIDEO_720P), .SIM_PETIT(SIM_PETIT), .FONT_HEX(FONT_HEX)) u_video (
         .clk(clk_pix), .rst_n(rst_pl_n), .rst_bus_n(rst_p_n), .mire_force(mire_on),
-        .cp_data(cp_snap), .cp_tgl(cp_tgl), .vb_tgl(vb_tgl), .vblank(vblank_p),
+        .cp_data({scan_geo, cp_snap}), .cp_tgl(cp_tgl), .vb_tgl(vb_tgl), .vblank(vblank_p),
         .vram_addr(vid_vram_addr), .vram_q(vid_vram_q),
+        .lb_buf(lb_rd_buf), .lb_idx(lb_rd_idx), .lb_q(lb_rd_q),
+        .go_tgl(go_tgl_p), .done_tgl(done_tgl_c), .late_tgl(late_tgl_p),
         .tmds_r(tmds_r), .tmds_g(tmds_g), .tmds_b(tmds_b),
         .dbg_rgb(dbg_rgb), .dbg_de(dbg_de), .dbg_hs(dbg_hs), .dbg_vs(dbg_vs)
     );
@@ -780,10 +824,19 @@ module im1gfx_core #(
     wire [3:0]  sd_ack, sd_wreq, sd_rv;
     wire [31:0] sd_rdata;
 
-    // ---- client 0 : balayage (étape 4 : lecture d'une ligne d'image) — pas encore branché ----
-    wire        bal_req = 1'b0;
-    wire [20:0] bal_addr = 21'd0;
-    wire [8:0]  bal_len = 9'd1;
+    // ---- client 0 : balayage (étape 4) : lecteur de lignes de l'image (im1gfx_fetch, reset du bus) ----
+    //  Le plus prioritaire (§9). Une ligne de l'image est lue UNE fois, en rafales de ≤ 256 mots dans une page.
+    wire        bal_req;
+    wire [20:0] bal_addr;
+    wire [8:0]  bal_len;
+    im1gfx_fetch #(.H_ACT(H_ACT_G), .H_TOT(H_TOT_G), .V_ACT(V_ACT_G), .V_TOT(V_TOT_G)) u_fetch (
+        .clk(clk_core), .rst_n(rst_c_n),
+        .r_disp(gfx_disp), .r_base_h(disp_base_h), .r_base_l(disp_base_l), .r_w(disp_w), .r_h(disp_h),
+        .snap(vb_new), .geo(scan_geo), .geo_ok(scan_ok),
+        .go_tgl(go_tgl_p), .done_tgl(done_tgl_c),
+        .req(bal_req), .addr(bal_addr), .len(bal_len), .ack(sd_ack[0]), .rvalid(sd_rv[0]), .rdata(sd_rdata),
+        .lb_we(lb_wr_we), .lb_buf(lb_wr_buf), .lb_idx(lb_wr_idx), .lb_data(lb_wr_data)
+    );
     // ---- client 2 : moteur (étape 5) — pas encore branché ----
     wire        mot_req = 1'b0, mot_we = 1'b0;
     wire [20:0] mot_addr = 21'd0;

@@ -12,6 +12,13 @@ GFX_SDCAL, défauts injectables (fil DQ collé, ligne d'adresse coupée = banque
   a = A16 >> 1, motif(a) = {a[20:5] ^ 0x5A3C, a[15:0] ^ 0xC3A5}, inversé à chaque relance (pas au 1er auto-test après le
   reset local). Simplification : le contenu passe au motif dès la relance, une écriture du CPU pendant l'auto-test reste ;
   un programme attend GFX_STAT[8] avant de se servir de la fenêtre.
+Étape 4 (images F16, §6.2, §7.2, §8.2, §8.4) : GFX_DISP, DISP_BASE_H/L, DISP_W, DISP_H ont leur effet ; la couche F16 lit la SDRAM
+(sdram_read) et le modèle gfx_model.f16_layer la montre ×1 ou ×2, centrée, avec le texte par-dessus (GFX_DISP[3]). Les registres
+d'AFFICHAGE (GFX_DISP, DISP_BASE, DISP_W, DISP_H, registres vidéo hérités, palette) sont recopiés au DÉBUT DU BLANKING VERTICAL
+(§4.2, §8.4) : screen(t) montre l'état pris au dernier blanking ≤ t (double tampon : « DISP_BASE écrit » ne change l'image qu'à
+l'image suivante). GFX_STAT[3] = 1 de l'écriture de DISP_BASE_H ou DISP_BASE_L jusqu'au blanking vertical suivant (échange en
+attente) [À VÉRIFIER avec le RTL : le rapport ne dit pas si une écriture directe lève [3]]. Depuis l'étape 4 seulement : avant,
+screen(t) lit les registres tels quels (comme avant).
 Le paramètre `etape` dit jusqu'où le RTL est arrivé : ce qui n'existe pas encore sur la vraie carte lit 0 (§6.2, §12.2).
 
 Trois parties, comme le matériel :
@@ -48,6 +55,7 @@ Utilisation :
     cpu.gfx = GfxCard(etape=3, sdcal_bon=0b100, sdcal_larg=1)   # un seul réglage lit juste : 0b100 (défaut : 0b000 et 0b100)
     cpu.gfx = GfxCard(etape=3, sd_dq_stuck={21: 0})  # défaut : fil DQ21 de la SDRAM collé à 0 (bit 5 des mots impairs)
     cpu.gfx = GfxCard(etape=3, sd_alias=1 << 13)     # défaut : ligne d'adresse coupée : la banque b+2 tombe sur b (b[1] perdu)
+    cpu.gfx = GfxCard(etape=4)              # images F16 : DISP_*, double tampon au blanking vertical, GFX_STAT[3]
     cpu.gfx = GfxCard(etape=5)              # FIFO de commandes (GFX_FREE, GFX_LOST, GFX_STAT[2] et [10])
     img = cpu.gfx.screen(cpu.cycles)        # image active de la carte (liste de lignes de pixels RVB 24 bits)
 """
@@ -141,6 +149,8 @@ class GfxCard:
         self.now = 0                    # cycle CPU du dernier paquet (registres qui dépendent du temps)
         self.last_act = None            # cycle du dernier paquet reçu (LED 5)
         self.n_mirror = 0               # écritures miroir reçues
+        self.hist = []                  # (étape 4) registres d'affichage : [(n° de blanking de l'écriture, état), …] ; -1 = reset
+        self.swap_t = None              # (étape 4) cycle de la dernière écriture de DISP_BASE_H/L (GFX_STAT[3])
         self.reset()
 
     def reset(self, cycles=0):
@@ -163,6 +173,9 @@ class GfxCard:
         self.pal = list(CGA12)          # palette programmable : 16 entrées de 12 bits ; au départ la palette CGA
         self.pal_addr = 0
         self.vf_base = self._vblanks(cycles)   # GFX_VFRAME = débuts de blanking vertical depuis le reset du bus
+        self.swap_t = None
+        self._pal_t = tuple(self.pal)
+        self.hist.append((-1, self._disp_state()))   # le reset du bus remet les registres d'affichage tout de suite
         # (étape 5) moteur : état 0x0003, KEY = 0, matrice identité, cx = cy = 0, f = 256, K = 256, NEAR = 1 (§6.2)
 
     # =================================================================================================================
@@ -301,6 +314,9 @@ class GfxCard:
         elif n == 6:
             self.pal_addr = v & 15
         self.vreg[6] = self.pal_addr
+        if n == 7:
+            self._pal_t = tuple(self.pal)
+        self._note_disp()
 
     # ---- balayage de la carte (§8.1) ----
     def _t(self, cycles):
@@ -320,13 +336,60 @@ class GfxCard:
         """GFX_STAT[6] : le balayage est dans le blanking vertical (lignes 720-749 en 720p, 480-524 en 480p)."""
         return self._t(cycles) % FRAME_CYCLES >= gfx_model.scan_times(self.fmt)[0]
 
-    def screen(self, cycles=None):
-        """Image active de la carte au cycle `cycles` (défaut : celui du dernier paquet), rendue par gfx_model.
-        Simplification : les registres d'affichage sont pris tels quels ; la vraie carte les recopie au début de chaque
-        blanking vertical (§4.2), une modification n'apparaît donc qu'à l'image suivante."""
+    # ---- registres d'affichage : recopiés au début de chaque blanking vertical (étape 4, §4.2, §8.4) ----
+    def _disp_state(self):
+        return (self.disp, self.base_h, self.base_l, self.disp_w, self.disp_h, tuple(self.vreg), self._pal_t)
+
+    def _note_disp(self):
+        """Un registre d'affichage vient de changer (cycle self.now) : on le note, rangé par n° de blanking. Deux écritures
+        entre deux blankings : seule la dernière compte, la recopie ne voit que l'état au début du blanking suivant."""
+        if self.etape < 4:
+            return
+        n = self._vblanks(self.now)
+        st = self._disp_state()
+        if self.hist and self.hist[-1][0] == n:
+            self.hist[-1] = (n, st)
+        else:
+            self.hist.append((n, st))
+
+    def display_state(self, cycles):
+        """Registres d'affichage VUS PAR LE BALAYAGE au cycle `cycles` : l'état pris au début du dernier blanking vertical
+        (les écritures faites pendant ou après ce blanking ne comptent qu'à l'image suivante). Le reset du bus compte tout de suite."""
+        n = self._vblanks(cycles)
+        for k, st in reversed(self.hist):
+            if k < n:
+                return st
+        return self.hist[0][1]
+
+    def f16_surface(self, cycles=None):
+        """(base A16, largeur, hauteur, ×2) de l'image F16 vue au cycle `cycles` (état du dernier blanking)."""
         t = self.now if cycles is None else cycles
+        disp, bh, bl, w, h = self.display_state(t)[:5]
+        return (bh << 16) | bl, w, h, (disp >> 2) & 1
+
+    def screen(self, cycles=None):
+        """Image active de la carte au cycle `cycles` (défaut : celui du dernier paquet), rendue par gfx_model (liste de lignes
+        de pixels RVB 24 bits). Étape 4 : les registres d'affichage sont ceux pris au dernier blanking vertical (double tampon) ;
+        avant : pris tels quels (simplification de l'étape 2)."""
+        t = self.now if cycles is None else cycles
+        if self.etape >= 4:
+            disp, bh, bl, w, h, vreg, pal = self.display_state(t)
+            img = (self.sdram_read, (bh << 16) | bl, w, h)
+            return gfx_model.screen(self.fmt, disp, list(vreg), self.vram, list(pal), self.frame(t), self.font,
+                                    mire_force=self.mire_force, img=img)
         return gfx_model.screen(self.fmt, self.disp, self.vreg, self.vram, self.pal, self.frame(t), self.font,
                                 mire_force=self.mire_force)
+
+    def save_png(self, path, cycles=None):
+        """L'écran de la carte dans un fichier PNG (pour le regarder)."""
+        gfx_model.write_png(path, self.screen(cycles))
+
+    def next_vblank(self, cycles):
+        """Premier cycle ≥ `cycles` où commence un blanking vertical de la carte (pour avancer le temps dans un test)."""
+        b = gfx_model.scan_times(self.fmt)[0]
+        t = self._t(cycles)
+        k = max((t - b + FRAME_CYCLES - 1) // FRAME_CYCLES, 0)
+        return k * FRAME_CYCLES + b - self.vf_phase
 
     # ---- registres de la carte (§6.2) ----
     def stat(self):
@@ -341,6 +404,8 @@ class GfxCard:
                 v |= (1 << 8) | ((1 << 9) if self.st_err else (1 << 4))
             elif self.st_err and self.now >= (self.st_start + self.st_end) // 2:
                 v |= 1 << 9                                       # erreur collante : vue dès la passe de relecture (2e moitié)
+        if self.etape >= 4 and self.swap_t is not None and self._vblanks(self.swap_t) == self._vblanks(self.now):
+            v |= 1 << 3                                           # échange (DISP_BASE écrit) pas encore pris : attend le blanking
         if self.etape >= 5:
             v |= (int(not self.cmds) << 2) | (self.lost_flag << 10)
         return v
@@ -405,14 +470,21 @@ class GfxCard:
             self.gwin_bank = v & 0x3FF
         elif r == R_DISP:
             self.disp = v & 0xF
+            self._note_disp()
         elif r == R_BASE_H:
             self.base_h = v & 0x3F
+            self.swap_t = self.now
+            self._note_disp()
         elif r == R_BASE_L:
             self.base_l = v & 0xFFFE                              # bases paires
+            self.swap_t = self.now
+            self._note_disp()
         elif r == R_W:
             self.disp_w = v
+            self._note_disp()
         elif r == R_H:
             self.disp_h = v
+            self._note_disp()
         elif r == R_SDCAL:
             self.sdcal = v & 7
             if v & 0x8000:
@@ -512,6 +584,23 @@ class GfxCard:
     def sdram_set(self, a22, v):
         a = a22 & (SDRAM_WORDS - 1) & ~self.sd_alias
         self._page(a >> 12)[a & 0xFFF] = v & MASK
+
+    def sdram_read(self, a22, n):
+        """n mots consécutifs de la puce à partir de A16 = a22 (le balayage de l'affichage les lit ; retour à 0 après 0x3FFFFF)."""
+        out = []
+        a = a22 & (SDRAM_WORDS - 1)
+        while n > 0:
+            ap = a & ~self.sd_alias
+            page = self._page(ap >> 12)
+            off = ap & 0xFFF
+            k = min(n, WIN_WORDS - off, SDRAM_WORDS - a)
+            if self.sd_alias:
+                out.extend(self.sdram_get(a + i) for i in range(k))
+            else:
+                out.extend(page[off:off + k])
+            a = (a + k) & (SDRAM_WORDS - 1)
+            n -= k
+        return out
 
     def win_write(self, a22, v):
         self.sdram_set(a22, self._dq(a22, v))

@@ -324,3 +324,124 @@ Résultats de la matrice (P = auto-test réussi, - = échoué ; même résultat 
 
 (R = front montant, F = descendant, chiffre = `rd_extra` ; **gras** = réglage par défaut du rapport, F0 = 3'b100.) Le réglage 3'b101 (F1) échoue dans les 6 cas : l'agent RTL l'avait pris un moment comme `SDCAL_INIT` d'après
 `sdram/sdram_model.v` (donnée un cycle trop tard) ; il est revenu à 3'b100 (F0), la valeur du rapport (§9, §22).
+
+
+---
+
+# Étape 4 : l'image F16 (`tb_gimg`, `tb_gimg480`, `tb_gimg720`, `tb_gdbuf`)
+
+Écrits par le vérificateur **à partir du rapport 16** (§4.2 copie des registres d'affichage, §6.2 `GFX_DISP` / `DISP_BASE_H/L` /
+`DISP_W` / `DISP_H` / `GFX_STAT[3]` et valeurs au reset, §7.1 adresses A16, §7.2 format F16 et conversion RGB565 → 8 bits,
+§8.1 balayages, §8.2 couches, §8.4 double tampon, §9 arbitre, §12.2 ports), de `tb_gvid.v` (décodeur TMDS et capture d'image :
+le module `gvid_chk` est réutilisé tel quel) et de `tb_gsdram.v` (branchement du modèle de puce), **sans lire** `gfx/video_gfx.v`,
+`gfx/sdram_gfx.v` ni la logique de `gfx/gfx_ref.v`. Les mutants I01-I15 ont été placés après coup, sur le texte du RTL.
+
+| Fichier | Rôle |
+|---|---|
+| `tb_gimg.v` (racine) | les 4 bancs ci-dessous, tous construits sur le module `gimg_card` (pont + cœur + modèle de puce + 2 contrôleurs) |
+| `tb_gvid.v` (racine) | **à compiler avec `tb_gimg.v`** : il fournit `gvid_chk` (les autres modules de `tb_gvid.v` ne sont pas utilisés) |
+| `gfx/verif/sdram_rafale_model.v` | le modèle de puce de l'étape 3, tel quel |
+
+## Lignes de commande
+
+```sh
+mkdir -p build/verif
+# sh / bash ; en zsh, écrire les fichiers en clair (pas de liste dans une variable non citée)
+for TB in tb_gimg tb_gimg480 tb_gimg720 tb_gdbuf; do
+  iverilog -g2005 -DIM1_SIM -s $TB -o build/verif/$TB tb_gimg.v tb_gvid.v gfx/verif/sdram_rafale_model.v im1_ref.v \
+           gfx/gfx_ref.v gfx/video_gfx.v gfx/tmds_gfx.v gfx/sdram_gfx.v && vvp -n build/verif/$TB
+done
+
+# pour gfx/run_gfx_tests.sh (non modifié ici), une ligne par banc :
+#   grun tb_gimg "" tb_gimg.v tb_gvid.v gfx/verif/sdram_rafale_model.v im1_ref.v $GFX      (idem tb_gimg480, tb_gimg720, tb_gdbuf)
+
+# mutants I01-I15 seulement (une seule simulation à la fois : -j 1 ; -k : un mutant tué n'est plus essayé sur les bancs suivants)
+python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v I01 I02 I03 I04 I05 I06 I07 I08 I09 I10 I11 I12 I13 I14 I15 -j 1 -k
+```
+
+`-DGIMG_STAT3=0` change l'écart sur `GFX_STAT[3]` (hypothèse H4) en simple message.
+
+## Ce que vérifie chaque banc
+
+Tous : le balayage (`de`, `hsync`, `vsync`, polarités) et les symboles TMDS sont contrôlés à chaque pixel (`gvid_chk`), chaque image est
+comparée **pixel pour pixel** au modèle du banc **deux fois** (sur `dbg_rgb` et sur les 3 flux TMDS décodés) ; en fin de banc, le modèle
+de puce ne doit avoir signalé aucune violation ni perdu de données. Le modèle d'image est écrit dans le banc : adresse du pixel
+`base + y × W + x` (§7.2), conversion R8 = {R5, R5[4:2]}, V8 = {V6, V6[5:4]}, B8 = {B5, B5[4:2]}, ×2 par doublement des pixels et des
+lignes, centrage `x0 = (L_écran − L_image) / 2`, noir autour. Les images sont **pseudo-aléatoires** (une erreur de bit, de moitié de mot ou
+de ligne se voit). Dès qu'un cas échoue, le banc s'arrête (les mutants vont plus vite). Les registres sont écrits au **milieu d'une trame**
+puis relus tout de suite ; on capture la trame qui suit le premier blanking.
+
+**tb_gimg** (SIM_PETIT 160×90, ≈ 50 s). La mémoire de référence est remplie soit par le CPU **par la fenêtre 0xE000** (cas C1, 14 400 mots,
+puis la puce est relue directement), soit **directement dans le tableau `mem` du modèle de puce** (tous les autres cas : plus rapide ; la
+précharge se fait après la fin de l'auto-test, `GFX_STAT[8]`, qui écrit les premiers mots de la puce). Cas :
+- C1-C3 plein écran ×1 : base 0x012468 (non alignée), base 0x0801D8 (la 1re ligne traverse une page de 512 pixels), image **à la toute fin**
+  de la SDRAM (0x3FC7C0 + 14 400 = 0x400000) ;
+- C4 100×50 ×1 (`DISP_W` ≠ largeur de l'écran, centrée en (30, 20), noir autour), C10 158×88 (1 pixel de noir de chaque côté), C11 160×2,
+  C8 2×4, C9 2×2 ×2 (base 0x2001FE, fin de page) ;
+- C5-C7 et C12 en ×2 : 80×45 (plein écran), 60×30, 64×40 (base 0x0FFFE0), 80×1 ;
+- C13-C15 **texte par-dessus** (`GFX_DISP[3]`, la VRAM miroir est pseudo-aléatoire, curseur caché) : image ×1 plein écran, image 100×50 (le
+  texte aussi sur le noir), image ×2 ; C16 le même sans texte (le texte disparaît avec `GFX_DISP[3]` = 0) ;
+- R1-R4 **reset du bus** pendant l'affichage de l'image : mire exacte (R1, R2), lecture des valeurs de reset du §6 (`GFX_DISP`, `DISP_BASE_H/L` = 0,
+  `DISP_W` = 640, `DISP_H` = 360, `GWIN_BANK` = 0), image suivante = texte hérité (R3 ; case 0 ignorée à cause du curseur), puis l'image C15 est
+  ré-affichée sans être rechargée (la SDRAM n'est pas vidée par un reset du bus, R4).
+- Au départ : valeurs de reset lues (`GFX_DISP` = 0, `DISP_BASE_H/L` = 0, `DISP_W` = 640, `DISP_H` = 360 ou 480).
+
+**tb_gimg480** (480p réel, 3 images, 3 à 4 min). 640×480 ×1 (base 0x000A56, 320 mots de 32 bits par ligne : 1 à 2 pages par ligne), 320×240 ×2 + texte
+par-dessus (base 0x2468AC), 500×300 ×1 centrée en (70, 90).
+
+**tb_gimg720** (720p réel, 4 images, 3 à 6 min). 1280×720 ×1 (base 0x000A56 : 4 rafales par ligne, mots 384-639 du tampon de ligne), puis 640×360 ×2 +
+texte (base 0x0C1236), **pendant que le CPU martèle la fenêtre 0xE000** sans interruption : écritures et lectures aléatoires de 128 adresses
+(moitié dans 4 banques de la fenêtre, moitié dans 256 banques, A16 0x100000-0x1FFFFF, loin de l'image), valeurs comparées à une mémoire de référence ; ≈ 10 000
+lectures et 4 000 écritures. Vérifié : aucune lecture fausse, `rfail` = 0, `GFX_ERR` = 0 (aucune transaction abandonnée), `stat[1]` du pont = 0,
+latence de **toutes** les lectures < 768 cycles de bus (mesuré : 283), et latence des lectures **isolées** (FIFO d'écritures vide, mesurée
+après 100 cycles de silence) : 19 cycles au repos (L0, balayage sans image) et au pire 187 cycles d'attente de plus avec le balayage, à comparer
+aux 540 cycles de `clk_core` (= 180 de bus) du §22.2 : limite du banc 195. Aucune ligne affichée fausse, aucune violation du modèle de puce.
+
+**tb_gdbuf** (SIM_PETIT, ≈ 30 s). Trois images préchargées : A (0x012468, 160×90 ×1), B (0x0A3F10, 80×45 ×2), C (0x2C5E02, 100×50 ×1).
+- T1 : `DISP_BASE_H/L`, `DISP_W`, `DISP_H`, `GFX_DISP` écrits au **milieu d'une trame** : cette trame reste **entièrement A**, la suivante est
+  **entièrement B** ; `GFX_STAT[3]` = 1 juste après l'écriture, 0 pendant la trame suivante.
+- T2 : les 5 registres écrits **à 5 lignes différentes** (10, 22, 34, 46, 58) : la trame en cours reste B, la suivante est C (jamais de mélange
+  de deux valeurs : copie complète au blanking, §4.2).
+- T3 : 12 permutations au hasard parmi A, B, C, ordre des registres, ligne de départ et espacement tirés au hasard ; chaque fois, trame en cours
+  = ancienne, trame suivante = nouvelle (24 trames vérifiées).
+
+## Hypothèses (le rapport ne les écrit pas) : voir l'en-tête de `tb_gimg.v`
+
+H1 effet au prochain blanking, registres écrits au milieu d'une trame ; H2 centrage à l'arrondi vers le bas, écarts pairs seulement, image
+jamais plus grande que l'écran ; H3 texte par-dessus sur tout l'écran (noir autour compris), à l'échelle de l'écran, curseur caché, cellules
+16×24 si `VIDEO_720P` = 1 (SIM_PETIT compris), 8×16 sinon ; H4 `GFX_STAT[3]` vaut 1 après une écriture de `DISP_BASE_*` jusqu'au blanking
+(`-DGIMG_STAT3=0` = simple message) ; H5 après un reset du bus, `GFX_DISP` = 0 donne le texte hérité de la VRAM miroir (non remise à zéro) ;
+H6 `dbg_rgb` = {R, V, B} aligné sur `dbg_de`. Avant la première image F16 la VRAM miroir peut contenir des X : les erreurs vues avant le premier
+blanking qui suit `GFX_DISP` = 1 sont remises à zéro (`after_vbs`).
+
+## Mutants I01-I15 (`python3 gfx/mutants.py ... -k`)
+
+`-k` : un mutant déjà tué par un banc n'est pas essayé sur les bancs suivants (ordre du plus court au plus long : `tb_gdbuf`, `tb_gimg`, `tb_gimg480`,
+`tb_gimg720`). Sans `-k` chaque mutant passe les 4 bancs (≈ 10 min par mutant).
+
+
+Résultat (`build/verif/mutants_I.out` : « OK gfx/mutants.py : 15 mutants, tous tués ; chaque banc en tue au moins un ») ; colonne « bancs
+qui le tuent » mesurée sans `-k` sur `tb_gdbuf` et `tb_gimg` (les deux bancs courts), `tb_gimg480` / `tb_gimg720` indiqués seulement quand ils
+sont les seuls à le tuer :
+
+| Mutant | Faute | Tué par |
+|---|---|---|
+| I01 | conversion RGB565 : 3 bits bas du rouge à 0 | tb_gdbuf, tb_gimg (et les deux autres) |
+| I02 | ×2 : une nouvelle ligne source relue à chaque ligne de sortie | tb_gdbuf, tb_gimg |
+| I03 | ×2 : pixels non doublés horizontalement | tb_gdbuf, tb_gimg |
+| I04 | base prise ligne par ligne, tout de suite (pas au blanking) | tb_gdbuf |
+| I05 | centrage horizontal décalé de 2 pixels | tb_gdbuf, tb_gimg |
+| I06 | centrage vertical /4 au lieu de /2 | tb_gdbuf, tb_gimg |
+| I07 | rafale de ligne sans coupure à la frontière de page | tb_gdbuf, tb_gimg |
+| I08 | moitiés du mot de 32 bits échangées | tb_gdbuf, tb_gimg |
+| I09 | texte par-dessus : le fond de la case est dessiné | tb_gimg |
+| I10 | la fenêtre du CPU n'est jamais servie entre deux rafales du balayage | tb_gimg720 seul (latence des lectures isolées 233 > 195) |
+| I11 | `GFX_STAT[3]` jamais remis à 0 | tb_gdbuf (hypothèse H4) |
+| I12 | tampon de ligne : coupure des mots 384-447 de la ligne B | tb_gimg720 seul |
+| I13 | 480p : `V_TOT` du lecteur de lignes 524 au lieu de 525 | tb_gimg480 seul |
+| I14 | registres du lecteur non photographiés au blanking | tb_gdbuf |
+| I15 | bord droit de l'image un pixel trop loin | tb_gdbuf, tb_gimg |
+
+**Mutant essayé et non détectable** : priorité du balayage / de la fenêtre inversée (`g_sel` de `gfx/sdram_gfx.v`, la fenêtre avant le balayage).
+Avec le seul CPU comme concurrent la fenêtre prend au plus ≈ 18 % de la SDRAM : aucune ligne n'arrive en retard, aucun banc ne voit la différence
+(la latence de la fenêtre est seulement plus courte). Il faudra un banc avec le moteur (étape 5) pour la voir.

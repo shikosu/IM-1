@@ -19,7 +19,7 @@
 //    tb_glink_sys_absent  idem SANS carte graphique (RDY_N_GFX = 1) : le programme finit vite et lit 0.
 //
 //  Paramètres de l'étape (rapport 16 §12.2 : « les registres dont l'étape n'est pas faite lisent 0 ») :
-//    ETAPE      (défaut 3, -DGLINK_ETAPE=n) : GFX_FREE et GFX_STAT[2] valent 0 avant l'étape 5 ; aux étapes 1 et 2, GFX_STAT = 0x0021 / 0x0001
+//    ETAPE      (défaut 4, -DGLINK_ETAPE=n) : GFX_FREE et GFX_STAT[2] valent 0 avant l'étape 5 ; aux étapes 1 et 2, GFX_STAT = 0x0021 / 0x0001
 //               exactement, sauf le bit 6 (balayage dans le blanking vertical, étape 2) ; aux étapes 3 et 4, sauf aussi les bits 4, 8, 9
 //               (auto-test de la SDRAM : ce banc n'a pas de puce) et, à l'étape 4, le bit 3 (SWAP) ; à partir de l'étape 5, seuls les bits 0 et 5.
 //    CORE_REGS  (défaut 1, -DGLINK_CORE_REGS=0) : 1 = GWIN_BANK, GFX_DISP, DISP_*, GFX_SDCAL, GFX_LEDS existent déjà (domaine du cœur, derrière la
@@ -32,7 +32,7 @@
 `timescale 1ns/1ps
 
 `ifndef GLINK_ETAPE
-`define GLINK_ETAPE 3
+`define GLINK_ETAPE 4
 `endif
 `ifndef GLINK_CORE_REGS
 `define GLINK_CORE_REGS 1

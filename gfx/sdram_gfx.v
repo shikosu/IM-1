@@ -70,6 +70,14 @@
 //  Latence de la fenêtre (client 1), mesurée en simulation (cycles de clk_core, de la prise de l'accès par le cœur à sa
 //  fin) : accès isolé 2 (écriture) à 9 (lecture) ; pendant l'auto-test (rafales de 256 mots) jusqu'à 268 ;
 //  borne théorique avec le balayage et le moteur actifs : 2 rafales de 256 mots + un rafraîchissement + l'accès ≈ 550.
+//  ÉTAPE 4, balayage actif (client 0 = lecteur de lignes de l'image, 720p ×1 plein écran = le pire cas, 3 à 4 rafales de
+//  ≤ 256 mots par ligne de 1 650 cycles) et un CPU qui martèle la fenêtre (rafales de 1 à 28 écritures, puis une lecture) :
+//  un accès de la fenêtre dure au plus 535 cycles de clk_core (mesuré, bornes ci-dessus : 2 rafales du balayage + l'accès) ;
+//  la lecture finale, derrière jusqu'à 16 écritures en attente dans la FIFO asynchrone, répond au plus 326 cycles de bus
+//  après la chute de REQ à 74,25 MHz et 573 à 54 MHz (délai de l'esclave : 768). Borne théorique de la lecture derrière
+//  16 écritures : 4 rafales du balayage (261 cycles chacune) + 17 accès de 9 cycles ≈ 1 200 cycles de clk_core, soit 410
+//  cycles de bus à 74,25 MHz et 565 à 54 MHz ; plus une rafale d'un autre client en cours (261 : le moteur, dès l'étape 5)
+//  ≈ 690 cycles de bus à 54 MHz : sous 768 mais sans grande marge à 54 MHz.
 //  Avant la fin de l'initialisation (≈ 250 µs après le reset local) la fenêtre attend : le CPU doit lire GFX_STAT[4] ou
 //  [8] avant d'y toucher (sinon la liaison dépasse son délai : GFX_ERR, lecture 0x0000).
 //  L'auto-test écrit dans les mots 0 … WORDS − 1 : une écriture de la fenêtre dans cette zone pendant la passe fausse le

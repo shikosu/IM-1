@@ -7,10 +7,15 @@
 #   V01-V21 : étape 2, la vidéo    → bancs de tb_gvid.v  (tb_gmire, tb_gmire720, tb_gtexte, tb_gtexte720)
 #   S01-S19 : étape 3, la SDRAM    → bancs de tb_gsdram.v (tb_gsdram 74,25 MHz, tb_gsdram54 54 MHz) ; fautes dans gfx/sdram_gfx.v et la fenêtre / GFX_SDCAL de gfx/gfx_ref.v
 #   S20-S22 : étape 3, le MODÈLE de puce gfx/verif/sdram_rafale_model.v → banc tb_gmodel (le modèle seul)
+#   I01-I15 : étape 4, l'image F16 → bancs de tb_gimg.v (tb_gimg SIM_PETIT, tb_gimg480, tb_gimg720, tb_gdbuf) ; ils se compilent
+#             avec tb_gvid.v (gvid_chk) et le modèle de puce
 #
 #   python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v                             tous les mutants, chacun avec ses bancs
 #   python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v M05 V12                     ceux-là seulement
-#   options : -j N (simulations en parallèle, défaut : nombre de cœurs) ; -b tb_glink,tb_gmire (ces bancs pour tous)
+#   options : -j N (simulations en parallèle, défaut : nombre de cœurs) ; -b tb_glink,tb_gmire (ces bancs pour tous) ;
+#             -k (un mutant déjà tué par un banc n'est plus essayé sur les bancs suivants de sa liste : bien plus rapide pour
+#             la série I, dont les bancs durent jusqu'à 6 min ; l'original passe toujours tous les bancs ; chaque banc n'est
+#             alors crédité que des mutants qu'il tue en premier, d'où l'ordre du plus court au plus long)
 #
 # Les fichiers donnés sont reconnus par leur contenu :
 #   carte  = celui qui contient « module im1gfx_core » (esclave im1gfx_link, FIFO asynchrone, registres) ;
@@ -38,7 +43,9 @@ MODELE = "gfx/verif/sdram_rafale_model.v"                             # modèle 
 BENCHES = ["tb_glink", "tb_glink_absent", "tb_glink_timeout", "tb_glink_sys", "tb_glink_sys_absent"]
 SYS = {"tb_glink_sys", "tb_glink_sys_absent"}
 TB_FILE = {"tb_gmire": "tb_gvid.v", "tb_gmire720": "tb_gvid.v", "tb_gtexte": "tb_gvid.v", "tb_gtexte720": "tb_gvid.v",
-           "tb_gsdram": "tb_gsdram.v", "tb_gsdram54": "tb_gsdram.v", "tb_gmodel": "tb_gsdram.v"}
+           "tb_gsdram": "tb_gsdram.v", "tb_gsdram54": "tb_gsdram.v", "tb_gmodel": "tb_gsdram.v",
+           "tb_gimg": ("tb_gimg.v", "tb_gvid.v"), "tb_gimg480": ("tb_gimg.v", "tb_gvid.v"),
+           "tb_gimg720": ("tb_gimg.v", "tb_gvid.v"), "tb_gdbuf": ("tb_gimg.v", "tb_gvid.v")}
 COMPAGNONS = ["gfx/video_gfx.v", "gfx/tmds_gfx.v", "gfx/sdram_gfx.v", MODELE]
 RUN_TIMEOUT = 900                                                     # s par simulation
 
@@ -183,16 +190,53 @@ MUTANTS = [
      r"out_mask\s*=\s*\{\{8\{~dqm_h1\[3\]\}\}[^;]*;", "out_mask = 32'hFFFFFFFF;", False),
     ("S22", "modele de puce : tRRD non verifie", "carte", "em638325_rafale", None,
      r"if\s*\(tnow\s*-\s*last_act_any\s*<\s*TRRD_NS[^;]*;", "", False),
+    # ================ ÉTAPE 4 : image F16 (bancs de tb_gimg.v ; mutants « I ») ================
+    # ---- conversion, doublement, centrage, adresses (gfx/video_gfx.v : im1gfx_video, im1gfx_fetch, im1gfx_linebuf) ----
+    ("I01", "image : conversion RGB565 fausse (3 bits bas du rouge a 0 au lieu de R5[4:2])", "carte", "im1gfx_video", None,
+     r"\{ip4\[15:11\],\s*ip4\[15:13\]", "{ip4[15:11], 3'b000", False),
+    ("I02", "image x2 : une nouvelle ligne source est relue pour chaque ligne de sortie", "carte", "im1gfx_video", None,
+     r"&\s*\(~gx2\s*\|\s*ph\)\s*;", ";", False),
+    ("I03", "image x2 : les pixels ne sont pas doubles horizontalement", "carte", "im1gfx_video", None,
+     r"if\s*\(!gx2\s*\|\|\s*hph\)\s*ix\s*<=\s*ix\s*\+\s*11'd1", "ix <= ix + 11'd1", False),
+    ("I04", "double tampon : la base est prise ligne par ligne, tout de suite (au lieu du blanking)", "carte", "im1gfx_fetch", None,
+     r"(wb\s*<=\s*nfet\[0\]\s*;\s*)wa\s*<=\s*lsa\s*;", r"\1wa <= lsa - f_base + {r_base_h, r_base_l[15:1]};", False),
+    ("I05", "image : centrage horizontal decale de 2 pixels", "carte", "im1gfx_fetch", None,
+     r"x0\s*=\s*\(HA\s*-\s*t_dw\)\s*>>\s*1", "x0 = ((HA - t_dw) >> 1) + 11'd2", False),
+    ("I06", "image : centrage vertical (V_ACT - hauteur) / 4 au lieu de / 2", "carte", "im1gfx_fetch", None,
+     r"y0\s*=\s*\(VA\s*-\s*t_dh\)\s*>>\s*1", "y0 = (VA - t_dh) >> 2", False),
+    ("I07", "SDRAM : une rafale de ligne traverse la frontiere de page (256 mots) sans etre coupee", "carte", "im1gfx_fetch", None,
+     r"rq_len\s*=\s*\(rq_rem\s*<\s*\{1'b0,\s*room\}\)\s*\?\s*rq_rem\s*:\s*\{1'b0,\s*room\}", "rq_len = rq_rem", False),
+    ("I08", "image : moitie haute et basse du mot de 32 bits echangees (pixels pair / impair)", "carte", "im1gfx_fetch", None,
+     r"assign\s+lb_data\s*=\s*rdata\s*;", "assign lb_data = {rdata[15:0], rdata[31:16]};", False),
+    ("I09", "texte par-dessus l'image : le fond de la case est dessine aussi (pas transparent)", "carte", "im1gfx_video", None,
+     r"(ovl3\s*=[^;]*?)\s*&\s*pix_on", r"\1", False),
+    # (La priorite inversee du balayage et de la fenetre, c_req[0] / c_req[1] dans g_sel, n'a pas de mutant : avec le seul CPU comme
+    #  concurrent, la fenetre ne prend jamais plus de ~18 % de la SDRAM et aucun banc ne peut voir la difference ; essayee, elle passe.)
+    ("I10", "arbitre : la fenetre du CPU n'est jamais servie entre deux rafales du balayage", "carte", "im1gfx_sdram", None,
+     r"\(c_req\[1\]\s*&\s*win_first\)", "1'b0", False),
+    ("I11", "GFX_STAT[3] : jamais remis a 0 apres le blanking", "carte", "im1gfx_core", None,
+     r"else\s+if\s*\(vb_new\)\s*swap_pend\s*<=\s*1'b0\s*;", "", False),
+    ("I12", "tampon de ligne : coupure des 2 lignes dans les 3 memoires decalee (mots 384-447 de la ligne B)", "carte", "im1gfx_linebuf", None,
+     r"w_bas\s*=\s*~widx\[9\]\s*&\s*~\(widx\[8\]\s*&\s*widx\[7\]\)", "w_bas = ~widx[9] & ~(widx[8] & widx[7] & widx[6])", False),
+    ("I13", "480p : V_TOT du lecteur de lignes 524 au lieu de 525", "carte", "im1gfx_core", None,
+     r"(V_TOT_G\s*=\s*SIM_PETIT\s*\?\s*100\s*:\s*V720\s*\?\s*750\s*:\s*)525", r"\g<1>524", False),
+    ("I14", "registres d'affichage du lecteur de lignes : pas de photo au blanking (valeurs vives)", "carte", "im1gfx_fetch", None,
+     r"if\s*\(\s*(snap|sh\[2\])\s*\)\s*begin", "if (1'b1) begin", True),
+    ("I15", "image : le bord droit est un pixel trop loin (X1 + 1)", "carte", "im1gfx_fetch", None,
+     r"o_x1m\s*<=\s*x1\s*-\s*11'd1", "o_x1m <= x1", False),
 ]
 # famille d'un mutant → bancs lancés par défaut (option -b : ces bancs-là pour tous les mutants choisis)
 BENCHES_VIDEO = ["tb_gmire", "tb_gmire720", "tb_gtexte", "tb_gtexte720"]
 BENCHES_SDRAM = ["tb_gsdram", "tb_gsdram54"]                           # étape 3 : S01-S19
 BENCHES_MODELE = ["tb_gmodel"]                                         # étape 3 : S20-S22 (modèle de puce)
+BENCHES_IMAGE = ["tb_gdbuf", "tb_gimg", "tb_gimg480", "tb_gimg720"]    # étape 4 : I01-I15 (du plus court au plus long : voir -k)
 
 
 def famille(name):
     if name.startswith("V"):
         return BENCHES_VIDEO
+    if name.startswith("I"):
+        return BENCHES_IMAGE
     if name.startswith("S"):
         return BENCHES_MODELE if int(name[1:]) >= 20 else BENCHES_SDRAM
     return BENCHES
@@ -263,7 +307,8 @@ def modules_of(text):
 
 
 def bench_cmd(bench, cpu, gfx, extra, exe):
-    files = [TB_FILE.get(bench, "tb_glink.v"), cpu]
+    tbf = TB_FILE.get(bench, "tb_glink.v")
+    files = (list(tbf) if isinstance(tbf, tuple) else [tbf]) + [cpu]
     if bench in SYS:
         files += ES_FILES + [gfx] + extra + [PRIMS]
     else:
@@ -295,15 +340,17 @@ def run_bench(tag, bench, cpu, gfx, extra):
 
 def main():
     args = sys.argv[1:]
-    jobs, only_b, files, wanted = os.cpu_count() or 4, None, [], set()
+    jobs, only_b, files, wanted, stop_kill = os.cpu_count() or 4, None, [], set(), False
     i = 0
     while i < len(args):
         a = args[i]
         if a == "-j":
             jobs = int(args[i + 1]); i += 2; continue
+        if a == "-k":
+            stop_kill = True; i += 1; continue
         if a == "-b":
             only_b = args[i + 1].split(","); i += 2; continue
-        if re.fullmatch(r"[MVS]\d+", a):
+        if re.fullmatch(r"[MVSI]\d+", a):
             wanted.add(a)
         else:
             files.append(a)
@@ -314,7 +361,7 @@ def main():
     if only_b:
         benches = list(only_b)
     else:
-        benches = [b for b in BENCHES + BENCHES_VIDEO + BENCHES_SDRAM + BENCHES_MODELE if any(b in mb(m[0]) for m in sel)]
+        benches = [b for b in BENCHES + BENCHES_VIDEO + BENCHES_SDRAM + BENCHES_MODELE + BENCHES_IMAGE if any(b in mb(m[0]) for m in sel)]
     role, others = {}, []
     for f in files:
         p = f if os.path.isabs(f) else os.path.join(ROOT, f)
@@ -380,8 +427,16 @@ def main():
 
     # ---- simulations (l'original d'abord, dans le même lot) ----
     tasks = [("ORIG", b, cpu0, gfx0, extra0) for b in benches] + [(n, b, c, g, x) for (n, _, c, g, x) in muts for b in mb(n)]
+    killed = set()
+    def work(t):                                                       # -k : plus de simulation pour un mutant déjà tué
+        if stop_kill and t[0] != "ORIG" and t[0] in killed:
+            return "SAUT", "(non essaye : deja tue)"
+        r = run_bench(*t)
+        if t[0] != "ORIG" and r[0] in ("ECHEC", "TEMPS"):
+            killed.add(t[0])
+        return r
     with ThreadPoolExecutor(max_workers=jobs) as ex:
-        res = dict(zip([(t[0], t[1]) for t in tasks], ex.map(lambda t: run_bench(*t), tasks)))
+        res = dict(zip([(t[0], t[1]) for t in tasks], ex.map(work, tasks)))
 
     base_bad = [b for b in benches if res[("ORIG", b)][0] != "OK"]
     print("original : " + ", ".join("%s %s" % (b, res[("ORIG", b)][0]) for b in benches))
@@ -397,7 +452,7 @@ def main():
             first = next(s[1] for s in st.values() if s[0] == "COMPIL")
             print("%s NE COMPILE PAS  %-66s %s" % (name, desc, first[:80]))
             continue
-        killers = [b for b in good if b in st and st[b][0] != "OK"]
+        killers = [b for b in good if b in st and st[b][0] not in ("OK", "SAUT")]
         for b in killers:
             kills[b] += 1
         if killers:

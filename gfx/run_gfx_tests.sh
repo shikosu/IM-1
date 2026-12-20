@@ -59,6 +59,16 @@ done
 printf '%-21s ' test_gfx_sdram_emu
 out=$(python3 outils/test_gfx_sdram_emu.py 2>&1 | tail -1); echo "$out"
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+# --- Étape 4 : l'image F16 (rapport 16 §8.2-8.4, §23) ---
+# tb_gimg : 20 cas (×1/×2, centrage, pages, texte par-dessus, reset du bus) ; tb_gdbuf : double tampon sans mélange ;
+# tb_gimg480 / tb_gimg720 : vrais formats (720p ×1 pendant que le CPU martèle la fenêtre). Image = modèle, dbg et TMDS.
+for tb in tb_gimg tb_gdbuf tb_gimg480 tb_gimg720; do
+    grun $tb "" tb_gimg.v tb_gvid.v gfx/verif/sdram_rafale_model.v im1_ref.v $GFX
+done
+# émulateur : gfx_img.asm (deux images, ×1/×2, échange à chaque image, texte par-dessus, chargement d'un .F16)
+printf '%-21s ' test_gfx_img_emu
+out=$(python3 outils/test_gfx_img_emu.py 2>&1 | tail -1); echo "$out"
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 # émulateur : gfx_link_test.asm (carte présente, absente, muette, fils collés, paquets mal formés)
 printf '%-21s ' test_gfx_link_emu
 out=$(python3 outils/test_gfx_link_emu.py 2>&1 | tail -1); echo "$out"

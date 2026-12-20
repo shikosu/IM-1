@@ -15,8 +15,19 @@ Ce modèle suit le rapport (§8.1-8.3) ; pour le texte en 480p, il reprend exact
       480p : cases de 8 × 16, lignes 14 et 15 pour le curseur (identique à la carte CPU) ;
       720p : cases de 16 × 24 ; pixel de police doublé en horizontal ; la ligne k (0 … 23) de la case vaut
              police[⌊2k/3⌋] OU police[⌊(2k+1)/3⌋] ; curseur sur les k où ⌊(2k+1)/3⌋ ≥ 14 (k = 21, 22, 23).
-  - du NOIR pour ce qui viendra plus tard : image F16 (GFX_DISP[1:0] = 1, étape 4), modes graphiques hérités
+  - du NOIR pour ce qui viendra plus tard : image F16 SANS SDRAM fournie (étapes 2-3), modes graphiques hérités
     (VID_MODE[0] = 1, étape 8), GFX_DISP[1:0] = 3 (valeur non définie par le rapport) — comme le RTL de l'étape 2.
+Étape 4 (§7.2, §8.2, §8.4) : l'IMAGE F16 (GFX_DISP[1:0] = 1) = surface (base, w, h) de la SDRAM, un mot de 16 bits = un pixel RGB565
+  ([15:11] R, [10:5] V, [4:0] B) à base + y × w + x (adresses A16 sur 22 bits, retour à 0 après 0x3FFFFF ; w est PRIS PAIR : le bit 0
+  de DISP_W est ignoré, c'est aussi le pas d'une ligne) ; conversion vers 8 bits R8 = {R5, R5[4:2]}, V8 = {V6, V6[5:4]},
+  B8 = {B5, B5[4:2]} ; affichée ×1 ou ×2 (GFX_DISP[2]), CENTRÉE dans l'image active (x0 = (largeur - w × s) / 2, y0 = (hauteur - h × s) / 2,
+  division entière), NOIR hors de l'image (720p : 640×360 ×2 ou 1 280×720 ×1 = plein écran ; 480p : 640×480 ×1 ou 320×240 ×2).
+  Une image plus grande que l'écran est COUPÉE à droite et en bas (on voit son coin haut gauche, pas de centrage négatif) ; w < 2 ou
+  h = 0 : rien (noir). Ces deux règles sont celles de gfx/video_gfx.v (le rapport ne les dit pas : [À VÉRIFIER] avec Téo).
+  GFX_DISP[3] = 1 : le TEXTE hérité (VID_MODE[0] = 0) est dessiné PAR-DESSUS l'IMAGE F16 : un pixel allumé du texte (glyphe ou curseur)
+  prend la couleur d'encre de sa case, les autres pixels (le fond du texte) restent ceux de l'image. Avec la couche 0 le texte est
+  déjà là (bit 3 sans effet) ; avec la mire (2) et la couche 3 (noir) le bit 3 est sans effet aussi (comme le RTL : le rapport ne dit
+  rien de ces cas). La mire forcée (bus en reset) n'a pas de texte par-dessus.
 Formats : '720' (1280 × 720), '480' (640 × 480), 'petit' = SIM_PETIT (160 × 90, bancs seulement : la géométrie du texte
 est celle du format de base, `base`, coupée à 160 × 90 ; la mire prend des bandes de 20 pixels).
 
@@ -98,9 +109,10 @@ def text_line_rows(k720):
     return (2 * k720) // 3, (2 * k720 + 1) // 3
 
 
-def text(fmt, vram, cursor_pos, cursor_ctrl, frame, font=None, pal_en=0, pal=None, base=None):
+def text(fmt, vram, cursor_pos, cursor_ctrl, frame, font=None, pal_en=0, pal=None, base=None, overlay=False):
     """Texte 80 × 30. fmt '720' | '480' | 'petit' ; base = géométrie du texte en 'petit' ('720' par défaut).
-    vram : au moins 2 400 mots ; frame : compteur d'images (seul son bit 5 compte : clignotement)."""
+    vram : au moins 2 400 mots ; frame : compteur d'images (seul son bit 5 compte : clignotement).
+    overlay = True (texte PAR-DESSUS, §8.2) : les pixels éteints (fond du texte) valent None = transparents."""
     font = font or load_font()
     geo = (base or '720') if fmt == 'petit' else fmt
     w, h = FORMATS[fmt]
@@ -130,7 +142,7 @@ def text(fmt, vram, cursor_pos, cursor_ctrl, frame, font=None, pal_en=0, pal=Non
             seg = cache.get(key)
             if seg is None:
                 fg, bg = colors[(wd >> 8) & 15], colors[(wd >> 12) & 15]
-                seg = [fg if (bits >> (7 - px)) & 1 else bg for px in range(8)]
+                seg = [fg if (bits >> (7 - px)) & 1 else (None if overlay else bg) for px in range(8)]
                 if big:
                     seg = [p for p in seg for _ in (0, 1)]       # chaque pixel de police doublé en horizontal
                 cache[key] = seg
@@ -144,15 +156,95 @@ def black(fmt):
     return [[0] * w for _ in range(h)]
 
 
-def screen(fmt, disp, vreg, vram, pal, frame, font=None, mire_force=False, base=None):
+def screen(fmt, disp, vreg, vram, pal, frame, font=None, mire_force=False, base=None, img=None):
     """L'image active de la carte graphique.
     disp : GFX_DISP ; vreg : 8 registres 0xF010-0xF017 (CURSOR_POS, CURSOR_CTRL, VID_MODE, VID_COLORS, -, FB_SHOW, PAL_ADDR,
-    PAL_DATA) ; pal : 16 entrées de 12 bits ; frame : compteur d'images de la carte ; mire_force : bus en reset."""
-    if mire_force or disp & 3 == 2:
+    PAL_DATA) ; pal : 16 entrées de 12 bits ; frame : compteur d'images de la carte ; mire_force : bus en reset ;
+    img : (mem, base, w, h) = la surface F16 de la SDRAM (étape 4, voir f16_layer) ou None (étapes 2-3 : couche F16 noire)."""
+    if mire_force:
         return mire(fmt)
-    if disp & 3 == 0 and not vreg[2] & 1:
-        return text(fmt, vram, vreg[0], vreg[1], frame, font, pal_en=(vreg[2] >> 3) & 1, pal=pal, base=base)
-    return black(fmt)                                     # F16 (étape 4), graphique hérité (étape 8), GFX_DISP = 3
+    layer = disp & 3
+    txt_ok = not vreg[2] & 1                              # le texte hérité n'existe qu'en mode texte (VID_MODE[0] = 0)
+    kw = dict(pal_en=(vreg[2] >> 3) & 1, pal=pal, base=base)
+    if layer == 0:
+        if txt_ok:
+            return text(fmt, vram, vreg[0], vreg[1], frame, font, **kw)
+        return black(fmt)                                 # graphique hérité (étape 8)
+    if layer == 2:
+        under = mire(fmt)
+    elif layer == 1 and img is not None:
+        under = f16_layer(fmt, img[0], img[1], img[2], img[3], (disp >> 2) & 1)
+    else:
+        under = black(fmt)                                # F16 sans SDRAM (étapes 2-3), GFX_DISP = 3
+    if disp & 8 and txt_ok and layer == 1:
+        return overlay(under, text(fmt, vram, vreg[0], vreg[1], frame, font, overlay=True, **kw))
+    return under
+
+
+def overlay(under, top):
+    """Texte par-dessus : top[y][x] = None (transparent) ou une couleur ; les autres pixels sont ceux de `under`."""
+    return [[t if t is not None else u for t, u in zip(tr, ur)] for tr, ur in zip(top, under)]
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+#  L'image F16 (§7.2, §8.2)
+# ---------------------------------------------------------------------------------------------------------------------
+A16_MASK = (1 << 22) - 1
+_lut = []
+
+
+def f16_rgb(w):
+    """Un mot RGB565 -> RVB 24 bits : R8 = {R5, R5[4:2]}, V8 = {V6, V6[5:4]}, B8 = {B5, B5[4:2]} (§7.2)."""
+    r, g, b = (w >> 11) & 31, (w >> 5) & 63, w & 31
+    return (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2))
+
+
+def rgb_f16(p):
+    """RVB 24 bits -> le mot RGB565 le plus proche (arrondi au plus proche sur 5, 6 et 5 bits)."""
+    r, g, b = (p >> 16) & 255, (p >> 8) & 255, p & 255
+    return ((r * 31 + 127) // 255) << 11 | ((g * 63 + 127) // 255) << 5 | ((b * 31 + 127) // 255)
+
+
+def f16_words(mem, a, n):
+    """n mots de 16 bits de la SDRAM à partir de l'adresse A16 `a` : mem = fonction (a, n) -> liste, ou séquence indexable par A16."""
+    a &= A16_MASK
+    if callable(mem):
+        return mem(a, n)
+    return [mem[(a + i) & A16_MASK] for i in range(n)]
+
+
+def f16_layer(fmt, mem, base, w, h, x2=0):
+    """La couche image F16 (GFX_DISP[1:0] = 1) : surface (base, w, h) de la SDRAM, ×1 ou ×2, centrée, noir autour ; coupée à droite et
+    en bas si elle dépasse l'écran ; w pris pair (bit 0 ignoré)."""
+    if not _lut:
+        _lut.extend(f16_rgb(i) for i in range(65536))
+    lut = _lut
+    W, H = FORMATS[fmt]
+    s = 2 if x2 else 1
+    w &= ~1
+    if w < 2 or h < 1:
+        return black(fmt)
+    sw, sh = min(w, W // s), min(h, H // s)               # pixels de l'image montrés (le pas d'une ligne reste w)
+    dw, dh = sw * s, sh * s
+    x0, y0 = (W - dw) // 2, (H - dh) // 2
+    rows = []
+    last = None
+    for y in range(H):
+        sy = y - y0
+        if not 0 <= sy < dh:
+            rows.append([0] * W)
+            continue
+        if s == 2 and sy & 1 and last is not None:
+            rows.append(list(last))                       # 2e ligne de sortie d'une ligne de l'image (×2)
+            continue
+        px = [lut[v] for v in f16_words(mem, base + (sy // s) * w, sw)]
+        if s == 2:
+            px = [p for p in px for _ in (0, 1)]
+        row = [0] * W
+        row[x0:x0 + dw] = px
+        rows.append(row)
+        last = row
+    return rows
 
 
 def cpu_screen(cpu, frame=None, font=None):
@@ -182,6 +274,22 @@ def write_ppm(path, rows):
         for p in r:
             data += bytes(((p >> 16) & 255, (p >> 8) & 255, p & 255))
     open(path, 'wb').write(bytes(data))
+
+
+def write_png(path, rows):
+    """PNG RVB 8 bits (sans pillow : zlib seul) : pour regarder l'écran de la carte."""
+    import zlib, struct
+    h, w = len(rows), len(rows[0])
+    raw = bytearray()
+    for r in rows:
+        raw.append(0)
+        for p in r:
+            raw += bytes(((p >> 16) & 255, (p >> 8) & 255, p & 255))
+    def chunk(t, d):
+        c = struct.pack('>I', len(d)) + t + d
+        return c + struct.pack('>I', zlib.crc32(t + d) & 0xFFFFFFFF)
+    open(path, 'wb').write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+                           + chunk(b'IDAT', zlib.compress(bytes(raw), 6)) + chunk(b'IEND', b''))
 
 
 def read_ppm(path):

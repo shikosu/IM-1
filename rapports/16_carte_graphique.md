@@ -675,7 +675,15 @@ Chiffres réels : §13.3 (rempli à chaque étape).
 
 ### 13.3 Chiffres de synthèse réels
 
-(à remplir)
+Carte graphique en 720p (`gw_sh` 1.9.11.03), étape par étape ; le détail et la version 480p sont aux §21 à §23.
+
+| Après l'étape | Logique | Registres | BSRAM | Fmax `clk_core` / `clk_pix` | Pire marge setup |
+|---|---|---|---|---|---|
+| 2 (image, texte) | 1 164 (6 %) | — | 5/46 | 124,2 / 122,5 MHz | +5,30 ns |
+| 3 (SDRAM) | 1 925 (10 %) | 1 835 | 5/46 | 114,7 / 105,2 MHz | +3,96 ns |
+| 4 (images F16) | 2 625 (13 %) | 2 298 | 8/46 | 94,46 / 89,59 MHz | +2,31 ns |
+
+Plafonds du §13.2 : logique ≤ 65 %, BSRAM ≤ 36/46, marge ≥ +0,5 ns : tenus.
 
 ---
 
@@ -1106,4 +1114,135 @@ réservés de Gowin, sans ligne dans le `.cst`, comme sur la carte CPU.
 5. « fil DQn colle » ou « ligne A16[k] » : la puce ou le placement des E/S est en cause (pas un fil du bus). Noter le
    numéro et la place dans la puce (colonne, banque, ligne) que le programme affiche.
 
-## 23. Étape 4 — (à rédiger quand elle est faite)
+## 23. Étape 4 — images F16, double tampon, `DISP_*`, texte par-dessus
+
+### 23.1 Les fichiers
+
+| Fichier | Contenu |
+|---|---|
+| `gfx/video_gfx.v` | `im1gfx_linebuf` : 2 lignes d'image dans 3 BSRAM (passage `clk_core` → `clk_pix`) ; `im1gfx_fetch` : lecture de chaque ligne **une seule fois**, 2 lignes d'avance, lignes 0 et 1 lues pendant le blanking vertical ; chemin de l'image dans `im1gfx_video` (×1 / ×2, centrage, RGB565 → 24 bits, texte par-dessus) |
+| `gfx/gfx_ref.v` | registres `GFX_DISP` (0xF0A9), `DISP_BASE_H/L` (0xF0AA/AB), `DISP_W` (0xF0AC), `DISP_H` (0xF0AD) ; photo au début du blanking vertical ; `GFX_STAT[3]` et `GFX_STAT[11]` ; client « balayage » de l'arbitre SDRAM |
+| `gfx/sdram_gfx.v` | commentaire seulement (le client 0 de l'arbitre est maintenant branché) |
+| `tb_gimg.v` | bancs `tb_gimg`, `tb_gdbuf` (SIM_PETIT 160×90), `tb_gimg480`, `tb_gimg720` (balayages réels) ; vérificateur, écrits d'après le rapport seulement (`gfx/verif/LISEZMOI.md`) |
+| `gfx/mutants.py` | mutants I01-I15 ; option `-k` (un mutant déjà détecté n'est pas rejoué sur les bancs suivants) |
+| `outils/mkgfximg.py` | photo (JPEG, PNG…) → fichier `.F16` pour la carte SD |
+| `exemples/gfx_img.asm` | **essai des images sur les vraies cartes** (deux images, double tampon, ×1 / ×2, texte par-dessus, fichier `.F16`) |
+| `outils/gfx_card.py`, `outils/gfx_model.py`, `outils/test_gfx_img_emu.py` | émulation des images F16 ; modèle d'image ; test de `gfx_img.asm` (109 vérifications) |
+| `tb_glink.v`, `gfx/run_gfx_tests.sh` | étape 4 par défaut (masque des bits de `GFX_STAT`) ; 4 bancs et 1 test d'émulateur de plus |
+
+Le **plan Z16** n'a pas de matériel à cette étape : c'est une adresse (`zbase + y × W + x`, §7.2) que seul le moteur
+écrira et relira (étape 6). Il ne s'affiche pas.
+
+### 23.2 Ce que les bancs vérifient
+
+| Banc | Vérifie |
+|---|---|
+| `tb_gimg` (≈ 80 s) | 20 cas comparés **pixel par pixel** au modèle du banc, sur `dbg_rgb` **et** sur les 3 flux TMDS décodés : plein écran ×1 (bases non alignées, ligne à cheval sur deux pages, image à la toute fin de la SDRAM), petites images centrées (2×2 à 158×88), ×2, texte par-dessus (image pleine, petite image, ×2), puis **reset du bus** pendant l'image (mire exacte, valeurs de reset du §6, texte hérité, image ré-affichée sans rechargement) |
+| `tb_gdbuf` (≈ 55 s) | double tampon : registres écrits au milieu d'une trame → cette trame entièrement l'ancienne image, la suivante entièrement la nouvelle ; registres écrits à 5 lignes différentes ; 12 permutations tirées au hasard (24 trames) ; `GFX_STAT[3]` |
+| `tb_gimg480` (≈ 5 min) | 640×480 ×1, 320×240 ×2 + texte, 500×300 centrée, en vrai 480p |
+| `tb_gimg720` (2,5 à 7 min) | 1280×720 ×1 (4 rafales par ligne), puis 640×360 ×2 + texte **pendant que le CPU martèle la fenêtre 0xE000** (≈ 10 000 lectures, 4 000 écritures) : aucune valeur fausse, `GFX_ERR` = 0, latence de toutes les lectures < 768 cycles du bus (mesuré : 283 au pire ; lecture isolée : 19 cycles au repos, + 187 au pire derrière le balayage) |
+| `test_gfx_img_emu` | `gfx_img.asm` dans l'émulateur : dessin, relecture, échange une fois par image (compté par `GFX_VFRAME`), ×1 / ×2, texte par-dessus, fichier `.F16`, carte absente |
+
+**Résultats en simulation (20/12/2026)** :
+- les 4 bancs de l'étape 4 et tous les bancs des étapes 1 à 3 passent avec le RTL de l'étape 4 (`gfx/run_gfx_tests.sh`) ;
+  `tb_glink` vérifie maintenant les bits de `GFX_STAT` de l'étape 4 par défaut ;
+- `test_gfx_img_emu` (109 vérifications, ≈ 90 s) : « ECHECS : 0 ». Il a besoin de **numpy**, comme `test_play_emu`
+  (sans numpy, les deux s'arrêtent sur `ModuleNotFoundError`) ;
+- mutants : (`python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v -j 4 -k`, 75 min) : **les 78 défauts injectés sont détectés** (M01-M20
+  liaison, V01-V21 vidéo, S01-S22 SDRAM et modèle de puce, I01-I15 image), rejoués sur le RTL de l'étape 4. Avec `-k`, un
+  mutant détecté n'est plus essayé sur les bancs suivants : `tb_glink_sys_absent` n'en compte alors aucun ; seul, il
+  détecte M16 (lecture 0xFFFF quand la carte est absente), comme à l'étape 2. Chaque banc en détecte donc au moins un ;
+- suite complète (`run_tests.sh`, 4 551 s) : tout passe. Lancée d'abord sans numpy, elle avait vu échouer
+  `test_play_emu` et `test_gfx_img_emu` ; relancés avec numpy, ils passent ;
+- contrôle croisé avec l'étape 8 non commitée (`im1emu.py`, `run_tests.sh`, `tb_system_ref.v` fusionnés sans conflit) :
+  tout passe aussi, bancs `tb_usb8u_s0-7`, `tb_usb8`, `tb_usb8_fsck` compris (4 854 s ; même remarque pour numpy).
+
+Les bancs de l'étape 4 sont du vérificateur, écrits d'après le rapport sans lire le RTL (`gfx/verif/LISEZMOI.md`).
+Hypothèses qu'il a dû prendre parce que le rapport ne les écrivait pas : effet au blanking suivant (H1), centrage arrondi
+vers le bas (H2), texte par-dessus sur tout l'écran et à l'échelle de l'écran (H3), `GFX_STAT[3]` après une écriture de
+`DISP_BASE_*` (H4), texte hérité après un reset du bus (H5), `dbg_rgb` = {R, V, B} (H6). Le RTL les respecte toutes.
+
+**Mutants de l'étape 4** (défauts injectés dans le RTL, chacun doit faire échouer au moins un banc) :
+
+| Mutant | Défaut | Détecté par |
+|---|---|---|
+| I01 | RGB565 : 3 bits bas du rouge à 0 | tb_gdbuf, tb_gimg |
+| I02 | ×2 : ligne source relue à chaque ligne de sortie | tb_gdbuf, tb_gimg |
+| I03 | ×2 : pixels non doublés horizontalement | tb_gdbuf, tb_gimg |
+| I04 | base prise tout de suite (pas au blanking) | tb_gdbuf |
+| I05 | centrage horizontal décalé de 2 | tb_gdbuf, tb_gimg |
+| I06 | centrage vertical /4 au lieu de /2 | tb_gdbuf, tb_gimg |
+| I07 | rafale qui traverse la frontière de page | tb_gdbuf, tb_gimg |
+| I08 | moitiés du mot de 32 bits échangées | tb_gdbuf, tb_gimg |
+| I09 | texte par-dessus : le fond est dessiné | tb_gimg |
+| I10 | la fenêtre n'est jamais servie entre deux rafales du balayage | tb_gimg720 |
+| I11 | `GFX_STAT[3]` jamais remis à 0 | tb_gdbuf |
+| I12 | tampon de ligne : coupure des mots 384-447 décalée | tb_gimg720 |
+| I13 | 480p : nombre de lignes du lecteur faux (524) | tb_gimg480 |
+| I14 | registres du lecteur non recopiés au blanking | tb_gdbuf |
+| I15 | bord droit de l'image un pixel trop loin | tb_gdbuf, tb_gimg |
+
+**Défaut non détectable à cette étape** : inverser la priorité entre le balayage et la fenêtre du CPU ne fait échouer
+aucun banc. Le CPU seul ne prend au plus que ≈ 18 % de la SDRAM, donc le balayage n'est jamais en retard. Ce mutant a
+été retiré ; il faudra le moteur de l'étape 5 pour le voir (§24).
+
+**Débit et latence** (bancs de mise au point de l'agent RTL, 720p) :
+- image 1280×720 ×1 plein écran, le CPU écrivant sans arrêt dans la fenêtre : la SDRAM est occupée ≈ 40 % du temps par
+  le balayage. La lecture d'une ligne prend au pire 9,1 µs à 74,25 MHz, soit 13,1 µs d'avance sur l'affichage
+  (12,5 µs et 9,7 µs d'avance à 54 MHz). `GFX_STAT[11]` est resté à 0 : **aucune ligne en retard** ;
+- latence d'une lecture de la fenêtre pendant le balayage : ≤ 535 cycles de `clk_core` par le calcul ; mesurée sur le
+  bus : 326 cycles à 74,25 MHz (borne calculée ≈ 410) et 573 à 54 MHz (borne calculée ≈ 565 : la mesure la dépasse
+  de 8 cycles, la borne est donc un ordre de grandeur, pas une garantie). Le vérificateur mesure de son côté 187 cycles du bus d'attente derrière le balayage (≈ 561 cycles de `clk_core`), un peu
+  au-dessus du « ≈ 540 » du §22.2 : la fenêtre peut attendre deux rafales de 256 mots, parce que la règle « la fenêtre
+  passe avant la rafale suivante » ne joue qu'à la deuxième. Tout est sous les 768 cycles du délai de l'esclave. **À surveiller** : à 54 MHz, avec les rafales
+  du moteur de l'étape 5, la borne monte à ≈ 690 cycles. C'est encore sous 768, mais avec peu de marge (§24).
+
+**Synthèse (`gw_sh` 1.9.11.03, GW2AR-LV18QN88C8/I7)** :
+
+| Carte graphique | Logique | Registres | BSRAM | Fmax `clk_core` | Fmax `clk_pix` | Pire marge setup / hold |
+|---|---|---|---|---|---|---|
+| 720p | 2 625 / 20 736 (13 %) | 2 298 | 8/46 (6 SDPB + 2 pROM) | 94,46 MHz (74,25 visés) | 89,59 MHz (74,25 visés) | +2,31 / +0,317 ns, 0 violation |
+| 480p | 2 626 (13 %) | 2 252 | 8/46 | 95,80 MHz | 98,30 MHz (25,2 visés) | +3,03 / +0,318 ns, 0 violation |
+
+Par rapport à l'étape 3 : +700 cases de logique et +3 BSRAM (le tampon de deux lignes). La marge sur `clk_pix` en 720p
+baisse de 3,96 à 2,31 ns ; elle reste au-dessus du plafond du plan (+0,5 ns).
+
+Choix et écarts (à lire avant d'écrire un programme) :
+- **Photo au blanking** : `GFX_DISP`, `DISP_BASE_H/L`, `DISP_W` et `DISP_H` sont recopiés ensemble au début du blanking
+  vertical (§4.2). Une image n'est donc jamais un mélange de deux réglages.
+- **`GFX_STAT[3]` = 1 après une écriture de `DISP_BASE_H` ou `DISP_BASE_L`**, jusqu'à la photo. C'est l'hypothèse H4 du
+  vérificateur ; le rapport (§8.4) ne parlait que de l'échange.
+- **`DISP_BASE_H` et `DISP_BASE_L` ne sont pas écrits d'un seul coup** : si le blanking tombe entre les deux écritures,
+  une image s'affiche avec une adresse à moitié changée. Règle : changer l'adresse **après** avoir vu
+  `GFX_STAT[3]` = 0, et, pour un double tampon, garder la même moitié basse et ne changer que `DISP_BASE_H`
+  (c'est ce que fait `gfx_img.asm` : tampons en 0x000000 et 0x040000).
+- **`GFX_STAT[11]` (nouveau)** : une ligne d'image est arrivée en retard (le bit reste à 1 ; une écriture de `GFX_DISP` le
+  remet à 0). Il sert à voir sur la carte si le débit manque.
+- **Image plus grande que l'écran** : coupée à droite et en bas (le pas d'une ligne reste `DISP_W`). Une image plus
+  petite est centrée, noir autour. `DISP_W` est pris pair (bit 0 ignoré) ; `DISP_W` < 2 ou `DISP_H` = 0 → écran noir.
+- **Texte par-dessus** (`GFX_DISP[3]`) : seulement au-dessus de l'image F16 ; il couvre tout l'écran (noir autour
+  compris) et garde l'échelle de l'écran (il ne suit pas le ×2 de l'image).
+- **Fichier `.F16`** : un secteur d'en-tête (`'IM' 'G1'`, puis largeur, hauteur…, comme `.IMV` et `.IMA`), puis les pixels RGB565, ligne par ligne.
+  `python3 outils/mkgfximg.py photo.jpg PHOTO.F16 [--taille 640x360] [--cadrage] [--tramage] [--apercu]`.
+
+### 23.3 Câblage
+
+Aucun changement (§20.3). Un écran HDMI sur la carte graphique.
+
+### 23.4 Mise en route, dans l'ordre (fiche d'essai)
+
+1. Bitstream de l'étape 4 (`sh gfx/gw_build.sh gfx/build_gfx.tcl <dossier>`). Carte graphique seule : texte de
+   départ ou mire, LED 3 allumée (auto-test de la SDRAM, §22.4).
+2. Les trois cartes reliées : `python3 outils/im1send.py exemples/gfx_img.asm --follow`. Pendant ≈ 1,5 s le programme
+   dessine et relit les deux images ; « 0 mot faux » doit s'afficher.
+3. Regarder l'écran de la carte graphique (≈ 13 s) :
+   - dégradés rouge / vert / bleu / gris + damier en plein écran (×2), puis barres de couleur ;
+   - va-et-vient rapide des deux images : on voit un mélange **régulier**, sans bande ni déchirure horizontale
+     (une déchirure = échange au milieu d'une image) ;
+   - les mêmes en 640×360 au centre, noir autour ;
+   - les étiquettes de texte **par-dessus** l'image, sans fond.
+   Le programme vérifie lui-même qu'il y a un échange par image (`GFX_VFRAME`). « RESULTAT : OK » attendu.
+4. Avec une photo : sur le Mac, `python3 outils/mkgfximg.py photo.jpg PHOTO.F16 --apercu`, copier `PHOTO.F16` sur la carte
+   SD, puis `run gfx_img.imx PHOTO.F16` (après `python3 outils/mkimx.py exemples/gfx_img.asm exemples/GFX_IMG.IMX`).
+5. Image qui tremble, lignes décalées ou noires : lire `GFX_STAT` (0xF0A1) : bit 11 = 1 → le débit manque (le repli à 54 MHz le réduirait encore : afficher plutôt en ×2) ;
+   bit 9 = 1 → la SDRAM (§22.4).
