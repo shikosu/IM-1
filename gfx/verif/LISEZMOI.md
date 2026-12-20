@@ -1,4 +1,4 @@
-# gfx/verif : bancs de l'étape 1 (liaison graphique) et relecture du rapport 16
+# gfx/verif : bancs des étapes 1 (liaison) et 3 (SDRAM) de la carte graphique et relecture du rapport 16
 
 Écrits par le vérificateur **à partir du rapport 16 seul** (§4.3, §5, §6.2, §12), sans lire `gfx/gfx_ref.v` ni les
 modifications de `im1_ref.v`. Toutes les commandes se lancent **depuis la racine du dépôt**, et tout ce qui est produit
@@ -209,3 +209,118 @@ python3 gfx/mutants.py gfx/gfx_ref.v build/integ/im1_ref_cpu.v      # options : 
 - La place dans la FIFO peut être libérée au départ ou à la fin d'un paquet : les deux sont acceptés.
 - `stall` est combinatoire dans le cycle de la demande, et la donnée lue est prise au cycle qui suit le dernier cycle
   d'attente (contrat de `im1r_bridge`).
+
+
+---
+
+# Étape 3 : la SDRAM de la carte graphique (`tb_gsdram`, `tb_gsdram54`, `tb_gmodel`)
+
+Écrits par le vérificateur **à partir du rapport 16** (§4.3 resets, §5.3 adresses, §6 registres, §7.1 adresses SDRAM, §9
+contrôleur, §12.2 interfaces) et de la fiche **EM638325 Rev 1.4 (octobre 2005)**, sans lire l'intérieur de `gfx/sdram_gfx.v`
+ni la logique de `gfx/gfx_ref.v` (seulement les ports de `im1gfx_core` et l'en-tête de `sdram_gfx.v`). Les mutants S01-S22
+ont été placés après coup, sur le texte du RTL.
+
+| Fichier | Rôle |
+|---|---|
+| `gfx/verif/sdram_rafale_model.v` | modèle de la puce EM638325 **avec rafales** (module `em638325_rafale`) |
+| `tb_gsdram.v` (racine) | les bancs `tb_gsdram` (74,25 MHz), `tb_gsdram54` (54 MHz) et `tb_gmodel` (le modèle seul) |
+
+## Lignes de commande
+
+```sh
+mkdir -p build/verif
+CARTE="im1_ref.v gfx/gfx_ref.v gfx/video_gfx.v gfx/tmds_gfx.v gfx/sdram_gfx.v"      # sh / bash ; en zsh, écrire les fichiers en clair
+
+# tb_gsdram : pont + cœur + modèle de puce, clk_core = 74,25 MHz, 7 réglages en parallèle (≈ 1 min)
+iverilog -g2005 -DIM1_SIM -s tb_gsdram -o build/verif/tb_gsdram tb_gsdram.v gfx/verif/sdram_rafale_model.v $CARTE && vvp -n build/verif/tb_gsdram
+
+# tb_gsdram54 : idem à 54 MHz (repli de clk_core, §4.2) (≈ 1 min)
+iverilog -g2005 -DIM1_SIM -s tb_gsdram54 -o build/verif/tb_gsdram54 tb_gsdram.v gfx/verif/sdram_rafale_model.v $CARTE && vvp -n build/verif/tb_gsdram54
+
+# tb_gmodel : le modèle de puce seul, piloté à la main (3 s)
+iverilog -g2005 -DIM1_SIM -s tb_gmodel -o build/verif/tb_gmodel tb_gsdram.v gfx/verif/sdram_rafale_model.v $CARTE && vvp -n build/verif/tb_gmodel
+
+# mutants S01-S22 seulement
+python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v S01 S02 S03 S04 S05 S06 S07 S08 S09 S10 S11 S12 S13 S14 S15 S16 S17 S18 S19 S20 S21 S22 -j 4
+```
+
+(`gfx/mutants.py` ajoute tout seul `gfx/verif/sdram_rafale_model.v` à la compilation. Le chemin « gfx/run_gfx_tests.sh »
+n'est pas modifié ici : pour l'y mettre, `grun tb_gsdram "" tb_gsdram.v gfx/verif/sdram_rafale_model.v $GFX`, de même pour
+`tb_gsdram54` et `tb_gmodel`.)
+
+## Le modèle de puce `em638325_rafale`
+
+Point de départ : `sdram/sdram_model.v` (`em638325_model`, mots simples), copié et complété. Il est paramétré en ns avec les
+valeurs de la fiche (grade -7, tableau p.18) ; chaque valeur porte sa référence dans le fichier.
+
+- **Rafales** : registre de mode (A2-A0 = 1/2/4/8/page entière, A3 séquentiel ou entrelacé, A6-A4 = CL 2 ou 3, A9), une colonne par
+  cycle, en page entière retour à la colonne 0 **de la même page**, BURST STOP (lecture : les mots déjà demandés sortent encore ;
+  écriture : la donnée du front du BURST STOP n'est pas écrite), READ/WRITE qui interrompt une rafale, PRECHARGE qui l'arrête,
+  DQM par octet (écriture : octet masqué non écrit ; lecture : sortie en Z, latence 2).
+- **Contrôles** (compteur `errors`, message `MODELE ERR`) : initialisation, tRC, tRAS (min et **max 100 µs**), tRCD, tRP, tRRD,
+  tWR (depuis la dernière donnée non masquée), tMRD, tCK, tIS / tIH (commandes ; adresse, DQM et données quand la puce s'en sert),
+  banque active / inactive, ligne, rafraîchissement (≥ `REF_COUNT` dans toute fenêtre de `REF_WINDOW_NS` : 4096 / 64 ms par défaut ;
+  les bancs de tête prennent 256 / 5 ms), donnée d'écriture X ou Z, registre de mode réservé.
+- **Lecture** : pour CL = 2, un READ pris au front E0 fait sortir le mot 0 au front **E0 + 1** : valable de tAC (6 ns) après ce front
+  jusqu'à tOH après le suivant, **X entre les deux**. Le contrôleur échantillonne à E0 + CL. Fiche p.21, figure 2 (READ en T4, tAC2
+  mesuré à partir de T5, donnée prise en T6). **`sdram/sdram_model.v` de Téo fait sortir la donnée un cycle plus tard** (E0 + CL).
+- **Compteurs lus par le banc** : `errors`, `n_act`, `n_read`, `n_write` (commandes), `n_rdw`, `n_wrw` (mots lus / écrits), `n_bst`,
+  `n_pre`, `n_ref`, `n_wrap`. Faute d'un seul mot réglable à chaud : `flt_on`, `flt_idx`, `flt_mask`.
+- Valeurs de la fiche : tRC 70, tRRD **14** (p.18, 4e colonne = grade -7 ; `sdram/sdram_model.v` met bien 14), tRCD 21, tRP 21,
+  tRAS 49 (max 100 000), tAC2 6, **tOH 2,5 en -7 (2 en -6) : le modèle prend 2,0, plus sévère**, tLZ 1, tHZ2 6, tIS 1,75, tIH 1,
+  tWR 2 CLK, tMRS 2 CLK. Le grade de la SDRAM du GW2AR-18 n'est pas connu **[À VÉRIFIER]**.
+
+## Ce que vérifie chaque banc
+
+**tb_gmodel** (3 s) : le modèle lui-même. Écriture en page entière (12 mots depuis la colonne 250 : retour à 0, DQM, BST), lecture de
+10 mots exactement (BST), DQM de lecture, X entre tAC et tOH, BL = 4 séquentiel et entrelacé, CL = 3, READ qui interrompt un READ,
+et 8 fautes provoquées (tRCD, tRAS, tRP, tRRD, tWR, READ sans ACTIVE, donnée X, tMRD) plus un registre de mode illégal et le manque de
+rafraîchissement : chacune doit faire monter `errors` ; les séquences justes ne doivent rien lever. (tRC ne peut pas être violé seul
+à 74,25 MHz : tRAS + tRP = 80,8 ns > 70 ns.)
+
+**tb_gsdram / tb_gsdram54** (≈ 1 min chacun). Fils à retards de transport (une fenêtre X de 4 ns ne doit pas être avalée), horloge
+de la puce = `~clk_core` retardée, `SELFTEST_WORDS = 3000`, `SIM_PETIT = 1`. Sept réglages en parallèle :
+
+| Réglage | Fils SDRAM horloge / commande / donnée | Phases |
+|---|---|---|
+| h0 | 1 / 1 / 1 ns (bus 3 / 3 / 3) | (a) matrice, (c)(d)(e) fenêtre, charge, cellules défectueuses, (b) resets |
+| h1 | 2 / 3 / 3 ns (bus 6 / 2 / 8) | (a) matrice, (c)(d)(e) fenêtre |
+| h2 | 2 / 2 / 7 ns, `SDCAL_INIT` = 3'b001 | (a) matrice (fenêtre décalée : le réglage par défaut ne convient plus) |
+| h3-h6 | 1 / 1 / 1 ns | (f) réglages piégés : DQ[5] collé à 1, DQ[20] collé à 0, A[0] collé à 0 (ligne), BA[0] collé à 0 |
+
+- **(a) matrice** : pour chaque réglage de `GFX_SDCAL` (front montant / descendant × `rd_extra` 0-3) l'auto-test est relancé par
+  `GFX_SDCAL[15]`, on attend `GFX_STAT[8]`, on lit `[9]` et `[4]`, puis `GFX_SDCAL` relu. Le banc **calcule la fenêtre de validité**
+  d'après tAC / tOH et les retards : mot k valable de `T/2 + SDC + (CL - 1 + k)T + tAC + SDB` à `T/2 + SDC + (CL + k)T + tOH + SDB`
+  après le front P0 de la commande ; instant de capture `(2 + rd_extra)T` (montant) ou `(2,5 + rd_extra)T` (descendant). Réussite
+  prévue si l'instant est dans la fenêtre à 1 ns près, échec prévu s'il est dehors de plus de 1 ns, sinon « limite » (pas de prévision).
+  Chaque point doit coïncider. Le réglage par défaut (descendant, 0) réussit aux deux fréquences ; au moins un réglage échoue.
+- **(b) resets** (h0) : réglage écrit sans relance (valeur ≠ `SDCAL_INIT`) ; **reset du bus** (30 cycles) : `GFX_SDCAL` garde sa
+  valeur, `GWIN_BANK` = 0, `GFX_STAT[8]` et `[4]` inchangés, aucune écriture de la puce pendant 160 µs (l'auto-test ne repart pas), le
+  rafraîchissement continue, un mot écrit avant le reset est toujours là ; **reset local** : `GFX_SDCAL` revient à `SDCAL_INIT`, l'auto-test
+  repart et réussit.
+- **(c) fenêtre** (h0, h1) : 2 500 / 900 itérations aléatoires d'écritures / lectures 16 bits de 0xE000-0xEFFF, `GWIN_BANK` qui change
+  (≈ 5 800 changements), comparées à une mémoire de référence du banc (pool de ≈ 140 adresses dont les voisins à un bit de la banque et
+  du décalage : un bit d'adresse oublié confond deux adresses) ; adresse A16 = `GWIN_BANK` × 4096 + (A − 0xE000) ; moitié haute / basse
+  du mot de 32 bits (DQM) ; lecture juste après `GWIN_BANK` posté ; rafales de 4 écritures postées. En fin de phase la puce est relue
+  directement (écritures au bon endroit, indépendamment du chemin de lecture).
+- **(d) rafraîchissement** : au moins 4096 / 64 ms ramené à la durée simulée, et la fenêtre réduite du modèle (256 / 5 ms) ne voit
+  rien ; durée simulée ≥ 6 ms. Le modèle ne doit signaler aucune violation de délai pendant tout le banc (h0, h1, h2).
+- **(e) latence** d'une lecture de la fenêtre (cycles du bus, de la demande à la donnée) : maximum mesuré et moyenne affichés ; doit
+  rester ≤ 768 (délai de l'esclave) ; mesurée aussi pendant un auto-test. `stat[1]` du pont (délai dépassé) ne doit pas monter.
+- **cellule défectueuse** (h0) : un seul mot lit faux (premier mot, mot du milieu, dernier mot de l'auto-test, fin de la 1re page,
+  début de la 2e page) : l'auto-test doit le voir ; la faute retirée, il doit réussir.
+- **(f) réglages piégés** : l'auto-test DOIT échouer (`GFX_STAT[9]` = 1, `[4]` = 0).
+
+Résultats de la matrice (P = auto-test réussi, - = échoué ; même résultat que la fenêtre calculée partout où elle se prononce) :
+
+| clk_core | fils SDRAM | R0 | R1 | R2 | R3 | F0 | F1 | F2 | F3 |
+|---|---|---|---|---|---|---|---|---|---|
+| 74,25 MHz | 1/1/1 | - | - | - | - | **P** | - | - | - |
+| 74,25 MHz | 2/3/3 | - | P (limite) | - | - | **P** | - | - | - |
+| 74,25 MHz | 2/2/7 | - | P | - | - | - | - | - | - |
+| 54 MHz | 1/1/1 | P | - | - | - | **P** | - | - | - |
+| 54 MHz | 2/3/3 | - | - | - | - | **P** | - | - | - |
+| 54 MHz | 2/2/7 | - | P | - | - | P | - | - | - |
+
+(R = front montant, F = descendant, chiffre = `rd_extra` ; **gras** = réglage par défaut du rapport, F0 = 3'b100.) Le réglage 3'b101 (F1) échoue dans les 6 cas : l'agent RTL l'avait pris un moment comme `SDCAL_INIT` d'après
+`sdram/sdram_model.v` (donnée un cycle trop tard) ; il est revenu à 3'b100 (F0), la valeur du rapport (§9, §22).

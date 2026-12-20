@@ -1,0 +1,19 @@
+# build_gfx480.tcl : synthèse de la carte graphique 480p en ligne de commande (rapport 16 §13.1)
+# Usage (depuis la racine du dépôt) :  sh gfx/gw_build.sh gfx/build_gfx480.tcl <dossier de travail>
+# Même chose que build_gfx.tcl (y compris la remarque sur la police), avec le sommet im1gfx_top480 (gfx_top480.v)
+# et gfx_ref480.sdc.
+# Résultats : impl/pnr/gfx_480.rpt.txt, impl/pnr/gfx_480.tr, impl/pnr/gfx_480.fs.
+set D [file dirname [file normalize [info script]]]
+set_device -device_version C GW2AR-LV18QN88C8/I7
+add_file $D/gfx_ref.v
+add_file $D/video_gfx.v
+add_file $D/tmds_gfx.v
+add_file $D/sdram_gfx.v
+add_file $D/gfx_top480.v
+add_file $D/gfx_ref.cst
+add_file $D/gfx_ref480.sdc
+set_option -top_module im1gfx_top480
+set_option -verilog_std v2001
+set_option -output_base_name gfx_480
+set_option -gen_text_timing_rpt 1
+run all

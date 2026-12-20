@@ -797,9 +797,11 @@ class IM1:
 #  Une session : le Mac qui parle au moniteur par l'UART
 # ----------------------------------------------------------------------------------------------
 class Session:
-    def __init__(self, hexpath, card=None, symbols=None, ext=None):
-        """ext : fichier de l'extension 0x9000 (monitor_ext.hex). Par défaut : monitor_ext.hex à côté de monitor_uart.hex ; ext=False : aucune."""
+    def __init__(self, hexpath, card=None, symbols=None, ext=None, gfx=None):
+        """ext : fichier de l'extension 0x9000 (monitor_ext.hex). Par défaut : monitor_ext.hex à côté de monitor_uart.hex ; ext=False : aucune.
+        gfx : GfxCard (outils/gfx_card.py) branchée avant le démarrage du moniteur (miroir complet), None = pas de carte graphique."""
         self.cpu = IM1(card)
+        self.cpu.gfx = gfx
         self.card = card
         self.cpu.load_hex(hexpath)
         if ext is None and os.path.basename(hexpath) == 'monitor_uart.hex':

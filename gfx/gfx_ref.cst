@@ -1,12 +1,12 @@
 // =============================================================================
-//  gfx_ref.cst : brochage de la CARTE GRAPHIQUE (sommet im1gfx_top), rapport 16 §2 et §5
+//  gfx_ref.cst : brochage de la CARTE GRAPHIQUE (sommets im1gfx_top et im1gfx_top480), rapport 16 §2 et §5
 //  Carte : Sipeed Tang Nano 20K — GW2AR-LV18QN88C8/I7
 // =============================================================================
 //  Bus partagé : mêmes numéros de broches que la carte CPU et la carte E/S (câblage « tout droit », rapport 15 §5.3).
 //  Les 3 fils à elle : REQ 80, ACK 86, RDY_N 48 (comme la carte E/S) ; sur la carte CPU ils arrivent sur
 //  REQ_GFX 72, ACK_GFX 71, RDY_N_GFX 41 (rapport 16 §5.6). JAMAIS ces fils vers 71/72 de la carte E/S (2e port USB).
 //  Tirages internes (rapport 15 §5.4) : sans carte CPU (ou avant qu'elle soit programmée), CLK, RST_N, WE et REQ
-//  lisent 0 : la carte reste en reset du bus, son horloge de bus est arrêtée, elle affichera sa mire (étape 2).
+//  lisent 0 : la carte reste en reset du bus, son horloge de bus est arrêtée, elle affiche sa mire (§8.3).
 //  SDRAM intégrée : les ports O_sdram_* / IO_sdram_dq ont des noms RÉSERVÉS par Gowin : ils ne vont PAS dans ce fichier.
 
 // ---------------- Horloge 27 MHz de CETTE carte : entrée des 2 PLL ----------------
@@ -66,24 +66,14 @@ IO_PORT "bus_ack" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
 IO_LOC  "bus_rdy_n" 48;
 IO_PORT "bus_rdy_n" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
 
-// ---------------- HDMI (broches 33-40) : PROVISOIRE (étape 1) ----------------
-// Les ports TMDS existent déjà (interface du rapport 16 §12.2) mais ne sont pas encore conduits. Sans contrainte, Gowin
-// les place sur des broches libres prises au hasard (essai gw_sh du 15/12/2026 : banque 4 en LVCMOS18, dont 41 et 42).
-// On les fixe donc dès l'étape 1 sur LEURS broches, en simple LVCMOS33, non conduits (haute impédance).
-// Étape 2 : remplacer ces 16 lignes par les 4 paires de im1_ref.cst (IO_LOC "tmds_clk_p" 33,34; IO_TYPE=LVDS25 …).
-IO_LOC  "tmds_clk_p" 33;
-IO_PORT "tmds_clk_p" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
-IO_LOC  "tmds_clk_n" 34;
-IO_PORT "tmds_clk_n" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
-IO_LOC  "tmds_d_p[0]" 35;
-IO_PORT "tmds_d_p[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
-IO_LOC  "tmds_d_n[0]" 36;
-IO_PORT "tmds_d_n[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
-IO_LOC  "tmds_d_p[1]" 37;
-IO_PORT "tmds_d_p[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
-IO_LOC  "tmds_d_n[1]" 38;
-IO_PORT "tmds_d_n[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
-IO_LOC  "tmds_d_p[2]" 39;
-IO_PORT "tmds_d_p[2]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
-IO_LOC  "tmds_d_n[2]" 40;
-IO_PORT "tmds_d_n[2]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+// ---------------- HDMI (paires différentielles 33-40, comme im1_ref.cst et l'exemple Sipeed) ----------------
+// [0] = bleu (porte hsync/vsync), [1] = vert, [2] = rouge. Chaque paire est conduite par un TLVDS_OBUF (sommet) :
+// on ne contraint que la broche « _p », Gowin place la broche « _n » à côté (34, 36, 38, 40).
+IO_LOC  "tmds_clk_p" 33,34;
+IO_PORT "tmds_clk_p" IO_TYPE=LVDS25 PULL_MODE=NONE DRIVE=3.5 BANK_VCCIO=3.3;
+IO_LOC  "tmds_d_p[0]" 35,36;
+IO_PORT "tmds_d_p[0]" IO_TYPE=LVDS25 PULL_MODE=NONE DRIVE=3.5 BANK_VCCIO=3.3;
+IO_LOC  "tmds_d_p[1]" 37,38;
+IO_PORT "tmds_d_p[1]" IO_TYPE=LVDS25 PULL_MODE=NONE DRIVE=3.5 BANK_VCCIO=3.3;
+IO_LOC  "tmds_d_p[2]" 39,40;
+IO_PORT "tmds_d_p[2]" IO_TYPE=LVDS25 PULL_MODE=NONE DRIVE=3.5 BANK_VCCIO=3.3;

@@ -3076,7 +3076,7 @@ module im1r_top #(
     parameter BUS_RX_NEG  = 1,               // 1 : réponses de la carte E/S prises sur le front descendant (changer si link_test échoue)
     // carte graphique (rapport 16 §5.5) : étape 1 = registres 0xF0Ax/0xF0Bx seulement, pas encore de miroir ni de fenêtre
     parameter [15:0] GFX_MASK   = 16'h0C00,  // registres 0xF0A0–0xF0BF sur la carte graphique
-    parameter [2:0]  GFX_MIRROR = 3'b000,    // étapes 2-7 : 3'b001 (VRAM + registres vidéo) ; étape 8 : 3'b111
+    parameter [2:0]  GFX_MIRROR = 3'b001,    // étapes 2-7 : 3'b001 (VRAM + registres vidéo) ; étape 8 : 3'b111
     parameter        GFX_WIN    = 0          // à partir de l'étape 3 : 1 (fenêtre 0xE000–0xEFFF)
 ) (
     input  wire       clk27,            // quartz 27 MHz (broche 4)

@@ -441,7 +441,8 @@ blanking vertical aussi (copie des registres d'affichage, §4.2).
   toutes les 14 µs (64 ms / 4 096 moins 10 %). À 74,25 MHz : n_RCD = n_RP = 2, n_RAS = 4, n_RC = 6 ; à 54 MHz :
   n_RCD = n_RP = 2, n_RAS = 3, n_RC = 4. Une ligne reste ouverte au moins n_RAS puis se referme en n_RP : l'écart entre deux
   ACTIVE d'une même banque vaut donc max(n_RC, n_RAS + n_RP) (5 à 54 MHz, où n_RAS + n_RP > n_RC). tRRD (ACTIVE de deux
-  banques différentes) n'est pas relevé : pris à 2 cycles **[À VÉRIFIER]** fiche EM638325 p.18 (pas sur le disque).
+  banques différentes) = 14 ns (fiche EM638325 Rev 1.4, p.18, grade -7 ; même valeur dans `sdram/sdram_model.v`), soit
+  2 cycles à 74,25 MHz et 1 à 54 MHz (§22). Le grade de la puce du GW2AR-18 n'est pas connu **[À VÉRIFIER]**.
 - **Capture des lectures réglable** (`GFX_SDCAL`) : front montant ou descendant de `clk_core`, plus `rd_extra` = 0-3 cycles.
   À 74,25 MHz, la donnée de la puce est valable de ≈ T/2 + T + tAC (6 ns) à ≈ T/2 + 2T + tOH (2 ns) après la commande,
   soit ≈ 26 à 36 ns plus les retards des fils : le front descendant (33,7 ns) tombe au milieu, le front montant
@@ -891,4 +892,218 @@ Si ça ne marche pas : même grille que le rapport 15 §13.5 (`RESULTAT : ECHEC`
 faux → fil `AD[n]` ; « ABSENTE » → `RDY_N_GFX` (41 ↔ 48), `CLK`, `RST_N`, masse ; « NE REPOND PAS » → `ACK_GFX`
 (71 ↔ 86) ou `WE`).
 
-## 21. Étape 2 — (à rédiger quand elle est faite)
+## 21. Étape 2 — l'image : PLL, balayage, TMDS, mire, texte 80×30
+
+### 21.1 Les fichiers
+
+| Fichier | Contenu |
+|---|---|
+| `gfx/video_gfx.v` | `im1gfx_vram` (VRAM miroir 3 × 1 024 mots, écrite en `clk_core`, lue en `clk_pix`) ; `im1gfx_video` (balayages 720p / 480p / `SIM_PETIT`, mire, texte 80×30, curseur, palettes) |
+| `gfx/tmds_gfx.v` | encodeur TMDS : **copie générée** de `im1r_tmds_encoder` (`im1_ref.v`) par `outils/mk_gfx_copies.py` ; `--check` vérifie qu'elle est à jour |
+| `gfx/gfx_ref.v` | `im1gfx_core` : registres vidéo (miroir de 0x8000-0x8BFF et 0xF010-0xF017), `GFX_DISP`, `GFX_VFRAME`, `GFX_STAT[5:6]`, chien de garde `bus_mort`, deux resets (§4.3) ; `im1gfx_top` : rPLL vidéo + `CLKDIV` ÷5, rPLL du cœur, `OSER10` + `TLVDS_OBUF` |
+| `gfx/gfx_top480.v`, `gfx/gfx_ref480.sdc`, `gfx/build_gfx480.tcl` | bitstream 640×480 (`gw_sh` ne sait pas changer un paramètre du module de tête) |
+| `gfx/gfx_ref.cst`, `gfx/gfx_ref.sdc`, `gfx/build_gfx.tcl` | + paires HDMI 33-40, horloges `clk_pix` / `clk_core` |
+| `im1_ref.v` | une seule valeur : `GFX_MIRROR = 3'b001` dans `im1r_top` (le miroir de la VRAM et des registres vidéo part vers la carte graphique) |
+| `tb_gvid.v`, `gfx/verif/modele_texte720.py` | bancs vidéo et modèle Python du texte 720p (écrits par le vérificateur à partir de ce rapport et de `im1r_video`, sans lire le RTL vidéo de la carte graphique) |
+| `exemples/gfx_texte.asm` | **essai du texte sur les vraies cartes** (les deux écrans doivent montrer la même chose) |
+| `outils/gfx_model.py`, `outils/gfx_card.py`, `outils/test_gfx_texte_emu.py` | modèle de l'image (texte 480p/720p, mire) ; émulation de l'affichage ; test de `gfx_texte.asm` dans l'émulateur |
+
+### 21.2 Ce que les bancs vérifient
+
+| Banc | Vérifie |
+|---|---|
+| `tb_gmire` | balayage réduit (`SIM_PETIT`) : mire si `bus_rst_n` = 0 avec `bus_clk` arrêtée, si `bus_rst_n` = 0 avec `bus_clk` qui bat, si `GFX_DISP` = 2 (changement seulement entre deux images), si `bus_clk` s'arrête avec `bus_rst_n` = 1 (chien de garde) ; retour à l'image d'avant ; `GFX_DISP` revenu à 0 après un reset du bus ; `GFX_STAT[6]` et `GFX_VFRAME` lus par le bus pendant 4 images |
+| `tb_gmire720` | la mire en vrai 720p (une image) |
+| `tb_gtexte` | texte 480p : **pixel pour pixel égal à la carte CPU** (`im1r_video` du dépôt, même VRAM, mêmes registres, envoyés par le pont) |
+| `tb_gtexte720` | texte 720p = modèle Python ; tous les traits horizontaux font 2 lignes, les espaces 1 ligne |
+| `mk_gfx_copies` | `gfx/tmds_gfx.v` est la copie exacte de `im1r_tmds_encoder` |
+| `test_gfx_texte_emu` | `gfx_texte.asm` dans l'émulateur (480p et 720p) ; mire, noir, mire forcée, `VID_MODE[0]` = 1 → noir, retour au texte |
+| bancs de l'étape 1 | rejoués avec `GLINK_ETAPE = 2` (`GFX_STAT` = 0x0001 en 480p, 0x0021 en 720p) |
+
+Dans les quatre bancs vidéo, chaque image est vérifiée **deux fois** : sur la sortie de déverminage (`dbg_rgb`, `dbg_de`,
+`dbg_hs`, `dbg_vs`), et sur les 3 flux TMDS décodés par un décodeur écrit d'après la norme DVI 1.0. Chaque symbole doit
+être exactement celui que donne l'algorithme DVI. De plus, `de`, `hsync` et `vsync` sont contrôlés à chaque pixel avec
+leurs polarités (§8.1).
+
+**Résultats en simulation (16/12/2026)** :
+- Les 4 bancs vidéo passent (`tb_gmire` 27 s, `tb_gmire720` 34 s, `tb_gtexte` 42 s, `tb_gtexte720` 51 s), ainsi que
+  `mk_gfx_copies --check`, `test_gfx_texte_emu` (ECHECS : 0) et les 5 bancs de l'étape 1.
+- Mutants (`python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v`) : **les 41 défauts injectés sont détectés** (20 de la
+  liaison, 21 de la vidéo : balayages, mire, chien de garde, registres, texte 480p/720p, curseur, VRAM, TMDS). Chaque
+  banc en détecte au moins un : tb_gmire 14, tb_gmire720 8, tb_gtexte 14, tb_gtexte720 13 ; bancs de l'étape 1 comme au §20.
+- Suite complète (`run_tests.sh`) sur la copie de l'étape 2 : « Tous les tests passent » (3 085 s, le PC étant chargé).
+  Le contrôle croisé avec l'étape 8 a été fait avec les étapes 2 et 3 ensemble (§22).
+
+**Synthèse (`gw_sh`, GW2AR-LV18QN88C8/I7)** :
+
+| Carte graphique | Logique | BSRAM | rPLL | Fmax `clk_pix` | Fmax `clk_core` | Marge de setup |
+|---|---|---|---|---|---|---|
+| 720p (`gfx_720.fs`) | 1 164 / 20 736 (6 %) | 5/46 | 2/2 | 122,5 MHz (74,25 visés) | 124,2 MHz (74,25 visés) | +5,30 ns, 0 violation |
+| 480p (`gfx_480.fs`) | 1 135 (6 %) | 5/46 | 2/2 | 130,2 MHz (25,2 visés) | 139,0 MHz | +6,27 ns, 0 violation |
+
+BSRAM : VRAM 3 blocs (une seule mémoire de 3 072 mots en prenait 4 : Gowin arrondit à 4 096), police 2 blocs. La carte
+CPU ne change que d'une constante (`GFX_MIRROR`) : sa synthèse est celle du §20.
+
+**[À VÉRIFIER]** : Gowin n'analyse pas l'horloge série de l'`OSER10` (371,25 MHz en 720p, §2). Seule l'image sur un vrai
+écran prouvera que le 720p passe. Si elle ne passe pas, utiliser le repli 480p.
+
+Choix faits pendant l'étape :
+- **Police lue par un seul port, deux fois par pixel** (§8.2) : la lecture des deux ports ensemble recopiait la ROM
+  (4 blocs au lieu de 2).
+- **VRAM en 3 mémoires de 1 024 mots** (bits 11-10 de l'adresse = numéro du bloc).
+- **Police pour la synthèse** : `im1gfx_top` donne `"../font_ref.hex"`, car Gowin lit le `$readmemh` à partir du dossier
+  de `video_gfx.v`. C'est la même police que la carte CPU.
+- **`GFX_DISP` = 3** (valeur non définie au §6.2) : écran noir.
+- **Latences** : la sortie de déverminage a 5 cycles de `clk_pix` de retard sur le compteur de balayage, le TMDS 6. Sur
+  la carte CPU, le retard est de 3 cycles. Les deux écrans ne sont pas calés entre eux de toute façon, car leurs
+  balayages sont indépendants.
+- Dans `im1r_video` (carte CPU), `de_d1` et `de_d2` n'ont pas de reset. La comparaison commence donc à la 2e image
+  (défaut sans effet à l'écran).
+
+### 21.3 Câblage
+
+Celui du §20.3, plus l'écran sur le **connecteur HDMI de la carte graphique**. L'écran de la carte CPU reste branché
+pour comparer.
+
+### 21.4 Mise en route, dans l'ordre (fiche d'essai)
+
+1. Carte graphique **seule** (sans bus), bitstream 720p (`sh gfx/gw_build.sh gfx/build_gfx.tcl <dossier>`) : la **mire**
+   doit apparaître (8 bandes, cadre blanc). L'écran doit annoncer 1280×720 60 Hz.
+   - LEDs : 0 clignote, 1 et 2 allumées, 3 éteinte (SDRAM : étape 3), 4 éteinte.
+   - Pas d'image : essayer le bitstream 480p (`gfx/build_gfx480.tcl`). Si le 480p marche et pas le 720p, c'est le débit
+     série (point [À VÉRIFIER] ci-dessus) : garder le 480p et le noter. LED 1 éteinte : PLL vidéo non verrouillée.
+2. Câbler le bus (§20.3), allumer les trois cartes ensemble. Pendant le reset de la carte CPU, la mire est affichée ;
+   ensuite, **le même texte que sur l'écran de la carte CPU** (moniteur), en cases de 16×24.
+3. Débrancher le fil `CLK` (77) de la carte graphique : la mire revient en moins d'une image (chien de garde) ; le
+   rebrancher : le texte revient.
+4. `python3 outils/im1send.py exemples/gfx_texte.asm --follow` (≈ 12 s) : titre, police complète, 16 × 16 couleurs (case
+   unie sur la diagonale), texte qui défile, curseur fixe puis clignotant ; à la fin « RESULTAT : OK » (`GFX_VFRAME` et
+   `VID_FRAME` ont avancé d'autant, à 1 près). Les deux écrans doivent être identiques, à l'échelle près.
+5. Oscilloscope : les paires TMDS sont trop rapides pour un oscilloscope ordinaire. On ne vérifie que la **présence**
+   de l'horloge TMDS (74,25 MHz en 720p) sur la paire 33/34, avec une sonde à la masse courte.
+
+Si le texte est faux mais que la mire est juste, le défaut vient du miroir : relire `GFX_CNT` (0xF0A2). Il doit
+augmenter quand on écrit dans la VRAM. Il faut aussi `R F0F0`, bit 2 = 1.
+
+## 22. Étape 3 — la SDRAM de la carte : rafales, auto-test, `GFX_SDCAL`, fenêtre 0xE000
+
+> **Commit commun aux étapes 2 et 3.** Le dossier temporaire qui contenait la copie validée de l'étape 2 a été effacé
+> (redémarrage du PC) avant le commit de l'étape 2. Entre-temps, l'étape 3 avait déjà modifié `gfx/gfx_ref.v`,
+> `outils/gfx_card.py`, `outils/test_gfx_link_emu.py` et les scripts de synthèse : l'état exact de l'étape 2 n'existait
+> plus. Les deux étapes partent donc dans un seul commit. Tous les bancs de l'étape 2 sont rejoués avec le RTL de
+> l'étape 3 et passent (§22.2).
+
+### 22.1 Les fichiers
+
+| Fichier | Contenu |
+|---|---|
+| `gfx/sdram_gfx.v` | `im1gfx_sdram` : contrôleur en rafales (page entière + BURST TERMINATE), arbitre à 4 clients, rafraîchissement, capture réglable ; `im1gfx_sdtest` : auto-test |
+| `gfx/gfx_ref.v` | `im1gfx_core` : fenêtre 0xE000-0xEFFF, `GWIN_BANK` (0xF0A8), `GFX_SDCAL` (0xF0AE), `GFX_STAT[4, 8, 9]`, LED 3 ; `im1gfx_top` : broches de la SDRAM intégrée, `O_sdram_clk = ~clk_core`, paramètre `SDCAL_INIT` |
+| `gfx/gfx_top480.v`, `gfx/build_gfx.tcl`, `gfx/build_gfx480.tcl` | `SDCAL_INIT` transmis ; `sdram_gfx.v` ajouté à la synthèse |
+| `gfx/gfx_ref.sdc`, `gfx/gfx_ref480.sdc` | horloge inversée `clk_core_n` déclarée (voir plus bas) |
+| `gfx/verif/sdram_rafale_model.v` | modèle de la puce EM638325 **avec rafales** (vérificateur, d'après la fiche Rev 1.4 et `sdram/sdram_model.v`) |
+| `tb_gsdram.v` | bancs `tb_gmodel`, `tb_gsdram` (74,25 MHz), `tb_gsdram54` (54 MHz) |
+| `exemples/gfx_sdram.asm` | **essai de la SDRAM sur les vraies cartes** (recherche du réglage de capture, fils DQ, lignes d'adresse, vitesse) |
+| `outils/gfx_card.py`, `outils/test_gfx_sdram_emu.py` | émulation de la SDRAM (fenêtre, auto-test, défauts injectables) ; test de `gfx_sdram.asm` |
+
+### 22.2 Ce que les bancs vérifient
+
+| Banc | Vérifie |
+|---|---|
+| `tb_gmodel` | le modèle de puce seul : page entière avec retour à la colonne 0, BURST STOP, BL 4, CL 2 et 3, DQM, X entre tAC et tOH ; 8 fautes de délai et le manque de rafraîchissement doivent être vus |
+| `tb_gsdram`, `tb_gsdram54` | pont + cœur + modèle, fils à retards, 7 réglages en parallèle : **matrice** des 8 réglages de capture × 3 jeux de retards, comparée à la fenêtre de validité calculée d'après tAC/tOH ; auto-test au reset **local** seulement (le reset du bus garde `GFX_SDCAL` et la SDRAM) ; fenêtre 0xE000 (≈ 3 400 accès aléatoires, ≈ 5 800 changements de `GWIN_BANK`, moitiés de mot) ; rafraîchissement ; latence ; 4 réglages piégés (DQ collés, ligne d'adresse, banque) et 5 cellules défectueuses vus par l'auto-test |
+| `test_gfx_sdram_emu` | `gfx_sdram.asm` dans l'émulateur : carte saine, mauvais réglage de départ (le programme trouve le bon), fil DQ collé et ligne coupée (bon numéro affiché), carte absente ou muette (fin propre) |
+
+**Matrice de capture** (P = l'auto-test réussit ; R = front montant, F = descendant ; chiffre = `rd_extra` ; fils SDRAM =
+retards horloge / commande / donnée en ns) :
+
+| clk_core | fils | R0 | R1 | R2 | R3 | F0 | F1 | F2 | F3 |
+|---|---|---|---|---|---|---|---|---|---|
+| 74,25 MHz | 1/1/1 | - | - | - | - | **P** | - | - | - |
+| 74,25 MHz | 2/3/3 | - | P (limite) | - | - | **P** | - | - | - |
+| 74,25 MHz | 2/2/7 | - | P | - | - | - | - | - | - |
+| 54 MHz | 1/1/1 | P | - | - | - | **P** | - | - | - |
+| 54 MHz | 2/3/3 | - | - | - | - | **P** | - | - | - |
+| 54 MHz | 2/2/7 | - | P | - | - | P | - | - | - |
+
+Partout où le calcul se prononce, il donne le même résultat que la simulation. Le réglage du rapport (F0 = 3'b100) passe
+dès que les fils sont courts. Avec 7 ns sur les données, il faut F0 ou R1 : c'est le rôle de `gfx_sdram.asm` sur la carte.
+
+**Résultats en simulation (20/12/2026)** :
+- les 18 tests de `gfx/run_gfx_tests.sh` (étapes 1 à 3) passent en 462 s ;
+- latence d'une lecture de la fenêtre : au plus 110 cycles du bus à 74,25 MHz, 145 à 54 MHz (mesurée pendant un
+  auto-test), loin sous les 768 cycles du délai de l'esclave ; au pire ≈ 540 cycles de `clk_core` par le calcul quand le
+  balayage et le moteur travailleront (étapes 4 et 5) ;
+- banc de mise au point de l'agent RTL (auto-test complet de 2 097 152 mots) : 58,5 ms à 74,25 MHz, 80,3 ms à 54 MHz ;
+  4 171 rafraîchissements en 58,5 ms, soit plus que les 4 096 par 64 ms demandés ; écart maximal entre deux AUTO REFRESH
+  de 14,3 µs ;
+- mutants (`python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v -j 2`, 87 min) : **les 63 défauts injectés sont détectés**
+  (M01-M20 liaison, V01-V21 vidéo, S01-S19 SDRAM, S20-S22 modèle de puce). Chaque banc en détecte au moins un : tb_gsdram 19,
+  tb_gsdram54 19, tb_gmodel 3 ; les autres comme aux §20 et §21 ;
+- suite complète (`run_tests.sh`) : « Tous les tests passent » (3 040 s) ; contrôle croisé avec l'étape 8 non commitée
+  (`im1emu.py`, `run_tests.sh`, `tb_system_ref.v` fusionnés sans conflit) : tout passe aussi, bancs `tb_usb8u_s0-7`,
+  `tb_usb8`, `tb_usb8_fsck` compris (2 791 s).
+
+**Synthèse (`gw_sh` 1.9.11.03, GW2AR-LV18QN88C8/I7)** :
+
+| Carte graphique | Logique | Registres | BSRAM | rPLL | Fmax `clk_core` | Fmax `clk_pix` | Pire marge setup / hold |
+|---|---|---|---|---|---|---|---|
+| 720p | 1 925 / 20 736 (10 %) : 1 574 LUT, 249 ALU, 17 SSRAM | 1 835 | 5/46 | 2/2 | 114,7 MHz (74,25 visés) | 105,2 MHz (74,25 visés) | +3,96 / +0,211 ns, 0 violation |
+| 480p | 1 888 (10 %) | 1 798 | 5/46 | 2/2 | 104,7 MHz | 124,4 MHz (25,2 visés) | +3,92 / +0,318 ns, 0 violation |
+
+Le plafond du plan (marge ≥ +0,5 ns sur `clk_core` à 74,25 MHz) est tenu : le repli à 54 MHz n'est pas nécessaire. Les
+marges changent de 0,5 à 1 ns d'une synthèse à l'autre, parce que le placement n'est pas déterministe.
+
+**Le piège du `.sdc`** : la puce reçoit `~clk_core`. Sans contrainte, Gowin invente une horloge de 100 MHz sur
+l'inverseur et voit 32 fausses violations (−2,1 ns) sur la capture des DQ. Le `.sdc` déclare donc l'horloge inversée
+(`create_generated_clock … -invert` sur `O_sdram_clk_d_s0/F`, préfixe `u_top/` en 480p). C'est le même piège et la même
+correction que pour la carte CPU (§20). **[À VÉRIFIER]** comme au §20 : ce nom vient de la synthèse ; s'il change,
+l'horloge inventée revient.
+
+Choix et écarts :
+- **Page entière + BURST TERMINATE** plutôt que des rafales de 8 enchaînées. Une rafale de n mots (1 à 256) part de
+  n'importe quelle colonne avec une seule commande, pour le même débit. Le modèle à rafales le vérifie, mais **seulement en
+  simulation [À VÉRIFIER]** sur la puce.
+- **Une seule banque ouverte à la fois** : chaque rafale referme sa ligne (≈ 6 cycles perdus par rafale, peu devant 256 mots).
+- **Écart à l'arbitre du §9** : si la fenêtre du CPU attendait déjà quand une rafale du balayage a été accordée, elle passe
+  avant la rafale suivante du balayage (une seule fois). C'est ce qui borne sa latence sous le délai de l'esclave.
+- **tRRD** = ⌈14 ns / T⌉ (2 cycles à 74,25 MHz, 1 à 54 MHz) ; les autres délais sont calculés de la même façon depuis
+  `CLK_HZ` (§9).
+- **Deux règles pour les programmes** :
+  - ne pas toucher à 0xE000 avant `GFX_STAT[8]` = 1. Pendant ≈ 250 µs après un reset local, l'accès attend
+    l'initialisation de la puce, et la liaison dépasserait son délai (lecture 0x0000, `GFX_ERR`) ;
+  - ne pas écrire dans la zone testée pendant un auto-test, sinon il signale une fausse erreur.
+- **Constat sur `sdram/sdram_model.v` (Téo)** : ce modèle sort la donnée lue un cycle trop tard (au front E0 + CL au lieu de
+  E0 + CL − 1 ; fiche EM638325 p.21, figure 2 : READ en T4, donnée prise en T6). Avec lui, seuls R1 et F1 passeraient.
+  L'agent RTL avait un moment mis `SDCAL_INIT` = 3'b101 pour cette raison, puis il est revenu à 3'b100. **[À VÉRIFIER]** :
+  savoir si ce décalage a joué sur le réglage de la carte CPU (`im1r_sdram`, rapports 08 et 09). Le fichier n'a pas été
+  modifié.
+- Les bascules de capture des DQ sont dans la logique, pas dans les blocs d'E/S : la fenêtre réelle peut être décalée de
+  quelques ns par rapport à la simulation **[À VÉRIFIER]**. Si le réglage reste fragile sur la carte, les registres d'E/S
+  (`-pack_io_regs`) ou un IDDR sont la suite logique.
+
+### 22.3 Câblage
+
+Aucun fil de plus : la SDRAM est **dans** le boîtier du GW2AR-18. Ses broches (`O_sdram_*`, `IO_sdram_dq`) sont des noms
+réservés de Gowin, sans ligne dans le `.cst`, comme sur la carte CPU.
+
+### 22.4 Mise en route, dans l'ordre (fiche d'essai)
+
+1. Bitstream de l'étape 3 (`sh gfx/gw_build.sh gfx/build_gfx.tcl <dossier>`). Carte graphique seule : la **LED 3
+   s'allume** ≈ 60 ms après la mise sous tension (auto-test réussi avec le réglage F0). LED 3 éteinte : la capture ou la
+   puce est en cause, continuer quand même au point 2.
+2. Les trois cartes reliées comme au §20.3 :
+   `python3 outils/im1send.py exemples/gfx_sdram.asm --follow` (≈ 1 s).
+3. Lire à l'écran :
+   - le résultat de l'auto-test de départ, puis la liste des 8 réglages de capture avec OK ou ERREUR. Noter **lesquels
+     passent** : c'est la mesure qui manque au §9 ;
+   - les 8 motifs de la fenêtre sur 5 banques ;
+   - la vitesse (≈ 2 100 k mots/s en écriture, ≈ 1 000 k mots/s en lecture attendus) ;
+   - « RESULTAT : OK ».
+4. Si le réglage retenu n'est pas F0 (4), recopier sa valeur dans le paramètre `SDCAL_INIT` de `im1gfx_top`
+   (`gfx/gfx_ref.v`) et resynthétiser. Le réglage écrit par le programme survit au reset du bus, mais pas à la mise hors
+   tension.
+5. « fil DQn colle » ou « ligne A16[k] » : la puce ou le placement des E/S est en cause (pas un fil du bus). Noter le
+   numéro et la place dans la puce (colonne, banque, ligne) que le programme affiche.
+
+## 23. Étape 4 — (à rédiger quand elle est faite)

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Rapport 16, étape 1 : la liaison avec la carte graphique dans l'émulateur.
+"""Rapport 16, étape 1 : la liaison avec la carte graphique dans l'émulateur (carte émulée alignée sur le rapport du 15/12 :
+GTIMEOUT = 1 023 cycles et FIFO des écritures postées vidée après un délai dépassé, GFX_LOST / GFX_STAT[10] à l'étape 5,
+GFX_SDCAL gardé au reset du bus ; GfxCard() = étape 2 : GFX_VFRAME et GFX_STAT[6] suivent le balayage).
 
   1. exemples/gfx_link_test.asm (raccourci à NOUT = 2, NIN = 3 comme le fait run_tests.sh pour link_test.asm), lancé
      par « g 1100 » au moniteur, contre la carte émulée (outils/gfx_card.py) :
@@ -21,7 +23,7 @@ import asmpp
 import mkimx
 from im1asm import Asm
 from im1emu import IM1, Session
-from gfx_card import GfxCard
+from gfx_card import GfxCard, motif16
 
 fails = 0
 
@@ -93,8 +95,8 @@ out, cpu = run_prog(card, on_pc=mark)
 print(out)
 check('(a) RESULTAT : OK', 'RESULTAT : OK' in out, out[-400:])
 check('(a) aucune ligne ERREUR, erreurs : 0000', 'ERREUR' not in out and 'erreurs : 0000' in out)
-check('(a) GFX_ID = 6F01, GFX_STAT = 0021 (720p), GFX_FREE = 0000 (étape 1)', 'GFX_ID = 6F01' in out
-      and 'GFX_STAT = 0021 (1280x720)' in out and 'GFX_FREE = 0000' in out)
+check('(a) GFX_ID = 6F01, GFX_STAT = 0021 ou 0061 (720p, [6] = blanking), GFX_FREE = 0000 (avant l\'étape 5)',
+      'GFX_ID = 6F01' in out and re.search(r'GFX_STAT = 00[26]1 \(1280x720\)', out) and 'GFX_FREE = 0000' in out)
 per = [b[1] - a[1] for a, b in zip(marks[0::2], marks[1::2])]
 check(f'(a) {NPASS} passes', len(marks) == 2 * NPASS and all(a[0] == LAB['pass'] for a in marks[0::2]), str(marks))
 check(f'(a) paquets d\'une passe = KPASS + 1 = {LAB["KPASS"] + 1} (aucun affichage pendant une passe)',
@@ -203,7 +205,7 @@ m.write(0xA000, 1)
 m.write(0xE000, 1)
 m.write(0xF030, 1)
 m.write(0xF018, 1)
-check('(d) RAM, extension, fenêtres SDRAM, 0xE000 (win = False), LEDs, 0xF018 : rien envoyé', g.sent == n and g.sdram is None)
+check('(d) RAM, extension, fenêtres SDRAM, 0xE000 (win = False), LEDs, 0xF018 : rien envoyé', g.sent == n and not g.sd_pages)
 check('(d) 0xE000 lit 0 sans la fenêtre', m.read(0xE000) == 0)
 check('(d) LINK_STAT = 0004 (carte prête)', m.read(0xF0F0) == 4)
 m.write(0xF0A5, 0xBEEF)
@@ -212,7 +214,7 @@ c1 = m.read(0xF0A6)
 c2 = m.read(0xF0A6)
 check('(d) GFX_CNT compte aussi la lecture qui le lit (comme LINK_CNT)', c2 == c1 + 1 and c1 == g.sent - 1, f'{c1} {c2} {g.sent}')
 rv = {r: m.read(0xF0A0 + r) for r in range(32)}
-check('(d) valeurs au reset (étape 1) : ID 6F01, STAT 0021, FREE 0, VFRAME 0, W 640, H 360, SDCAL 4, autres 0',
+check('(d) valeurs au reset : ID 6F01, STAT 0021, FREE 0, VFRAME 0, W 640, H 360, SDCAL 4, autres 0',
       (rv[0], rv[1], rv[2], rv[4], rv[12], rv[13], rv[14]) == (0x6F01, 0x21, 0, 0, 640, 360, 4)
       and all(rv[r] == 0 for r in (3, 7, 8, 9, 10, 11, 15, 16, 17, 18)) and all(rv[r] == 0 for r in range(0x13, 0x20)), str(rv))
 for r, v, want in ((0x8, 0xFFFF, 0x3FF), (0x9, 0xFFFF, 0xF), (0xA, 0xFFFF, 0x3F), (0xB, 0xFFFF, 0xFFFE), (0xC, 1280, 1280),
@@ -228,24 +230,84 @@ check('(d) GFX_CERR, GFX_REJ, GFX_PIX remis à 0 par la lecture', (m.read(0xF0B2
                                                                  m.read(0xF0B1), m.read(0xF0B1)) == (3, 0, 4, 0, 5, 0))
 m.write(0xF0A3, 0x0102)
 m.write(0xF0A3, 0x0304)
-check('(d) GFX_CMD : mots gardés (sans modèle), GFX_FREE = 0 à l\'étape 1', g.cmd_log == [0x0102, 0x0304] and m.read(0xF0A2) == 0)
+check('(d) GFX_CMD : mots gardés (sans modèle), GFX_FREE = 0 avant l\'étape 5', g.cmd_log == [0x0102, 0x0304] and m.read(0xF0A2) == 0)
 g5 = GfxCard(etape=5)
 g5.now = 3 * 420_000 + 5
 check('(d) GfxCard(etape=5) : GFX_FREE = 1024 (FIFO vide), GFX_VFRAME compte les trames', (g5.reg_read(2), g5.reg_read(4)) == (1024, 3))
 check('(d) GFX_STAT en 480p = 0001, DISP_H = 480', (GfxCard(p720=False).stat(), GfxCard(p720=False).disp_h) == (1, 480))
+g5.model = object()                                # un moteur qui ne consomme rien : la FIFO de commandes se remplit
+for i in range(1024 + 3):
+    g5.reg_write(3, i)
+st = g5.reg_read(1)
+check('(d) étape 5, FIFO de commandes pleine : mot PERDU, GFX_LOST = 3, GFX_STAT[10] = 1, [2] = 0, GFX_FREE = 0 (§10.1)',
+      (g5.reg_read(2), (st >> 10) & 1, (st >> 2) & 1, len(g5.cmds), g5.reg_read(0x13), g5.reg_read(0x13), (g5.reg_read(1) >> 10) & 1)
+      == (0, 1, 0, 1024, 3, 0, 0), hex(st))
+g2 = GfxCard()
+g2.reg_write(3, 1)
+check('(d) avant l\'étape 5 : GFX_CMD sans effet (GFX_FREE, GFX_LOST, GFX_STAT[2] et [10] à 0)',
+      (g2.reg_read(2), g2.reg_read(0x13), g2.reg_read(1) & 0x404) == (0, 0, 0))
+gs = GfxCard(sdcal_init=5)
+gs.reg_write(0xE, 2)
+gs.reg_write(5, 0x1234)
+gs.reg_write(9, 2)
+gs.reset()
+check('(d) GFX_SDCAL : SDCAL_INIT à la mise sous tension, gardé au reset du bus (les autres registres repartent)',
+      (GfxCard(sdcal_init=5).reg_read(0xE), gs.reg_read(0xE), gs.reg_read(5), gs.reg_read(9)) == (5, 2, 0, 0))
 
-# fenêtre 0xE000 (étape 3) : seulement si GfxCard(win=True)
+
+def run_regs(prog, gfx):
+    mm = IM1()
+    mm.gfx = gfx
+    mem = Asm('.org 0x1000\n' + prog + '\nHALT').assemble()
+    for a, w in mem.items():
+        mm.mem[a] = w
+    mm.pc = 0x1000
+    t = []
+    try:
+        while True:
+            c = mm.cycles
+            mm.step()
+            t.append(mm.cycles - c)
+    except Exception:
+        pass
+    return mm, t
+
+
+# une écriture sans réponse (paquet mal formé : pas d'ACK) : délai 1 023 cycles, puis la FIFO est vidée (§5.2)
+gb = GfxCard(bad_every=2)
+mm, t = run_regs('LI R4, 0xF0A0\n' + ''.join(f'LI R1, 0x{v}\nSW R1, 5(R4)\n' for v in ('1111', '2222', '3333', '4444'))
+                 + 'LW R2, 5(R4)\nLI R3, 0xF0F0\nLW R3, 0(R3)', gb)
+check('(d) 2e écriture sans réponse : la 3e et la 4e (dans la FIFO) sont perdues sans être envoyées ; la lecture rend 1111, '
+      'LINK_STAT = 000C', (mm.r[2], mm.r[3], gb.sent, gb.flushed, gb.err, gb.cnt) == (0x1111, 0xC, 3, 2, 1, 2),
+      f'{mm.r[2]:04X} {mm.r[3]:04X} {gb.sent} {gb.flushed}')
+check('(d) les SW restent à 3 cycles ; la lecture part à la fin du délai de la 2e écriture (1re : cycle 15, + 12 de bus, '
+      '+ 1 023) et finit 12 + 2 cycles après', [t[i] for i in (4, 7, 10, 13)] == [3] * 4 and sum(t[:15]) == 15 + 12 + 1023 + 12 + 2,
+      str(t))
+gm_ = GfxCard(mute=True)
+mm, t = run_regs('LI R4, 0xF0A0\n' + 'SW R1, 5(R4)\n' * 4 + 'LW R2, 0(R4)', gm_)
+check('(d) carte muette : 1re écriture (cycle 9) perdue après 1 023 cycles, les 3 suivantes vidées ; la lecture part au cycle '
+      '1 032, rend 0 après son propre délai : fin au cycle 1 032 + 1 023 + 2', (gm_.sent, gm_.flushed, mm.r[2], sum(t[:7]))
+      == (2, 3, 0, 1032 + 1023 + 2),
+      f'{gm_.sent} {gm_.flushed} {t}')
+
+# fenêtre 0xE000 (étape 3) : GfxCard(etape=3) a GFX_WIN = 1 (avant l'étape 3 : fenêtre sans effet, lecture 0)
 m = IM1()
 g = GfxCard(win=True)
+m.gfx = g
+m.write(0xE123, 0x5A5A)
+check('(d) étape 2 avec win = True : la carte n\'a pas encore de SDRAM (écriture sans effet, lecture 0)',
+      m.read(0xE123) == 0 and not g.sd_pages)
+m = IM1()
+g = GfxCard(etape=3)
 m.gfx = g
 m.write(0xF0A8, 0x3FF)
 m.write(0xE123, 0x5A5A)
 m.write(0xF0A8, 0x001)
 m.write(0xEFFF, 0x1234)
-check('(d) fenêtre (win = True) : mot GWIN_BANK × 4096 + (A − 0xE000) de la SDRAM de la carte',
+check('(d) fenêtre (étape 3) : mot GWIN_BANK × 4096 + (A − 0xE000) de la SDRAM de la carte',
       g.sdram_get(0x3FF * 4096 + 0x123) == 0x5A5A and g.sdram_get(4096 + 0xFFF) == 0x1234)
 m.write(0xF0A8, 0x3FF)
-check('(d) fenêtre : relecture par le CPU', m.read(0xE123) == 0x5A5A and m.read(0xE000) == 0)
+check('(d) fenêtre : relecture par le CPU', m.read(0xE123) == 0x5A5A and m.read(0xE000) == motif16(0x3FF000))   # motif de l'auto-test
 
 
 # coût en cycles : petits programmes exécutés par le CPU de l'émulateur
@@ -284,21 +346,8 @@ check('(d) carte absente : écritures jetées sans attente (3 cycles)', t[2:26] 
 
 
 # miroir complet : carte branchée AVANT le démarrage du moniteur, puis quelques commandes : VRAM de la carte = VRAM locale
-class GfxSession(Session):
-    def __init__(self, gfx):
-        self.cpu = IM1(None)
-        self.cpu.gfx = gfx
-        self.card = None
-        self.cpu.load_hex(os.path.join(ROOT, 'monitor_uart.hex'))
-        ext = os.path.join(ROOT, 'monitor_ext.hex')
-        if os.path.exists(ext):
-            self.cpu.load_ext_hex(ext)
-        self.symbols = {}
-        self.wait_prompt()
-
-
 g = GfxCard()
-s = GfxSession(g)
+s = Session(os.path.join(ROOT, 'monitor_uart.hex'), gfx=g)
 ref = Session(os.path.join(ROOT, 'monitor_uart.hex'))
 for cmd in ('h', 'd 0100', 'w 1000 4142', 'r 1000'):
     a, b = s.line(cmd), ref.line(cmd)

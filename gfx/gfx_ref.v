@@ -5,7 +5,8 @@
 //    CLK (25,2 MHz inversé, venu de la carte CPU), RST_N, WE, AD[7:0]  + ses 3 fils à elle : REQ, ACK, RDY_N
 //    (sur la carte CPU : REQ_GFX 72, ACK_GFX 71, RDY_N_GFX 41 ; sur cette carte : 80, 86, 48).
 //
-//  Étape 1 du plan (rapport 16 §14) : la LIAISON et le squelette.
+//  Étape 1 du plan (rapport 16 §14) : la LIAISON et le squelette. Étape 2 : la VIDÉO (voir plus bas et
+//  gfx/video_gfx.v). Étape 3 : la SDRAM de la carte (gfx/sdram_gfx.v), son auto-test et la fenêtre 0xE000.
 //    - paquet à 2 octets d'adresse (§5.1) :
 //        écriture : REQ = 1 pendant 4 cycles (A[15:8], A[7:0], D[15:8], D[7:0]) → ACK 2 cycles quand l'écriture
 //                   est ACCEPTÉE (entrée dans la FIFO asynchrone, qui ne se remplit que si clk_core est arrêtée) ;
@@ -19,36 +20,49 @@
 //        0xF0A7  GFX_ERR    L    paquets mal formés + transactions abandonnées (délai de la carte dépassé)
 //    - registres du DOMAINE DU CŒUR (clk_core), atteints par la FIFO asynchrone (une lecture voit donc les écritures
 //      envoyées avant elle) ; valeurs au reset du bus du §6.2 :
-//        0xF0A1  GFX_STAT   L    [0] = 1 (carte prête), [5] = 1 en 720p, [10] mot de commande perdu (0 jusqu'à l'étape 5) ;
-//                                les autres bits arrivent aux étapes 2 à 8 (lus 0)
+//        0xF0A1  GFX_STAT   L    [0] = 1 (carte prête), [4] SDRAM prête (auto-test réussi), [5] = 1 en 720p,
+//                                [6] balayage dans le blanking vertical, [8] auto-test fini, [9] erreur d'auto-test,
+//                                [10] mot de commande perdu (0 jusqu'à l'étape 5) ; les autres bits : étapes 4 à 8 (lus 0)
+//        0xF0A4  GFX_VFRAME L    + 1 au début de chaque blanking vertical de la carte graphique
 //        0xF0A8  GWIN_BANK  L/É  [9:0]
 //        0xF0A9  GFX_DISP   L/É  [3:0]
 //        0xF0AA  DISP_BASE_H L/É [5:0]
 //        0xF0AB  DISP_BASE_L L/É bit 0 forcé à 0
 //        0xF0AC  DISP_W     L/É  640 au reset
 //        0xF0AD  DISP_H     L/É  360 (720p) ou 480 (480p) au reset
-//        0xF0AE  GFX_SDCAL  L/É  [2:0] (SDCAL_INIT au reset LOCAL) ; écrire [15] = 1 relancera l'auto-test (étape 3)
+//        0xF0AE  GFX_SDCAL  L/É  [1:0] rd_extra, [2] front de capture (0 montant, 1 descendant) ; SDCAL_INIT au reset
+//                                LOCAL ; écrire avec [15] = 1 relance l'auto-test (avec le nouveau réglage)
 //        0xF0AF  GFX_LEDS   L/É  [6] = 1 : les LEDs montrent [5:0] ; 0 : LEDs d'état (§8.5)
 //        0xF0B2  GFX_CERR   L    commandes inconnues sautées, remis à 0 à la lecture (lu 0 jusqu'à l'étape 5)
 //        0xF0B3  GFX_LOST   L    mots de commande perdus, remis à 0 à la lecture (lu 0 jusqu'à l'étape 5)
-//      0xF0A2 GFX_FREE, 0xF0A4 GFX_VFRAME, 0xF0B0-0xF0B1 (compteurs) : lus 0 tant que leur étape n'est pas faite ;
+//      0xF0A2 GFX_FREE, 0xF0B0-0xF0B1 (compteurs) : lus 0 tant que leur étape n'est pas faite ;
 //      0xF0A3 GFX_CMD : écriture acceptée et ignorée (étape 5). La carte ne retient JAMAIS l'ACK d'une écriture à
 //      cause de la FIFO de commandes (§5.2, §10.1) ; si une réponse n'est pas prête 768 cycles de bus après la chute de
 //      REQ, l'esclave abandonne et se tait (GFX_ERR + 1).
-//    - les autres adresses du §5.3 (VRAM miroir 0x8000-0x8BFF, attributs 0x8C00-0x8D7F, fenêtres 0xA000-0xDFFF,
-//      fenêtre 0xE000-0xEFFF, registres vidéo 0xF010-0xF017, BANK0/1 0xF060-0xF061) sont DÉCODÉES et leurs écritures
-//      acceptées (ACK) puis ignorées : elles seront traitées aux étapes 2, 3 et 8. Lecture : 0x0000.
+//    - MIROIR (étape 2, §5.4, §6.1) : VRAM 0x8000-0x8BFF (→ VRAM miroir de 3 072 mots) et registres vidéo
+//      0xF010-0xF017 (CURSOR_POS, CURSOR_CTRL, VID_MODE, VID_COLORS, FB_SHOW, PAL_ADDR, PAL_DATA) : écrits seulement
+//      (le CPU les lit chez lui), lecture 0x0000.
+//    - FENÊTRE 0xE000-0xEFFF (étape 3, §5.3) sur la SDRAM de la carte : mot de 16 bits n° GWIN_BANK × 4 096 + (A − 0xE000)
+//      (adresse A16 du §7.1). Une lecture attend la SDRAM (≤ ≈ 550 cycles de clk_core, voir 5.7) ; une écriture reçoit
+//      son ACK dès qu'elle est dans la FIFO asynchrone et elle est faite ensuite, dans l'ordre.
+//    - les autres adresses du §5.3 (attributs 0x8C00-0x8D7F, fenêtres 0xA000-0xDFFF, BANK0/1 0xF060-0xF061) sont
+//      DÉCODÉES et leurs écritures acceptées (ACK) puis ignorées : elles seront traitées à l'étape 8. Lecture : 0x0000.
+//
+//  Vidéo (étape 2, §8 ; gfx/video_gfx.v) : 1280×720 (VIDEO_720P = 1) ou 640×480 ; MIRE tant que le bus est en reset ou
+//  que bus_clk ne bat plus, ou si GFX_DISP[1:0] = 2 ; TEXTE 80×30 de la carte CPU (GFX_DISP = 0, VID_MODE[0] = 0) ;
+//  noir pour les couches et modes des étapes suivantes. Les registres d'affichage sont recopiés vers le balayage au
+//  début de chaque blanking vertical (une écriture n'apparaît qu'à l'image suivante).
 //
 //  LEDs d'état (§8.5, allumée = vrai), quand GFX_LEDS[6] = 0 :
 //    [0] clignote à ≈ 1 Hz (compté sur clk_core : voir la remarque dans im1gfx_core)
-//    [1] PLL vidéo verrouillée        [2] PLL du cœur verrouillée        [3] auto-test SDRAM réussi (étape 3 : éteinte)
+//    [1] PLL vidéo verrouillée        [2] PLL du cœur verrouillée        [3] auto-test SDRAM réussi
 //    [4] bus actif : bus_clk bat et RST_N = 1        [5] activité : un paquet reçu (allongée à ≈ 50 ms)
 //
 //  Deux resets (§4.3) :
 //    - LOCAL  rst_loc_n : PLL non verrouillée ou bouton S1 de CETTE carte ;
 //    - du BUS : RST_N = 0 (resynchronisé dans chaque domaine) OU reset local.
 //  Chien de garde « bus_clk arrêtée » : plus aucun front de bus_clk depuis 2^12 cycles de clk_pix → bus_mort = 1
-//  (servira à afficher la mire, étape 2 ; éteint la LED 4 dès maintenant).
+//  (mire, LED 4 éteinte).
 //
 //  Contenu :
 //    1. im1gfx_rsync   reset : assertion asynchrone, relâchement synchrone (2 bascules)
@@ -56,10 +70,14 @@
 //    3. im1gfx_afifo   FIFO asynchrone (pointeurs en code de Gray) : passage bus → cœur
 //    4. im1gfx_ws_off  maintient éteinte la LED RGB WS2812 (copie de im1es_ws_off)
 //    5. im1gfx_core    tout sauf les primitives Gowin (simulable tel quel avec Icarus)
-//    6. im1gfx_top     sommet pour la Tang Nano 20K (rPLL du cœur ; brochage : gfx_ref.cst)
+//    6. im1gfx_top     sommet pour la Tang Nano 20K (2 rPLL, CLKDIV, OSER10, TLVDS_OBUF ; brochage : gfx_ref.cst)
+//  Autres fichiers : gfx/video_gfx.v (im1gfx_vram, im1gfx_video), gfx/tmds_gfx.v (im1gfx_tmds_encoder, copie
+//  GÉNÉRÉE par outils/mk_gfx_copies.py), gfx/sdram_gfx.v (im1gfx_sdram, im1gfx_sdtest), gfx/gfx_top480.v (sommet
+//  480p im1gfx_top480).
 //
-//  Langage : Verilog-2001/2005 écrit à la main. Simulation : iverilog -g2005 -DIM1_SIM.
-//  Synthèse : gfx/build_gfx.tcl (gw_sh en ligne de commande, rapport 16 §13.1).
+//  Langage : Verilog-2001/2005 écrit à la main. Simulation : iverilog -g2005 -DIM1_SIM gfx/gfx_ref.v gfx/video_gfx.v
+//  gfx/tmds_gfx.v gfx/sdram_gfx.v (lancée depuis la racine du dépôt : la police est lue dans font_ref.hex).
+//  Synthèse : gfx/build_gfx.tcl (720p) et gfx/build_gfx480.tcl (480p) (gw_sh en ligne de commande, rapport 16 §13.1).
 // =============================================================================
 `timescale 1ns/1ps
 
@@ -329,10 +347,12 @@ endmodule
 // =============================================================================
 //  Trois domaines d'horloge, traités comme ASYNCHRONES entre eux (gfx_ref.sdc) :
 //    bus_clk  25,2 MHz  esclave du bus, registres GFX_ID/TEST/CNT/ERR, RDY_N
-//    clk_core 74,25 MHz registres de la carte (puis : FIFO de commandes, moteur, SDRAM)
-//    clk_pix  74,25 / 25,2 MHz  chien de garde du bus (puis : balayage, couches, TMDS)
+//    clk_core 74,25 MHz registres de la carte, SDRAM (puis : FIFO de commandes, moteur)
+//    clk_pix  74,25 / 25,2 MHz  chien de garde du bus, balayage, mire, texte, TMDS (puis : couches)
 //  Passages : bus → cœur par la FIFO asynchrone {lecture?, adresse, donnée} ; réponse d'une lecture cœur → bus par
-//  un registre de 16 bits + poignée de main à bascule (toggle) ; bus → pixel : bit d'un compteur libre, 2 bascules.
+//  un registre de 16 bits + poignée de main à bascule (toggle) ; bus → pixel : bit d'un compteur libre, 2 bascules ;
+//  cœur → pixel : VRAM miroir (BSRAM à 2 horloges) et photo des registres d'affichage au début du blanking vertical
+//  (poignée de main à bascule dans les deux sens) ; pixel → cœur : GFX_STAT[6] (2 bascules).
 //
 //  Ports : exactement ceux du rapport 16 §12.2, PLUS pll_vid_lock et pll_core_lock (LEDs 1 et 2 du §8.5 : le cœur
 //  ne peut pas deviner l'état des PLL, qui sont dans le sommet). Un banc qui ne les relie pas lit « x » sur ces 2 LEDs.
@@ -343,10 +363,10 @@ endmodule
 module im1gfx_core #(
     parameter VIDEO_720P     = 1,                 // 1 : 1280×720 ; 0 : 640×480 (GFX_STAT[5], DISP_H au reset)
     parameter SIM_PETIT      = 0,                 // bancs : balayage réduit (étape 2)
-    parameter CORE_HZ        = 74_250_000,        // fréquence de clk_core (LED 0, LED 5 ; puis délais SDRAM)
+    parameter CORE_HZ        = 74_250_000,        // fréquence de clk_core (LED 0, LED 5, délais de la SDRAM)
     parameter FONT_HEX       = "font_ref.hex",    // police 8×16 (étape 2)
-    parameter SDCAL_INIT     = 3'b100,            // GFX_SDCAL au reset : [2] front de capture, [1:0] rd_extra (étape 3)
-    parameter SELFTEST_WORDS = 2_097_152          // mots de 32 bits de l'auto-test SDRAM (étape 3)
+    parameter SDCAL_INIT     = 3'b100,            // GFX_SDCAL au reset local : [2] front de capture, [1:0] rd_extra
+    parameter SELFTEST_WORDS = 2_097_152          // mots de 32 bits de l'auto-test SDRAM (toute la puce)
 ) (
     // ---- bus (broches, domaine bus_clk) ----
     input  wire        bus_clk,
@@ -400,7 +420,7 @@ module im1gfx_core #(
     wire bus_ok = bus_rst_n & rst_loc_n;
     wire rst_b_n;                         // domaine du bus, reset du bus
     wire rst_c_n;                         // domaine du cœur, reset du bus (registres, FIFO, moteur)
-    wire rst_cl_n;                        // domaine du cœur, reset LOCAL (contrôleur SDRAM et auto-test : étape 3)
+    wire rst_cl_n;                        // domaine du cœur, reset LOCAL (contrôleur SDRAM et auto-test, palette)
     wire rst_p_n;                         // domaine pixel, reset du bus (registres d'affichage : étape 2)
     wire rst_pl_n;                        // domaine pixel, reset LOCAL (balayage, TMDS, mire, chien de garde)
     im1gfx_rsync u_rs_b  (.clk(bus_clk),  .arst_n(bus_ok),    .rst_n(rst_b_n));
@@ -513,11 +533,12 @@ module im1gfx_core #(
     wire        cf_empty;
     wire [32:0] cf_q;
     //  c_take = 1 : le cœur prend l'entrée en tête. Règle (rapport 16 §5.2, §10.1) : le cœur ne doit JAMAIS bloquer ce
-    //  consommateur plus de quelques cycles, pour que la FIFO asynchrone ne se remplisse pas et que l'ACK ne soit pas
-    //  retenu. Étape 5 : un mot écrit dans GFX_CMD quand la FIFO de commandes est pleine est JETÉ (GFX_LOST + 1,
-    //  GFX_STAT[10] = 1), pas retenu. Seule exception prévue : une lecture de la fenêtre 0xE000 (étape 3), qui attend la
-    //  SDRAM un temps borné (≈ 1 000 cycles de clk_core, sous le délai de 768 cycles de bus de l'esclave).
-    wire        c_take = 1'b1;
+    //  consommateur longtemps, pour que la FIFO asynchrone ne se remplisse pas et que l'ACK ne soit pas retenu.
+    //  Étape 5 : un mot écrit dans GFX_CMD quand la FIFO de commandes est pleine est JETÉ (GFX_LOST + 1,
+    //  GFX_STAT[10] = 1), pas retenu. Seule exception : un accès à la fenêtre 0xE000 (5.7), qui attend la SDRAM un
+    //  temps borné (≤ ≈ 550 cycles de clk_core ≈ 190 cycles de bus, sous le délai de 768 cycles de bus de l'esclave) ;
+    //  les entrées suivantes attendent dans la FIFO (16 places), dans l'ordre.
+    wire        c_take;
     wire        cf_pop = ~cf_empty & c_take;
     im1gfx_afifo #(.W(33), .AW(4)) u_afifo (
         .wclk(bus_clk),  .wrst_n(rst_b_n), .wr_en(bf_push), .wdata(bf_d), .full(bf_full),
@@ -541,11 +562,10 @@ module im1gfx_core #(
     wire z_vid  = (c_a[15:3] == 13'h1E02);                          // 0xF010-0xF017  registres vidéo (étape 2)
     wire z_bank = (c_a[15:1] == 15'h7830);                          // 0xF060-0xF061  BANK0, BANK1 (étape 8)
     wire z_reg  = (c_a[15:5] == 11'h785);                           // 0xF0A0-0xF0BF  registres de la carte
-    // Impulsions d'écriture préparées pour les étapes suivantes (rien ne les utilise encore : la synthèse les retire)
+    // Impulsions d'écriture (w_attr, w_fen, w_bank, w_cmd : étapes suivantes, la synthèse les retire)
     wire w_vram = c_wr & z_vram;
     wire w_attr = c_wr & z_attr;
     wire w_fen  = c_wr & z_fen;
-    wire w_gwin = c_wr & z_gwin;
     wire w_vid  = c_wr & z_vid;
     wire w_bank = c_wr & z_bank;
     wire w_cmd  = c_wr & z_reg & (c_a[4:0] == 5'h03);               // GFX_CMD (étape 5)
@@ -558,7 +578,7 @@ module im1gfx_core #(
     reg  [15:0] disp_w;                   // DISP_W
     reg  [15:0] disp_h;                   // DISP_H
     reg  [2:0]  sdcal;                    // GFX_SDCAL [2:0] (reset LOCAL : un réglage trouvé survit au reset du système)
-    reg         sdcal_go;                 // impulsion : relancer l'auto-test (étape 3)
+    reg         sdcal_go;                 // impulsion : relancer l'auto-test
     reg  [6:0]  leds_reg;                 // GFX_LEDS [6:0]
     reg  [15:0] cerr_cnt;                 // GFX_CERR : commandes inconnues sautées (étape 5), remis à 0 à la lecture
     reg  [15:0] lost_cnt;                 // GFX_LOST : mots de commande perdus, FIFO pleine (étape 5), remis à 0 à la lecture
@@ -568,8 +588,42 @@ module im1gfx_core #(
     wire        rd_cerr = c_re & z_reg & (c_a[4:0] == 5'h12);       // lecture de GFX_CERR (0xF0B2)
     wire        rd_lost = c_re & z_reg & (c_a[4:0] == 5'h13);       // lecture de GFX_LOST (0xF0B3)
 
-    // GFX_STAT : [0] carte prête, [5] 720p, [10] mot de commande perdu ; [1]-[4], [6]-[9] : étapes 2 à 8
-    wire [15:0] gfx_stat = {5'd0, lost_flag, 4'd0, V720, 4'd0, 1'b1};
+    // ---- registres vidéo hérités (miroir de 0xF010-0xF017, rapport 16 §6.1 ; mêmes bits que la carte CPU) ----
+    //  Le CPU les lit chez lui (§5.4) : ici ils ne sont qu'écrits (lecture 0x0000). Valeurs au reset du bus = celles
+    //  de la carte CPU (im1_ref.v:2531-2534). 0xF014 (VID_FRAME) est en lecture seule sur la carte CPU : ignoré.
+    reg  [11:0] cursor_pos;               // 0xF010 CURSOR_POS
+    reg  [1:0]  cursor_ctrl;              // 0xF011 CURSOR_CTRL : [0] visible, [1] clignotant
+    reg  [3:0]  vid_mode;                 // 0xF012 VID_MODE : [0] graphique, [1] couleur par case, [2] image 4 bits, [3] palette
+    reg  [7:0]  vid_colors;               // 0xF013 VID_COLORS {fond, encre} (modes graphiques : étape 8)
+    reg         fb_show;                  // 0xF015 FB_SHOW [0] (étape 8)
+    reg  [3:0]  pal_wa;                   // 0xF016 PAL_ADDR ; une écriture de PAL_DATA (0xF017) écrit l'entrée puis + 1
+    reg  [191:0] pal;                     // palette programmable : entrée i = bits [12i+11 : 12i], {R, V, B}
+    // Comme sur la carte CPU, la palette n'est PAS remise à zéro par le reset du système : elle vaut la palette CGA à
+    // la mise sous tension (ici : au reset LOCAL) et garde ensuite ce que le programme y a écrit.
+    localparam [191:0] PAL_CGA = {12'hFFF, 12'hFF5, 12'hF5F, 12'hF55, 12'h5FF, 12'h5F5, 12'h55F, 12'h555,
+                                  12'hAAA, 12'hA50, 12'hA0A, 12'hA00, 12'h0AA, 12'h0A0, 12'h00A, 12'h000};
+    wire        pal_we = w_vid & (c_a[2:0] == 3'd7);
+
+    // ---- photo des registres d'affichage pour le balayage (§4.2) et compteur d'images ----
+    //  Au début de chaque blanking vertical, le balayage change vb_tgl ; le cœur le voit (2 bascules), prend une photo
+    //  de tous les registres d'affichage (cp_snap), compte l'image (GFX_VFRAME) puis change cp_tgl au cycle suivant :
+    //  la photo est stable quand le balayage voit cp_tgl changer, et elle ne bouge plus avant le blanking suivant.
+    //  Disposition (CP_W = 222 bits, même ordre que dans im1gfx_video) :
+    //    {GFX_DISP[3:0], CURSOR_POS[11:0], CURSOR_CTRL[1:0], VID_MODE[3:0], VID_COLORS[7:0], palette[191:0]}
+    wire         vb_tgl;                  // domaine pixel : change au début du blanking vertical
+    wire         vblank_p;                // domaine pixel : 1 = blanking vertical
+    reg  [2:0]   vb_s;                    // vb_tgl recopié (2 bascules) + valeur précédente
+    reg  [1:0]   vbl_s;                   // vblank_p recopié (GFX_STAT[6])
+    reg          cp_go, cp_tgl;
+    reg  [221:0] cp_snap;                 // photo (pas de reset : elle n'est lue qu'après un changement de cp_tgl)
+    reg  [15:0]  vframe;                  // GFX_VFRAME : + 1 au début de chaque blanking vertical
+    wire         vb_new = vb_s[2] ^ vb_s[1];
+
+    // GFX_STAT : [0] carte prête, [4] SDRAM prête, [5] 720p, [6] blanking vertical, [8] auto-test fini, [9] erreur
+    // d'auto-test, [10] mot de commande perdu ; [1]-[3], [7] : étapes 5 à 8
+    wire        st_fini, st_err;          // auto-test (5.7, reset LOCAL)
+    wire        st_ok = st_fini & ~st_err;
+    wire [15:0] gfx_stat = {5'd0, lost_flag, st_err, st_fini, 1'b0, vbl_s[1], V720, st_ok, 3'd0, 1'b1};
 
     // ---- lecture (combinatoire, prise dans c_resp_data au front suivant) ----
     reg  [15:0] c_rdata;
@@ -578,6 +632,7 @@ module im1gfx_core #(
         if (z_reg)
             case (c_a[4:0])
                 5'h01: c_rdata = gfx_stat;                  // GFX_STAT
+                5'h04: c_rdata = vframe;                    // GFX_VFRAME
                 5'h08: c_rdata = {6'd0, gwin_bank};         // GWIN_BANK
                 5'h09: c_rdata = {12'd0, gfx_disp};         // GFX_DISP
                 5'h0A: c_rdata = {10'd0, disp_base_h};      // DISP_BASE_H
@@ -588,11 +643,14 @@ module im1gfx_core #(
                 5'h0F: c_rdata = {9'd0, leds_reg};          // GFX_LEDS
                 5'h12: c_rdata = cerr_cnt;                  // GFX_CERR
                 5'h13: c_rdata = lost_cnt;                  // GFX_LOST
-                default: c_rdata = 16'h0000;                // GFX_FREE, GFX_VFRAME, GFX_REJ, GFX_PIX, réservés : étapes suivantes
+                default: c_rdata = 16'h0000;                // GFX_FREE, GFX_REJ, GFX_PIX, réservés : étapes suivantes
             endcase
     end
 
     // ---- réponse d'une lecture : donnée d'abord, toggle au cycle suivant (la donnée est stable avant le toggle) ----
+    //  Lecture de la fenêtre 0xE000 : la réponse part quand le mot arrive de la SDRAM (win_rv, 5.7).
+    wire        win_rv;                   // mot lu par la fenêtre (impulsion)
+    wire [15:0] win_q;                    // sa moitié de 16 bits
     reg  [15:0] resp_data_r;
     reg         resp_go, resp_tgl_r;
     assign c_resp_data = resp_data_r;
@@ -605,13 +663,17 @@ module im1gfx_core #(
             gwin_bank <= 10'd0; gfx_disp <= 4'd0; disp_base_h <= 6'd0; disp_base_l <= 16'd0;
             disp_w <= 16'd640; disp_h <= DISP_H0; leds_reg <= 7'd0;
             cerr_cnt <= 16'd0; lost_cnt <= 16'd0; lost_flag <= 1'b0;
+            cursor_pos <= 12'd0; cursor_ctrl <= 2'b00; vid_mode <= 4'd0; vid_colors <= 8'h0F; fb_show <= 1'b0;
+            pal_wa <= 4'd0;
+            vb_s <= 3'b000; vbl_s <= 2'b00; cp_go <= 1'b0; cp_tgl <= 1'b0; vframe <= 16'd0;
         end else begin
             // prise de l'entrée en tête de la FIFO
             c_v <= cf_pop;
             if (cf_pop) {c_rd, c_a, c_d} <= cf_q;
-            // lecture : réponse
-            resp_go <= c_re;
-            if (c_re) resp_data_r <= c_rdata;
+            // lecture : réponse (tout de suite, sauf la fenêtre : quand la SDRAM a répondu)
+            resp_go <= (c_re & ~z_gwin) | win_rv;
+            if (c_re & ~z_gwin) resp_data_r <= c_rdata;
+            else if (win_rv)    resp_data_r <= win_q;
             if (resp_go) resp_tgl_r <= ~resp_tgl_r;
             // compteurs remis à 0 par leur lecture (la valeur d'AVANT est rendue : c_rdata est pris au même front)
             if (rd_cerr) cerr_cnt <= {15'd0, cmd_unknown};
@@ -630,10 +692,40 @@ module im1gfx_core #(
                     5'h0F: leds_reg    <= c_d[6:0];
                     default: ;                              // GFX_CMD (étape 5), GFX_SDCAL (plus bas), lecture seule
                 endcase
+            // écriture des registres vidéo hérités (miroir)
+            if (w_vid)
+                case (c_a[2:0])
+                    3'd0: cursor_pos  <= c_d[11:0];
+                    3'd1: cursor_ctrl <= c_d[1:0];
+                    3'd2: vid_mode    <= c_d[3:0];
+                    3'd3: vid_colors  <= c_d[7:0];
+                    3'd5: fb_show     <= c_d[0];
+                    3'd6: pal_wa      <= c_d[3:0];
+                    3'd7: pal_wa      <= pal_wa + 4'd1;     // l'entrée est écrite plus bas (pal_we)
+                    default: ;                              // 0xF014 VID_FRAME : lecture seule sur la carte CPU
+                endcase
+            // blanking vertical : compteur d'images, puis signal « photo prête » au cycle suivant
+            vb_s  <= {vb_s[1:0], vb_tgl};
+            vbl_s <= {vbl_s[0], vblank_p};
+            cp_go <= vb_new;
+            if (vb_new) vframe <= vframe + 16'd1;
+            if (cp_go)  cp_tgl <= ~cp_tgl;
         end
     end
 
-    // ---- GFX_SDCAL : reset LOCAL seulement (§6.2) ; écrire [15] = 1 relancera l'auto-test (étape 3) ----
+    // ---- photo des registres d'affichage (pas de reset) ----
+    always @(posedge clk_core)
+        if (vb_new) cp_snap <= {gfx_disp, cursor_pos, cursor_ctrl, vid_mode, vid_colors, pal};
+
+    // ---- palette : reset LOCAL (palette CGA), comme la palette de la carte CPU qui n'a pas de reset ----
+    integer pi;
+    always @(posedge clk_core or negedge rst_cl_n)
+        if (!rst_cl_n) pal <= PAL_CGA;
+        else
+            for (pi = 0; pi < 16; pi = pi + 1)
+                if (pal_we && pal_wa == pi) pal[pi*12 +: 12] <= c_d[11:0];
+
+    // ---- GFX_SDCAL : reset LOCAL seulement (§6.2) ; écrire [15] = 1 relance l'auto-test (sdcal_go, 5.7) ----
     always @(posedge clk_core or negedge rst_cl_n)
         if (!rst_cl_n) begin sdcal <= SDCAL0; sdcal_go <= 1'b0; end
         else begin
@@ -657,32 +749,105 @@ module im1gfx_core #(
             else if (!wd_cnt[12])   wd_cnt <= wd_cnt + 13'd1;
         end
     wire bus_mort = wd_cnt[12];           // domaine pixel : bus_clk ne bat plus
-    wire mire_on  = bus_mort | ~rst_p_n;  // étape 2 : la mire est affichée (bus en reset ou bus_clk arrêtée, §8.3)
+    wire mire_on  = bus_mort | ~rst_p_n;  // la mire est affichée : bus en reset ou bus_clk arrêtée (§4.3, §8.3)
 
     // =========================================================================
-    // 5.6 Vidéo (étape 2) et SDRAM (étape 3) : au repos
+    // 5.6 Vidéo (étape 2) : VRAM miroir + balayage (gfx/video_gfx.v)
     // =========================================================================
-    assign tmds_r  = 10'd0;
-    assign tmds_g  = 10'd0;
-    assign tmds_b  = 10'd0;
-    assign dbg_rgb = 24'd0;
-    assign dbg_de  = 1'b0;
-    assign dbg_hs  = 1'b0;
-    assign dbg_vs  = 1'b0;
-    // SDRAM : commande « INHIBIT » (CS_N = 1), CKE = 1, DQM = 1111 (sorties de la puce coupées), DQ en entrée
-    assign sd_cke   = 1'b1;
-    assign sd_cs_n  = 1'b1;
-    assign sd_ras_n = 1'b1;
-    assign sd_cas_n = 1'b1;
-    assign sd_we_n  = 1'b1;
-    assign sd_addr  = 11'd0;
-    assign sd_ba    = 2'd0;
-    assign sd_dqm   = 4'hF;
-    assign sd_dq_o  = 32'd0;
-    assign sd_dq_oe = 1'b0;
+    //  VRAM miroir : écrite par le cœur (0x8000-0x8BFF → mots 0 … 3 071), lue par le balayage.
+    wire [11:0] vid_vram_addr;
+    wire [15:0] vid_vram_q;
+    im1gfx_vram u_vram (
+        .wclk(clk_core), .we(w_vram), .waddr(c_a[11:0]), .wdata(c_d),
+        .rclk(clk_pix),  .raddr(vid_vram_addr), .q(vid_vram_q)
+    );
+    //  Balayage, mire, texte, TMDS : reset LOCAL (rst_pl_n) ; registres d'affichage : reset du bus (rst_p_n).
+    im1gfx_video #(.VIDEO_720P(VIDEO_720P), .SIM_PETIT(SIM_PETIT), .FONT_HEX(FONT_HEX)) u_video (
+        .clk(clk_pix), .rst_n(rst_pl_n), .rst_bus_n(rst_p_n), .mire_force(mire_on),
+        .cp_data(cp_snap), .cp_tgl(cp_tgl), .vb_tgl(vb_tgl), .vblank(vblank_p),
+        .vram_addr(vid_vram_addr), .vram_q(vid_vram_q),
+        .tmds_r(tmds_r), .tmds_g(tmds_g), .tmds_b(tmds_b),
+        .dbg_rgb(dbg_rgb), .dbg_de(dbg_de), .dbg_hs(dbg_hs), .dbg_vs(dbg_vs)
+    );
 
     // =========================================================================
-    // 5.7 LEDs (§8.5)
+    // 5.7 SDRAM (étape 3, §9) : contrôleur en rafales, fenêtre 0xE000, auto-test (gfx/sdram_gfx.v)
+    // =========================================================================
+    //  Reset LOCAL (rst_cl_n) : un reset du système ne vide pas la SDRAM, le rafraîchissement continue, le résultat de
+    //  l'auto-test et GFX_SDCAL restent. Clients, par priorité : 0 balayage (étape 4), 1 fenêtre du CPU, 2 moteur
+    //  (étape 5), 3 auto-test. Interface des clients : en-tête de gfx/sdram_gfx.v.
+    wire        sd_init;
+    wire [3:0]  sd_ack, sd_wreq, sd_rv;
+    wire [31:0] sd_rdata;
+
+    // ---- client 0 : balayage (étape 4 : lecture d'une ligne d'image) — pas encore branché ----
+    wire        bal_req = 1'b0;
+    wire [20:0] bal_addr = 21'd0;
+    wire [8:0]  bal_len = 9'd1;
+    // ---- client 2 : moteur (étape 5) — pas encore branché ----
+    wire        mot_req = 1'b0, mot_we = 1'b0;
+    wire [20:0] mot_addr = 21'd0;
+    wire [8:0]  mot_len = 9'd1;
+    wire [31:0] mot_wdata = 32'd0;
+    wire [1:0]  mot_wmask = 2'b00;
+
+    // ---- client 1 : fenêtre 0xE000-0xEFFF (reset du bus) ----
+    //  Mot de 16 bits A16 = {GWIN_BANK, A[11:0]} → mot de 32 bits A16 >> 1 = {GWIN_BANK, A[11:1]}, moitié A[0]
+    //  (0 = bits 15-0). Un accès à la fois : pendant qu'il attend la SDRAM, le cœur ne prend plus rien dans la FIFO
+    //  asynchrone (c_take = 0), donc les accès restent dans l'ordre (une lecture voit les écritures d'avant).
+    //  Écriture : la donnée est recopiée dans les deux moitiés, le masque garde l'autre moitié (DQM).
+    reg         win_req, win_we, win_busy, win_h;
+    reg  [20:0] win_a;
+    reg  [15:0] win_d;
+    reg  [1:0]  win_m;                    // 1 = moitié NON écrite
+    assign c_take = ~win_busy & ~(c_v & z_gwin);
+    assign win_rv = win_busy & ~win_we & sd_rv[1];
+    assign win_q  = win_h ? sd_rdata[31:16] : sd_rdata[15:0];
+    always @(posedge clk_core or negedge rst_c_n)
+        if (!rst_c_n) begin
+            win_req <= 1'b0; win_we <= 1'b0; win_busy <= 1'b0; win_h <= 1'b0;
+            win_a <= 21'd0; win_d <= 16'd0; win_m <= 2'b11;
+        end else begin
+            if (c_v && z_gwin) begin
+                win_req <= 1'b1; win_busy <= 1'b1; win_we <= ~c_rd;
+                win_a <= {gwin_bank, c_a[11:1]}; win_h <= c_a[0];
+                win_d <= c_d; win_m <= c_a[0] ? 2'b01 : 2'b10;
+            end
+            if (sd_ack[1]) win_req <= 1'b0;
+            // fini : écriture → son mot est demandé (le contrôleur le prend au cycle suivant, win_d ne change pas
+            // avant) ; lecture → le mot est arrivé (réponse partie par win_rv)
+            if (win_busy && (win_we ? sd_wreq[1] : sd_rv[1])) win_busy <= 1'b0;
+        end
+
+    // ---- client 3 : auto-test (reset LOCAL ; relancé par GFX_SDCAL[15]) ----
+    wire        st_req, st_we;
+    wire [20:0] st_addr;
+    wire [8:0]  st_len;
+    wire [31:0] st_wdata;
+    im1gfx_sdtest #(.WORDS(SELFTEST_WORDS)) u_sdtest (
+        .clk(clk_core), .rst_n(rst_cl_n), .sd_pret(sd_init), .go(sdcal_go),
+        .req(st_req), .we(st_we), .addr(st_addr), .len(st_len),
+        .ack(sd_ack[3]), .wreq(sd_wreq[3]), .wdata(st_wdata), .rvalid(sd_rv[3]), .rdata(sd_rdata),
+        .fini(st_fini), .erreur(st_err)
+    );
+
+    // ---- contrôleur ----
+    im1gfx_sdram #(.CLK_HZ(CORE_HZ)) u_sdram (
+        .clk(clk_core), .rst_n(rst_cl_n), .cal(sdcal), .init_done(sd_init),
+        .c_req  ({st_req,   mot_req,   win_req,         bal_req}),
+        .c_we   ({st_we,    mot_we,    win_we,          1'b0}),
+        .c_addr ({st_addr,  mot_addr,  win_a,           bal_addr}),
+        .c_len  ({st_len,   mot_len,   9'd1,            bal_len}),
+        .c_ack(sd_ack), .c_wreq(sd_wreq),
+        .c_wdata({st_wdata, mot_wdata, {win_d, win_d},  32'd0}),
+        .c_wmask({2'b00,    mot_wmask, win_m,           2'b00}),
+        .c_rvalid(sd_rv), .c_rdata(sd_rdata),
+        .sd_cke(sd_cke), .sd_cs_n(sd_cs_n), .sd_ras_n(sd_ras_n), .sd_cas_n(sd_cas_n), .sd_we_n(sd_we_n),
+        .sd_addr(sd_addr), .sd_ba(sd_ba), .sd_dqm(sd_dqm), .sd_dq_i(sd_dq_i), .sd_dq_o(sd_dq_o), .sd_dq_oe(sd_dq_oe)
+    );
+
+    // =========================================================================
+    // 5.8 LEDs (§8.5)
     // =========================================================================
     // LED 0 : ≈ 1 Hz sur clk_core (pas de reset : elle clignote même pendant un reset)
     localparam integer HB_DIV = CORE_HZ / 2;
@@ -705,8 +870,7 @@ module im1gfx_core #(
         end
     // LED 4 : bus actif = bus_clk bat (chien de garde) ET RST_N = 1
     wire bus_actif = ~bus_mort & bus_rst_n;
-    wire sd_ok     = 1'b0;                // LED 3 : auto-test SDRAM réussi (étape 3)
-    wire [5:0] etat = {act_cnt != 24'd0, bus_actif, sd_ok, pll_core_lock, pll_vid_lock, hb};
+    wire [5:0] etat = {act_cnt != 24'd0, bus_actif, st_ok, pll_core_lock, pll_vid_lock, hb};   // LED 3 : auto-test réussi
     // GFX_LEDS[6] = 1 : prise de main par le programme
     assign leds = leds_reg[6] ? leds_reg[5:0] : etat;
 endmodule
@@ -715,17 +879,36 @@ endmodule
 // =============================================================================
 // 6. Sommet pour la Tang Nano 20K de la carte graphique (brochage : gfx_ref.cst)
 // =============================================================================
-//  Horloges (rapport 16 §4.2) :
+//  Horloges (rapport 16 §4.2) ; f_out = 27 × (FBDIV_SEL+1) / (IDIV_SEL+1), VCO = f_out × ODIV_SEL :
+//    27 MHz → rPLL n°1 → clk_ser : 720p 27 × 55 / 4 = 371,25 MHz (IDIV_SEL = 3, FBDIV_SEL = 54, ODIV_SEL = 2 :
+//             PFD 6,75 MHz, VCO 742,5 MHz) ; 480p 27 × 14 / 3 = 126 MHz (IDIV_SEL = 2, FBDIV_SEL = 13, ODIV_SEL = 8 :
+//             PFD 9 MHz, VCO 1 008 MHz) → CLKDIV ÷5 → clk_pix 74,25 / 25,2 MHz
 //    27 MHz → rPLL n°2 → clk_core 74,25 MHz : 27 × 11 / 4 (IDIV_SEL = 3, FBDIV_SEL = 10, ODIV_SEL = 8 :
-//             PFD 6,75 MHz, VCO 594 MHz) ; f_out = 27 × (FBDIV_SEL+1) / (IDIV_SEL+1) ; VCO = f_out × ODIV_SEL
-//    ÉTAPE 1 : la rPLL vidéo (n°1) et le CLKDIV ne sont pas encore là : clk_pix = clk27 provisoirement, et les
-//    sorties TMDS ne sont pas câblées (étape 2).
+//             PFD 6,75 MHz, VCO 594 MHz) ; repli CORE_HZ = 54 000 000 : 27 × 2 (IDIV_SEL = 0, FBDIV_SEL = 1,
+//             ODIV_SEL = 16 : PFD 27 MHz, VCO 864 MHz). Toute autre valeur de CORE_HZ est refusée (voir plus bas).
+//  Sortie HDMI : 4 OSER10 (10 bits par cycle de clk_pix, sur les DEUX fronts de clk_ser) + 4 TLVDS_OBUF, comme la
+//  carte CPU (im1_ref.v, im1r_top). Le canal d'horloge envoie 1111100000 à chaque pixel.
 //  Reset local : PLL verrouillées ET S1 de CETTE carte relâché (S1 actif à l'état haut, broche 88).
-//  S1 remet aussi la PLL à 0 (entrée RESET, §4.3) ; le verrouillage, lui, ne la remet pas à 0 (sinon elle ne
-//  pourrait jamais se verrouiller).
-//  La puce SDRAM reçoit ~clk_core (décision D7 du rapport 08).
+//  S1 remet aussi les PLL à 0 (entrée RESET, §4.3) ; le verrouillage, lui, ne les remet pas à 0 (sinon elles ne
+//  pourraient jamais se verrouiller).
+//  La puce SDRAM reçoit ~clk_core (décision D7 du rapport 08) ; ses broches sont les noms RÉSERVÉS O_sdram_* /
+//  IO_sdram_dq de Gowin (rapport 08 §3.1 : aucune ligne dans le .cst, mêmes noms que im1r_top).
+//  Gowin ne sait pas changer un paramètre du sommet : le bitstream 480p utilise le sommet im1gfx_top480
+//  (gfx/gfx_top480.v), qui contient ce module avec VIDEO_720P = 0.
 module im1gfx_top #(
-    parameter VIDEO_720P = 1              // 1 : 1280×720 ; 0 : 640×480 (deux bitstreams)
+    parameter VIDEO_720P = 1,             // 1 : 1280×720 ; 0 : 640×480 (deux bitstreams)
+    parameter CORE_HZ    = 74_250_000,    // clk_core : 74 250 000 ou 54 000 000 (repli, rapport 16 §4.2)
+    parameter SELFTEST_WORDS = 2_097_152, // auto-test : toute la SDRAM (les bancs du sommet en mettent moins)
+    // Réglage de capture des lectures au reset local (GFX_SDCAL) : front descendant, rd_extra = 0 (rapport 16 §9). À régler
+    // sur la carte avec l'auto-test (GFX_SDCAL[15], exemples/gfx_sdram.asm) puis recopier ici [À VÉRIFIER].
+    parameter SDCAL_INIT     = 3'b100,
+    // Police 8×16. Gowin cherche le fichier d'un $readmemh à partir du DOSSIER DU SOURCE qui le contient
+    // (gfx/video_gfx.v ; vérifié avec gw_sh 1.9.11.03), Icarus à partir du dossier où on le lance (racine du dépôt).
+`ifdef IM1_SIM
+    parameter FONT_HEX   = "font_ref.hex"
+`else
+    parameter FONT_HEX   = "../font_ref.hex"
+`endif
 ) (
     input  wire        clk27,             // quartz 27 MHz de CETTE carte (broche 4)
     input  wire        s1,                // bouton S1 = reset local (actif à l'état haut, broche 88)
@@ -739,7 +922,7 @@ module im1gfx_top #(
     input  wire        bus_req,           // broche 80 (← REQ_GFX = 72 de la carte CPU)
     output wire        bus_ack,           // broche 86 (→ ACK_GFX = 71 de la carte CPU)
     output wire        bus_rdy_n,         // broche 48 (→ RDY_N_GFX = 41 de la carte CPU)
-    // ---- HDMI (étape 2 : non câblées à l'étape 1) ----
+    // ---- HDMI (broches 33-40 : 4 paires différentielles) ----
     output wire        tmds_clk_p, tmds_clk_n,
     output wire [2:0]  tmds_d_p, tmds_d_n,
     // ---- SDRAM intégrée à la puce : noms RÉSERVÉS par Gowin (ni .cst ni renommage), rapport 08 §3.1 ----
@@ -754,7 +937,15 @@ module im1gfx_top #(
     output wire [3:0]  O_sdram_dqm,
     inout  wire [31:0] IO_sdram_dq
 );
-    // ---------------- rPLL n°2 : clk_core 74,25 MHz ----------------
+    // ---------------- rPLL n°2 : clk_core 74,25 MHz (repli 54 MHz) ----------------
+    localparam integer PC_IDIV  = (CORE_HZ == 54_000_000) ? 0  : 3;
+    localparam integer PC_FBDIV = (CORE_HZ == 54_000_000) ? 1  : 10;
+    localparam integer PC_ODIV  = (CORE_HZ == 54_000_000) ? 16 : 8;
+    // Une autre valeur de CORE_HZ garderait les réglages de 74,25 MHz : les délais SDRAM seraient faux.
+`ifdef IM1_SIM
+    initial if (CORE_HZ != 74_250_000 && CORE_HZ != 54_000_000)
+        $display("ERREUR im1gfx_top : CORE_HZ = %0d n'est pas prévu (74 250 000 ou 54 000 000)", CORE_HZ);
+`endif
     wire clk_core, lock_core;
     rPLL pll_core (
         .CLKOUT(clk_core), .LOCK(lock_core), .CLKOUTP(), .CLKOUTD(), .CLKOUTD3(),
@@ -763,11 +954,11 @@ module im1gfx_top #(
     );
     defparam pll_core.FCLKIN = "27";
     defparam pll_core.DYN_IDIV_SEL = "false";
-    defparam pll_core.IDIV_SEL = 3;       // ÷4 : 27/4 = 6,75 MHz (PFD)
+    defparam pll_core.IDIV_SEL = PC_IDIV;   // 74,25 : ÷4 → PFD 6,75 MHz ; 54 : ÷1 → PFD 27 MHz
     defparam pll_core.DYN_FBDIV_SEL = "false";
-    defparam pll_core.FBDIV_SEL = 10;     // ×11 : 74,25 MHz en sortie
+    defparam pll_core.FBDIV_SEL = PC_FBDIV; // 74,25 : ×11 ; 54 : ×2
     defparam pll_core.DYN_ODIV_SEL = "false";
-    defparam pll_core.ODIV_SEL = 8;       // VCO = 74,25 × 8 = 594 MHz
+    defparam pll_core.ODIV_SEL = PC_ODIV;   // VCO = 74,25 × 8 = 594 MHz ; 54 × 16 = 864 MHz
     defparam pll_core.PSDA_SEL = "0000";
     defparam pll_core.DYN_DA_EN = "true";
     defparam pll_core.DUTYDA_SEL = "1000";
@@ -784,10 +975,44 @@ module im1gfx_top #(
     defparam pll_core.CLKOUTD3_SRC = "CLKOUT";
     defparam pll_core.DEVICE = "GW2AR-18C";
 
-    // ---------------- vidéo : PROVISOIRE (étape 1) ----------------
-    // Étape 2 : rPLL n°1 (371,25 / 126 MHz) + CLKDIV ÷5 → clk_pix ; lock_vid = son LOCK.
-    wire clk_pix  = clk27;
-    wire lock_vid = 1'b1;
+    // ---------------- rPLL n°1 : clk_ser (371,25 MHz en 720p, 126 MHz en 480p) ----------------
+    localparam integer PV_IDIV  = (VIDEO_720P != 0) ? 3  : 2;
+    localparam integer PV_FBDIV = (VIDEO_720P != 0) ? 54 : 13;
+    localparam integer PV_ODIV  = (VIDEO_720P != 0) ? 2  : 8;
+    wire clk_ser, lock_vid;
+    rPLL pll_vid (
+        .CLKOUT(clk_ser), .LOCK(lock_vid), .CLKOUTP(), .CLKOUTD(), .CLKOUTD3(),
+        .RESET(s1), .RESET_P(1'b0), .CLKIN(clk27), .CLKFB(1'b0),
+        .FBDSEL(6'd0), .IDSEL(6'd0), .ODSEL(6'd0), .PSDA(4'd0), .DUTYDA(4'd0), .FDLY(4'd0)
+    );
+    defparam pll_vid.FCLKIN = "27";
+    defparam pll_vid.DYN_IDIV_SEL = "false";
+    defparam pll_vid.IDIV_SEL = PV_IDIV;
+    defparam pll_vid.DYN_FBDIV_SEL = "false";
+    defparam pll_vid.FBDIV_SEL = PV_FBDIV;
+    defparam pll_vid.DYN_ODIV_SEL = "false";
+    defparam pll_vid.ODIV_SEL = PV_ODIV;
+    defparam pll_vid.PSDA_SEL = "0000";
+    defparam pll_vid.DYN_DA_EN = "true";
+    defparam pll_vid.DUTYDA_SEL = "1000";
+    defparam pll_vid.CLKOUT_FT_DIR = 1'b1;
+    defparam pll_vid.CLKOUTP_FT_DIR = 1'b1;
+    defparam pll_vid.CLKOUT_DLY_STEP = 0;
+    defparam pll_vid.CLKOUTP_DLY_STEP = 0;
+    defparam pll_vid.CLKFB_SEL = "internal";
+    defparam pll_vid.CLKOUT_BYPASS = "false";
+    defparam pll_vid.CLKOUTP_BYPASS = "false";
+    defparam pll_vid.CLKOUTD_BYPASS = "false";
+    defparam pll_vid.DYN_SDIV_SEL = 2;
+    defparam pll_vid.CLKOUTD_SRC = "CLKOUT";
+    defparam pll_vid.CLKOUTD3_SRC = "CLKOUT";
+    defparam pll_vid.DEVICE = "GW2AR-18C";
+
+    // ---------------- clk_ser ÷ 5 = clk_pix (74,25 / 25,2 MHz) ----------------
+    wire clk_pix;
+    CLKDIV u_clkdiv (.RESETN(lock_vid), .HCLKIN(clk_ser), .CLKOUT(clk_pix), .CALIB(1'b1));
+    defparam u_clkdiv.DIV_MODE = "5";
+    defparam u_clkdiv.GSREN = "false";
 
     // ---------------- reset local ----------------
     wire rst_loc_n = lock_vid & lock_core & ~s1;
@@ -799,7 +1024,8 @@ module im1gfx_top #(
     wire [9:0]  q_r, q_g, q_b;
     wire [31:0] sdr_dq_i, sdr_dq_o;
     wire        sdr_dq_oe;
-    im1gfx_core #(.VIDEO_720P(VIDEO_720P)) u_core (
+    im1gfx_core #(.VIDEO_720P(VIDEO_720P), .CORE_HZ(CORE_HZ), .FONT_HEX(FONT_HEX),
+                  .SDCAL_INIT(SDCAL_INIT), .SELFTEST_WORDS(SELFTEST_WORDS)) u_core (
         .bus_clk(bus_clk), .bus_rst_n(bus_rst_n), .bus_req(bus_req), .bus_we(bus_we),
         .bus_ad_i(bus_ad), .bus_ad_o(ad_o), .bus_ad_oe(ad_oe), .bus_ack(bus_ack), .bus_rdy_n(bus_rdy_n),
         .clk_core(clk_core), .clk_pix(clk_pix), .rst_loc_n(rst_loc_n),
@@ -819,6 +1045,27 @@ module im1gfx_top #(
     assign IO_sdram_dq = sdr_dq_oe ? sdr_dq_o : 32'bz;
     assign sdr_dq_i    = IO_sdram_dq;
     assign O_sdram_clk = ~clk_core;
+
+    // ---------------- sérialisation TMDS + sorties différentielles (comme im1r_top) ----------------
+    // OSER10 envoie D0 en premier : le TMDS part bit de poids faible en tête. Reset : reset local, relâché sur clk_pix.
+    wire rst_ser_n;
+    im1gfx_rsync u_rs_ser (.clk(clk_pix), .arst_n(rst_loc_n), .rst_n(rst_ser_n));
+    wire [39:0] syms = {10'b1111100000, q_r, q_g, q_b};   // [3] horloge, [2] rouge, [1] vert, [0] bleu
+    wire [3:0]  ser;
+    genvar gi;
+    generate for (gi = 0; gi < 4; gi = gi + 1) begin : g_lane
+        OSER10 #(.GSREN("false"), .LSREN("true")) u_ser (
+            .Q(ser[gi]),
+            .D0(syms[gi*10+0]), .D1(syms[gi*10+1]), .D2(syms[gi*10+2]), .D3(syms[gi*10+3]),
+            .D4(syms[gi*10+4]), .D5(syms[gi*10+5]), .D6(syms[gi*10+6]), .D7(syms[gi*10+7]),
+            .D8(syms[gi*10+8]), .D9(syms[gi*10+9]),
+            .PCLK(clk_pix), .FCLK(clk_ser), .RESET(~rst_ser_n)
+        );
+    end endgenerate
+    TLVDS_OBUF u_obuf_d0  (.I(ser[0]), .O(tmds_d_p[0]), .OB(tmds_d_n[0]));
+    TLVDS_OBUF u_obuf_d1  (.I(ser[1]), .O(tmds_d_p[1]), .OB(tmds_d_n[1]));
+    TLVDS_OBUF u_obuf_d2  (.I(ser[2]), .O(tmds_d_p[2]), .OB(tmds_d_n[2]));
+    TLVDS_OBUF u_obuf_clk (.I(ser[3]), .O(tmds_clk_p),  .OB(tmds_clk_n));
 
 `ifdef IM1_SIM
     // Modèle des tirages internes de gfx_ref.cst : sans carte CPU, CLK, RST_N, WE et REQ lisent 0, AD lit 0xFF

@@ -18,7 +18,7 @@ grun() {
     echo "$out"
     case "$out" in OK*) ;; *) status=1 ;; esac
 }
-GFX="gfx/gfx_ref.v"
+GFX="gfx/gfx_ref.v gfx/video_gfx.v gfx/tmds_gfx.v gfx/sdram_gfx.v"
 ES="es/es_ref.v es/usb_host_es.v es/audio_es.v"
 
 # --- Étape 1 : la liaison (rapport 16 §5, §20) ---
@@ -34,6 +34,31 @@ for tb in tb_glink_sys tb_glink_sys_absent; do
 done
 # tb_top_sansusb : vue de synthèse de la carte CPU (sans hôte USB local ni pll_usb) : moniteur + clavier de la carte E/S
 grun tb_top_sansusb "-DIM1_NO_LOCAL_USB" tb_top_sansusb.v tb_system_ref.v $ES im1_ref.v
+# --- Étape 2 : la vidéo (rapport 16 §4, §8, §21) ---
+# tmds_gfx.v est une copie générée de im1r_tmds_encoder (im1_ref.v) : elle doit être à jour
+printf '%-21s ' mk_gfx_copies
+out=$(python3 outils/mk_gfx_copies.py --check 2>&1 | tail -1); echo "$out"
+case "$out" in OK*) ;; *) status=1 ;; esac
+# tb_gmire(720) : mire (bus en reset, bus_clk arrêtée, GFX_DISP = 2) ; tb_gtexte : texte 480p = carte CPU pixel pour
+# pixel (dbg et TMDS décodé) ; tb_gtexte720 : texte 720p = modèle Python (lancé d'abord, écrit build/verif/*.hex)
+python3 gfx/verif/modele_texte720.py > build/modele_texte720.log 2>&1 || { echo "modele_texte720 ECHEC"; status=1; }
+for tb in tb_gmire tb_gmire720 tb_gtexte tb_gtexte720; do
+    grun $tb "" tb_gvid.v im1_ref.v $GFX
+done
+# émulateur : gfx_texte.asm (mire, noir, texte, retour au texte)
+printf '%-21s ' test_gfx_texte_emu
+out=$(python3 outils/test_gfx_texte_emu.py 2>&1 | tail -1); echo "$out"
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+# --- Étape 3 : la SDRAM de la carte (rapport 16 §9, §22) ---
+# tb_gmodel : le modèle de puce à rafales seul ; tb_gsdram / tb_gsdram54 : pont + cœur + modèle, clk_core 74,25 / 54 MHz
+# (matrice des réglages de capture, resets, fenêtre 0xE000, rafraîchissement, latence, réglages piégés)
+for tb in tb_gmodel tb_gsdram tb_gsdram54; do
+    grun $tb "" tb_gsdram.v gfx/verif/sdram_rafale_model.v im1_ref.v $GFX
+done
+# émulateur : gfx_sdram.asm (carte saine, mauvais réglage de capture, fil DQ collé, ligne d'adresse coupée, carte absente)
+printf '%-21s ' test_gfx_sdram_emu
+out=$(python3 outils/test_gfx_sdram_emu.py 2>&1 | tail -1); echo "$out"
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 # émulateur : gfx_link_test.asm (carte présente, absente, muette, fils collés, paquets mal formés)
 printf '%-21s ' test_gfx_link_emu
 out=$(python3 outils/test_gfx_link_emu.py 2>&1 | tail -1); echo "$out"
