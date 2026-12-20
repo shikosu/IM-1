@@ -18,7 +18,7 @@ grun() {
     echo "$out"
     case "$out" in OK*) ;; *) status=1 ;; esac
 }
-GFX="gfx/gfx_ref.v gfx/video_gfx.v gfx/tmds_gfx.v gfx/sdram_gfx.v gfx/moteur_gfx.v"
+GFX="gfx/gfx_ref.v gfx/video_gfx.v gfx/tmds_gfx.v gfx/sdram_gfx.v gfx/moteur_gfx.v gfx/tri_gfx.v"
 ES="es/es_ref.v es/usb_host_es.v es/audio_es.v"
 
 # --- Étape 1 : la liaison (rapport 16 §5, §20) ---
@@ -87,6 +87,17 @@ case "$out" in OK*) ;; *) status=1 ;; esac
 printf '%-21s ' test_gfx_2d_emu
 out=$(python3 outils/test_gfx_2d_emu.py 2>&1 | tail -1); echo "$out"
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+# --- Étape 6 : TRI_2D, Z séparé, plat et Gouraud, rejets (rapport 16 §11, §25) ---
+# gen_tri.py écrit les listes et la mémoire attendue (build/verif/gtri_*.hex) ; numpy requis
+python3 gfx/verif/gen_tri.py > build/gen_tri.log 2>&1 || { echo "gen_tri ECHEC (voir build/gen_tri.log)"; status=1; }
+for tb in tb_gtri_rej tb_gtri_z tb_gtri_maille tb_gtri tb_gtri720 tb_gtri54; do
+    grun $tb "" tb_gtri.v tb_gvid.v gfx/verif/sdram_rafale_model.v im1_ref.v $GFX
+done
+# émulateur : TRI_2D dans le modèle et dans la carte émulée (rejets, voisins sans trou ni doublon, Z, Gouraud, coût)
+printf '%-21s ' test_gfx_tri_emu
+out=$(python3 outils/test_gfx_tri_emu.py 2>&1 | tail -1); echo "$out"
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+
 # émulateur : gfx_link_test.asm (carte présente, absente, muette, fils collés, paquets mal formés)
 printf '%-21s ' test_gfx_link_emu
 out=$(python3 outils/test_gfx_link_emu.py 2>&1 | tail -1); echo "$out"

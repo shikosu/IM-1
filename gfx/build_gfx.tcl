@@ -12,10 +12,14 @@ add_file $D/video_gfx.v
 add_file $D/tmds_gfx.v
 add_file $D/sdram_gfx.v
 add_file $D/moteur_gfx.v
+add_file $D/tri_gfx.v
 add_file $D/gfx_ref.cst
 add_file $D/gfx_ref.sdc
 set_option -top_module im1gfx_top
 set_option -verilog_std v2001
 set_option -output_base_name gfx_720
+# Étape 6 : placement piloté par le temps (le moteur de triangles a rempli 51 % de la puce : sans cette option le placement par défaut
+# donne +0,3 à +1,0 ns de marge selon les essais, avec elle +2 ns). Option du placeur de gw_sh (-place_option) ; [À VÉRIFIER] son nom dans l'IDE.
+set_option -place_option 1
 set_option -gen_text_timing_rpt 1
 run all

@@ -38,9 +38,9 @@
 //        0xF0AE  GFX_SDCAL  L/É  [1:0] rd_extra, [2] front de capture (0 montant, 1 descendant) ; SDCAL_INIT au reset
 //                                LOCAL ; écrire avec [15] = 1 relance l'auto-test (avec le nouveau réglage)
 //        0xF0AF  GFX_LEDS   L/É  [6] = 1 : les LEDs montrent [5:0] ; 0 : LEDs d'état (§8.5)
+//        0xF0B0  GFX_REJ    L    triangles TRI_2D rejetés (D = 0, ou D < 0 avec élimination des faces arrière), remis à 0 à la lecture (étape 6)
 //        0xF0B2  GFX_CERR   L    commandes inconnues sautées, remis à 0 à la lecture (lu 0 jusqu'à l'étape 5)
 //        0xF0B3  GFX_LOST   L    mots de commande perdus, remis à 0 à la lecture (lu 0 jusqu'à l'étape 5)
-//      0xF0A2 GFX_FREE, 0xF0B0-0xF0B1 (compteurs) : lus 0 tant que leur étape n'est pas faite ;
 //      0xF0A3 GFX_CMD : écriture acceptée et ignorée (étape 5). La carte ne retient JAMAIS l'ACK d'une écriture à
 //      cause de la FIFO de commandes (§5.2, §10.1) ; si une réponse n'est pas prête 768 cycles de bus après la chute de
 //      REQ, l'esclave abandonne et se tait (GFX_ERR + 1).
@@ -588,10 +588,13 @@ module im1gfx_core #(
     reg         sdcal_go;                 // impulsion : relancer l'auto-test
     reg  [6:0]  leds_reg;                 // GFX_LEDS [6:0]
     reg  [15:0] cerr_cnt;                 // GFX_CERR : commandes inconnues sautées (étape 5), remis à 0 à la lecture
+    reg  [15:0] rej_cnt;                  // GFX_REJ : triangles rejetés (étape 6), remis à 0 à la lecture
     reg  [15:0] lost_cnt;                 // GFX_LOST : mots de commande perdus, FIFO pleine (étape 5), remis à 0 à la lecture
     reg         lost_flag;                // GFX_STAT[10] : au moins un mot perdu (collant jusqu'à la lecture de GFX_LOST)
     wire        cmd_unknown;              // impulsion « commande inconnue sautée » (moteur, 5.7b)
     wire        cmd_lost;                 // impulsion « mot de GFX_CMD jeté, FIFO de commandes pleine » (moteur, 5.7b)
+    wire        rd_rej  = c_re & z_reg & (c_a[4:0] == 5'h10);       // lecture de GFX_REJ (0xF0B0)
+    wire        tri_rej;                  // impulsion « triangle rejeté » (TRI_2D, 5.7c)
     wire        rd_pix  = c_re & z_reg & (c_a[4:0] == 5'h11);       // lecture de GFX_PIX (0xF0B1)
     wire        rd_cerr = c_re & z_reg & (c_a[4:0] == 5'h12);       // lecture de GFX_CERR (0xF0B2)
     wire        rd_lost = c_re & z_reg & (c_a[4:0] == 5'h13);       // lecture de GFX_LOST (0xF0B3)
@@ -663,10 +666,11 @@ module im1gfx_core #(
                 5'h0D: c_rdata = disp_h;                    // DISP_H
                 5'h0E: c_rdata = {13'd0, sdcal};            // GFX_SDCAL
                 5'h0F: c_rdata = {9'd0, leds_reg};          // GFX_LEDS
+                5'h10: c_rdata = rej_cnt;                   // GFX_REJ
                 5'h11: c_rdata = mot_pix;                   // GFX_PIX
                 5'h12: c_rdata = cerr_cnt;                  // GFX_CERR
                 5'h13: c_rdata = lost_cnt;                  // GFX_LOST
-                default: c_rdata = 16'h0000;                // GFX_REJ (étape 6), réservés
+                default: c_rdata = 16'h0000;                // réservés
             endcase
     end
 
@@ -685,7 +689,7 @@ module im1gfx_core #(
             resp_data_r <= 16'd0; resp_go <= 1'b0; resp_tgl_r <= 1'b0;
             gwin_bank <= 10'd0; gfx_disp <= 4'd0; disp_base_h <= 6'd0; disp_base_l <= 16'd0;
             disp_w <= 16'd640; disp_h <= DISP_H0; leds_reg <= 7'd0;
-            cerr_cnt <= 16'd0; lost_cnt <= 16'd0; lost_flag <= 1'b0;
+            cerr_cnt <= 16'd0; rej_cnt <= 16'd0; lost_cnt <= 16'd0; lost_flag <= 1'b0;
             cursor_pos <= 12'd0; cursor_ctrl <= 2'b00; vid_mode <= 4'd0; vid_colors <= 8'h0F; fb_show <= 1'b0;
             pal_wa <= 4'd0;
             vb_s <= 3'b000; vbl_s <= 2'b00; cp_go <= 1'b0; cp_tgl <= 1'b0; vframe <= 16'd0;
@@ -700,6 +704,8 @@ module im1gfx_core #(
             else if (win_rv)    resp_data_r <= win_q;
             if (resp_go) resp_tgl_r <= ~resp_tgl_r;
             // compteurs remis à 0 par leur lecture (la valeur d'AVANT est rendue : c_rdata est pris au même front)
+            if (rd_rej) rej_cnt <= {15'd0, tri_rej};
+            else if (tri_rej) rej_cnt <= rej_cnt + 16'd1;
             if (rd_cerr) cerr_cnt <= {15'd0, cmd_unknown};
             else if (cmd_unknown) cerr_cnt <= cerr_cnt + 16'd1;
             if (rd_lost) begin lost_cnt <= {15'd0, cmd_lost}; lost_flag <= cmd_lost; end
@@ -857,15 +863,38 @@ module im1gfx_core #(
     wire [8:0]  mot_len;
     wire [31:0] mot_wdata;
     wire [1:0]  mot_wmask;
-    wire [15:0] mot_state, mot_key;       // mot d'état (SET_STATE) et KEY : utilisés par la 3D (étape 6)
+    wire [15:0] mot_state, mot_key;       // mot d'état (SET_STATE) et KEY
+    // ---- TRI_2D (étape 6, gfx/tri_gfx.v) : l'interpréteur lui passe les 12 mots, puis lui laisse le client n°2 de l'arbitre ----
+    wire        tri_busy;                 // 1 pendant un TRI_2D : le triangle pilote le client n°2 (sélection par tri_busy)
+    wire        tri_go, tw_we;
+    wire [3:0]  tw_i;
+    wire [15:0] tw_d;
+    wire [21:0] o_tb, o_zb;
+    wire [15:0] o_tw, o_th;
+    wire [1:0]  tri_pix;
+    wire        tri_req, tri_we;
+    wire [20:0] tri_addr;
+    wire [8:0]  tri_len;
+    wire [31:0] tri_wdata;
+    wire [1:0]  tri_wmask;
     im1gfx_moteur #(.BURST_MAX(MOT_BURST)) u_moteur (
         .clk(clk_core), .rst_n(rst_c_n),
         .cmd_we(w_cmd), .cmd_d(c_d), .cmd_lost(cmd_lost), .cmd_unknown(cmd_unknown),
         .free(mot_free), .busy(mot_busy), .empty(mot_empty), .rd_pix(rd_pix), .pix_cnt(mot_pix),
         .st_state(mot_state), .st_key(mot_key),
+        .o_tb(o_tb), .o_zb(o_zb), .o_tw(o_tw), .o_th(o_th),
+        .tw_we(tw_we), .tw_i(tw_i), .tw_d(tw_d), .tri_go(tri_go), .tri_busy(tri_busy), .pix_add(tri_pix),
         .swap_wr(swap_wr), .swap_h(swap_h), .swap_l(swap_l), .swap_pend(swap_pend), .vb_new(vb_new),
-        .req(mot_req), .we(mot_we), .addr(mot_addr), .len(mot_len), .ack(sd_ack[2]), .wreq(sd_wreq[2]),
-        .wdata(mot_wdata), .wmask(mot_wmask), .rvalid(sd_rv[2]), .rdata(sd_rdata)
+        .req(mot_req), .we(mot_we), .addr(mot_addr), .len(mot_len), .ack(sd_ack[2] & ~tri_busy), .wreq(sd_wreq[2] & ~tri_busy),
+        .wdata(mot_wdata), .wmask(mot_wmask), .rvalid(sd_rv[2] & ~tri_busy), .rdata(sd_rdata)
+    );
+    im1gfx_tri #(.BURST_MAX(MOT_BURST)) u_tri (
+        .clk(clk_core), .rst_n(rst_c_n),
+        .tw_we(tw_we), .tw_i(tw_i), .tw_d(tw_d), .go(tri_go), .busy(tri_busy),
+        .st(mot_state[3:0]), .tb(o_tb), .zb(o_zb), .tW(o_tw), .tH(o_th),
+        .rej(tri_rej), .pix_add(tri_pix),
+        .req(tri_req), .we(tri_we), .addr(tri_addr), .len(tri_len), .ack(sd_ack[2]), .wreq_in(sd_wreq[2]),
+        .wdata(tri_wdata), .wmask(tri_wmask), .rvalid_in(sd_rv[2]), .rdata(sd_rdata)
     );
 
     // ---- client 1 : fenêtre 0xE000-0xEFFF (reset du bus) ----
@@ -911,13 +940,13 @@ module im1gfx_core #(
     // ---- contrôleur ----
     im1gfx_sdram #(.CLK_HZ(CORE_HZ)) u_sdram (
         .clk(clk_core), .rst_n(rst_cl_n), .cal(sdcal), .init_done(sd_init),
-        .c_req  ({st_req,   mot_req,   win_req,         bal_req}),
-        .c_we   ({st_we,    mot_we,    win_we,          1'b0}),
-        .c_addr ({st_addr,  mot_addr,  win_a,           bal_addr}),
-        .c_len  ({st_len,   mot_len,   9'd1,            bal_len}),
+        .c_req  ({st_req,   tri_busy ? tri_req   : mot_req,   win_req,         bal_req}),
+        .c_we   ({st_we,    tri_busy ? tri_we    : mot_we,    win_we,          1'b0}),
+        .c_addr ({st_addr,  tri_busy ? tri_addr  : mot_addr,  win_a,           bal_addr}),
+        .c_len  ({st_len,   tri_busy ? tri_len   : mot_len,   9'd1,            bal_len}),
         .c_ack(sd_ack), .c_wreq(sd_wreq),
-        .c_wdata({st_wdata, mot_wdata, {win_d, win_d},  32'd0}),
-        .c_wmask({2'b00,    mot_wmask, win_m,           2'b00}),
+        .c_wdata({st_wdata, tri_busy ? tri_wdata : mot_wdata, {win_d, win_d},  32'd0}),
+        .c_wmask({2'b00,    tri_busy ? tri_wmask : mot_wmask, win_m,           2'b00}),
         .c_rvalid(sd_rv), .c_rdata(sd_rdata),
         .sd_cke(sd_cke), .sd_cs_n(sd_cs_n), .sd_ras_n(sd_ras_n), .sd_cas_n(sd_cas_n), .sd_we_n(sd_we_n),
         .sd_addr(sd_addr), .sd_ba(sd_ba), .sd_dqm(sd_dqm), .sd_dq_i(sd_dq_i), .sd_dq_o(sd_dq_o), .sd_dq_oe(sd_dq_oe)

@@ -35,6 +35,10 @@ Fichiers d'image pour les bancs : write_ppm / read_ppm (PPM binaire P6), write_r
 en hexadécimal 6 chiffres, ce qu'écrit un banc Verilog avec $fwrite("%06x\\n", dbg_rgb) sur les pixels où dbg_de = 1),
 diff_images (nombre de pixels différents et le premier).
 
+Étape 6 (§10.3, §11) : TRI_2D, triangle en coordonnées d'écran, dans la classe Moteur(mem, tri_2d=True) (règles R11-R20 de sa docstring) :
+  rejets (D = 0, face arrière), setup S12.4, règle haut-gauche, Z 16 bits et Gouraud 8.16, test Z, SET_STATE. Fonctions : tri_preparer
+  (§11.2-§11.3), tri_2d_mots (les 13 mots), triangles_aleatoires et liste_triangles (listes de commandes pour les bancs du RTL).
+
 Ligne de commande :
     python3 outils/gfx_model.py mire 720 sortie.ppm            (720 | 480 | petit)
     python3 outils/gfx_model.py compare a.ppm b.ppm            (aussi .hex : python3 … compare a.hex b.ppm 1280 720)
@@ -354,6 +358,7 @@ LONGUEURS = {0x00: 1, 0x01: 5, 0x02: 3, 0x03: 6, 0x04: 6, 0x05: 7, 0x06: 2, 0x07
              0x10: 13, 0x11: 13, 0x12: 6, 0x13: 5, 0x14: 2}
 CODES_3D = (0x10, 0x11, 0x12, 0x13, 0x14)
 C_NOP, C_SET_TARGET, C_CLEAR, C_FILL_RECT, C_LINE, C_BLIT, C_SET_KEY, C_SWAP, C_WAIT_VBL, C_SET_STATE = range(10)
+C_TRI_2D = 0x10
 
 try:
     import numpy as _np
@@ -408,10 +413,44 @@ class Moteur:
       R8  SWAP : n'a aucun effet sur la mémoire ; il est seulement noté dans `swaps`. WAIT_VBL : seulement compté dans `vbl`.
       R9  Une adresse dépasse 0x3FFFFF : elle revient à 0 (comme l'image F16, §7.2).
       R10 Le dernier mot d'une liste incomplète reste dans `pendant` (voir plus haut), il ne provoque pas d'erreur.
+
+    ÉTAPE 6 : TRI_2D (0x10, §10.3, §11) n'est exécuté que si Moteur(mem, tri_2d=True) (défaut False : les codes 3D sont alors sautés
+    avec leur longueur, comme à l'étape 5, et tout le comportement 2D ci-dessus reste IDENTIQUE, compteurs et `acces` compris ;
+    GfxCard(etape >= 6) demande tri_2d=True). Avec tri_2d=True : compteurs['rej'] = triangles rejetés (GFX_REJ, §11.2) ; acces gagne
+    'tri' (triangles dessinés au sens de « setup fait » : non rejetés, boîte non vide), 'tri_court' (rejetés ou boîte vide : arrêtés
+    juste après le calcul de D) et 'boite' (pixels testés = surface de la boîte découpée) pour l'estimation du temps de gfx_card.py.
+    Le plan Z est la surface SET_TARGET p = 1 : même largeur et même hauteur que la cible couleur (§10.2, §7.2) ; adresse du Z du pixel
+    (px, py) = zbase + py × W + px. Les mots de TRI_2D sont, dans l'ordre : x0 y0 z0 c0 x1 y1 z1 c1 x2 y2 z2 c2 (§10.3 : « 3 × (x, y, z,
+    couleur) ») ; x, y = entiers 16 bits SIGNÉS en S12.4 (1/16 de pixel), z = 16 bits non signé, c = RGB565.
+    RÈGLES CHOISIES QUE LE RAPPORT N'ÉCRIT PAS pour TRI_2D (R11-R20) :
+      R11 « Hors format S12.4 » (§11.2) ne peut pas arriver pour TRI_2D : les x, y sont des entiers 16 bits signés, donc toujours dans
+          [−32 768, 32 767]. Seuls D = 0 et « D < 0 avec faces arrière » rejettent un TRI_2D (un seul rejet par triangle, GFX_REJ + 1).
+      R12 Boîte vide après découpage (triangle entièrement hors cible, ou cible W = 0 / H = 0, ou boîte plus étroite qu'un pixel et
+          sans centre dedans : px_min > px_max ou py_min > py_max) : ce n'est PAS un rejet (§11.2 : « pas de rejet »), rien n'est lu ni écrit.
+      R13 SET_STATE : [0] test Z, [1] écriture Z, [2] Gouraud, [3] faces arrière. Test Z inactif : le pixel « passe » toujours (la couleur
+          est écrite) ; l'écriture Z (bit 1) est indépendante du test : Z écrit même sans test. Test Z actif : lecture du Z du pixel,
+          passe si z_pixel > Z_tampon strictement (§11.4) ; la couleur et (si bit 1) le Z ne sont écrits que s'il passe.
+      R14 Ombrage plat (bit 2 = 0) : couleur écrite = c0 telle quelle (après l'échange éventuel des sommets 1 et 2), 16 bits, sans passer par
+          R8/V8/B8 (la conversion 565 → 8 bits → 565 est l'identité, §7.2 + §11.3, donc c'est la même chose). Gouraud : R8, V8, B8 tirés de
+          c_i par recopie des bits de poids fort (R8 = {R5, R5[4:2]}, V8 = {V6, V6[5:4]}, B8 = {B5, B5[4:2]}, §7.2), interpolés comme z.
+      R15 L'échange des sommets 1 et 2 (D < 0, faces arrière inactives) emporte TOUT le sommet : x, y, z ET couleur.
+      R16 GFX_PIX (compteur 'pix') compte, comme R6, chaque MOT écrit : 1 pour la couleur de chaque pixel écrit + 1 pour son Z si le
+          Z est écrit. Un TRI_2D rejeté ou de boîte vide ne compte rien.
+      R17 Si le plan Z et le plan couleur se recouvrent en mémoire (adresses de [base, base + W × H) et [zbase, zbase + W × H) qui se
+          croisent, y compris plan Z = plan couleur), le résultat n'est pas défini pour le matériel (il lit des travées de Z avant d'écrire).
+          Le modèle applique alors l'ordre « lecture Z, écriture couleur, écriture Z » pixel par pixel (voie lente). Les générateurs ne le font pas.
+      R18 Les produits et sommes sont EXACTS (entiers Python) ; seuls les wrap48 du §11.3 s'appliquent. Ordres de grandeur utiles au RTL
+          [À VÉRIFIER au banc] : D sur 35 bits signés ; E_i sur 36 à 40 bits selon W, H ; numérateur des gradients 16·65 536·(…) sur
+          55 bits signés, quotient ramené à 48 bits (wrap48).
+      R19 Adresses qui dépassent 0x3FFFFF : retour à 0 (R9), pour la couleur comme pour Z.
+      R20 Ordre des écritures dans un triangle : sans importance (aucun pixel n'est visité deux fois, §11.3) ; seule la voie lente
+          (R17) l'impose. `rapide` (attribut) = voie numpy ligne par ligne, même résultat que la voie lente `_tri_lent` (testé).
     """
 
-    def __init__(self, mem):
+    def __init__(self, mem, tri_2d=False):
         self.mem = mem
+        self.tri_2d = tri_2d
+        self.rapide = _np is not None
         self.reset()
 
     def reset(self):
@@ -425,6 +464,9 @@ class Moteur:
         self.swaps = []
         self.vbl = 0
         self.acces = {'rafales': 0, 'mots': 0, 'pas': 0}
+        if self.tri_2d:                 # étape 6 : seulement si TRI_2D est exécuté (sinon les dictionnaires restent ceux de l'étape 5)
+            self.compteurs['rej'] = 0
+            self.acces.update({'tri': 0, 'tri_court': 0, 'boite': 0})
         self.pendant = []
 
     # ---- accès à la mémoire (par suites de mots consécutifs, avec retour à 0 après 0x3FFFFF) ----
@@ -481,7 +523,7 @@ class Moteur:
                 continue
             if i + n > len(buf):                # commande incomplète : on attend la suite
                 break
-            if code not in CODES_3D:
+            if code not in CODES_3D or (self.tri_2d and code == C_TRI_2D):
                 self._cmd(code, p, buf[i + 1:i + n])
             i += n
         del buf[:i]
@@ -522,6 +564,8 @@ class Moteur:
             self.vbl += 1
         elif code == C_SET_STATE:
             self.etat = a[0]
+        elif code == C_TRI_2D:          # seulement avec tri_2d=True (voir execute)
+            self._tri_2d(a)
         # C_NOP : rien
 
     def _fill_rect(self, x, y, w, h, c):
@@ -604,6 +648,192 @@ class Moteur:
                 k = k2
         self.compteurs['pix'] += ecrits
 
+    # ---- TRI_2D (étape 6, §11) ----
+    def _tri_2d(self, a):
+        """Un TRI_2D (12 mots après l'en-tête) : §11.2 (rejets), §11.3 (setup, parcours), §11.4 (test Z), R11-R20."""
+        v = [(_s16(a[4 * i]), _s16(a[4 * i + 1]), a[4 * i + 2] & 0xFFFF, a[4 * i + 3] & 0xFFFF) for i in range(3)]
+        base, W, H = self.cible
+        gouraud = bool(self.etat & 4)
+        st = tri_preparer(v, bool(self.etat & 8), W, H, gouraud)      # §11.2 et §11.3
+        if isinstance(st, str):                                       # rejeté : 'D0' (D = 0) ou 'dos' (face arrière)
+            self.compteurs['rej'] += 1
+            self.acces['tri_court'] += 1
+            return
+        if st.px_min > st.px_max or st.py_min > st.py_max:            # R12 : boîte vide, pas un rejet
+            self.acces['tri_court'] += 1
+            return
+        self.acces['tri'] += 1
+        self.acces['boite'] += (st.px_max - st.px_min + 1) * (st.py_max - st.py_min + 1)
+        n = W * H
+        z0 = self.zbase
+        chevauche = ((z0 - base) & A16_MASK) < n or ((base - z0) & A16_MASK) < n      # R17
+        if self.rapide and not chevauche and _np is not None:
+            self._tri_rapide(st, base, z0, W, gouraud)
+        else:
+            self._tri_lent(st, base, z0, W, gouraud)
+
+    def _tri_lent(self, st, base, z0, W, gouraud):
+        """VOIE DE RÉFÉRENCE, pixel par pixel, comme le matériel parcourt la boîte (ligne par ligne, de gauche à droite).
+        Pour chaque pixel : 3 fonctions d'arête (§11.3) → dedans ? → attributs (additions de wrap48) → test Z (§11.4) → écritures."""
+        mem = self.mem
+        etat = self.etat
+        flat = None if gouraud else st.v[0][3]                        # R14 : ombrage plat = c0 (après l'échange)
+        ecrits = 0
+        for py in range(st.py_min, st.py_max + 1):
+            sy = 16 * py + 8
+            for px in range(st.px_min, st.px_max + 1):
+                sx = 16 * px + 8
+                if not st.dedans(sx, sy):
+                    continue
+                ix, iy = px - st.px_min, py - st.py_min
+                zp = min(max(w48(st.az[0] + iy * st.az[2] + ix * st.az[1]) >> 16, 0), 65535)
+                za = (z0 + py * W + px) & A16_MASK
+                if etat & 1:                                          # §11.4 : z_pixel > Z_tampon, strict
+                    if not zp > int(mem[za]):
+                        continue
+                if gouraud:
+                    r, g, b = (min(max(w48(c[0] + iy * c[2] + ix * c[1]) >> 16, 0), 255) for c in st.ac)
+                    col = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)         # {R8[7:3], V8[7:2], B8[7:3]}
+                else:
+                    col = flat
+                mem[(base + py * W + px) & A16_MASK] = col
+                ecrits += 1
+                if etat & 2:
+                    mem[za] = zp
+                    ecrits += 1
+        self.compteurs['pix'] += ecrits
+
+    def _tri_rapide(self, st, base, z0, W, gouraud):
+        """Même résultat que _tri_lent, ligne par ligne avec numpy (int64 : les débordements au-delà de 2^63 sont des multiples de 2^48
+        après les produits, donc sans effet sur les 48 bits de poids faible : wrap48 final exact)."""
+        etat = self.etat
+        i64 = _np.int64
+        xs = _np.arange(st.px_min, st.px_max + 1, dtype=i64)
+        sxv = 16 * xs + 8
+        ix = xs - st.px_min
+        flat = None if gouraud else st.v[0][3]
+        M48, H47 = (1 << 48) - 1, 1 << 47
+        ecrits = 0
+
+        def att(c, iy):
+            u = (i64(w48(c[0] + iy * c[2])) + ix * i64(c[1]))
+            return ((u + H47) & M48) - H47                            # wrap48 sur int64
+
+        for py in range(st.py_min, st.py_max + 1):
+            sy = 16 * py + 8
+            ins = None
+            for k in range(3):                                        # E_k > 0, ou E_k = 0 et haut-gauche_k
+                e = i64(st.A[k]) * (sxv - st.xj[k]) + i64(st.B[k] * (sy - st.yj[k]))
+                m = (e > 0) | (e == 0) if st.tl[k] else (e > 0)
+                ins = m if ins is None else ins & m
+            idx = _np.flatnonzero(ins)
+            if idx.size == 0:
+                continue
+            i0, i1 = int(idx[0]), int(idx[-1]) + 1                    # le dedans d'une ligne est une suite continue (convexe)
+            iy = py - st.py_min
+            zp = _np.clip(att(st.az, iy)[i0:i1] >> 16, 0, 65535)
+            ok = ins[i0:i1]
+            a_col = base + py * W + st.px_min + i0
+            a_z = z0 + py * W + st.px_min + i0
+            if etat & 1:                                              # test Z : on lit les Z de la travée
+                zt = _np.asarray(self._lire(a_z, i1 - i0), dtype=i64)
+                ok = ok & (zp > zt)
+                if not ok.any():
+                    continue
+            if gouraud:
+                r, g, b = (_np.clip(att(c, iy)[i0:i1] >> 16, 0, 255) for c in st.ac)
+                col = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
+            else:
+                col = _np.full(i1 - i0, flat, dtype=i64)
+            for r0, r1 in _suites(ok):                                # des suites de pixels écrits (toute la travée sans test Z)
+                self._ecrire(a_col + r0, col[r0:r1].astype(_np.uint16).tolist())
+                ecrits += r1 - r0
+                if etat & 2:
+                    self._ecrire(a_z + r0, zp[r0:r1].astype(_np.uint16).tolist())
+                    ecrits += r1 - r0
+        self.compteurs['pix'] += ecrits
+
+
+def _suites(ok):
+    """Suites de True d'un tableau numpy booléen : liste de (début, fin exclue)."""
+    d = _np.diff(_np.concatenate(([0], ok.astype(_np.int8), [0])))
+    return list(zip(_np.flatnonzero(d == 1).tolist(), _np.flatnonzero(d == -1).tolist()))
+
+
+# ---- le calcul de TRI_2D : §11.2 (rejets) et §11.3 (setup), en entiers exacts ----
+def w48(v):
+    """wrap48 (§11.3) : v ramené dans [−2^47, 2^47) modulo 2^48."""
+    return ((v + (1 << 47)) & ((1 << 48) - 1)) - (1 << 47)
+
+
+def floor_div(n, d):
+    """Division entière arrondie vers −∞, d > 0 (§11)."""
+    return n // d
+
+
+def rgb565_8(c):
+    """RGB565 → (R8, V8, B8) par recopie des bits de poids fort (§7.2) : {R5, R5[4:2]}, {V6, V6[5:4]}, {B5, B5[4:2]}."""
+    r5, v6, b5 = (c >> 11) & 31, (c >> 5) & 63, c & 31
+    return (r5 << 3) | (r5 >> 2), (v6 << 2) | (v6 >> 4), (b5 << 3) | (b5 >> 2)
+
+
+class TriSetup:
+    """Résultat du setup (§11.3) d'un triangle non rejeté : sommets après l'échange éventuel (v), D > 0, pour l'arête i (jk) : A[i], B[i],
+    xj[i], yj[i] (sommet j de l'arête : E_i(S) = A_i·(Sx − xj) + B_i·(Sy − yj)), tl[i] = haut-gauche_i ; la boîte découpée ;
+    az, ac : (o, gx, gy) de z et (si Gouraud) de R8, V8, B8."""
+
+    def dedans(self, sx, sy):
+        """Pixel dedans ⇔ pour i = 0, 1, 2 : E_i(S) > 0, ou E_i(S) = 0 et haut-gauche_i (§11.3)."""
+        for k in range(3):
+            e = self.A[k] * (sx - self.xj[k]) + self.B[k] * (sy - self.yj[k])
+            if e < 0 or (e == 0 and not self.tl[k]):
+                return False
+        return True
+
+
+def tri_preparer(v, cull, W, H, gouraud):
+    """§11.2 + §11.3. v = [(x, y, z, c)] × 3 (x, y entiers S12.4 signés ; z 16 bits ; c RGB565). cull = faces arrière éliminées.
+    W, H : cible couleur. Rend 'D0' (D = 0 : rejet), 'dos' (D < 0 avec élimination : rejet) ou un TriSetup."""
+    (x0, y0, _, _), (x1, y1, _, _), (x2, y2, _, _) = v
+    D = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)                 # §11.3
+    if D == 0:
+        return 'D0'                                                   # §11.2
+    if D < 0:
+        if cull:
+            return 'dos'                                              # §11.2
+        v = [v[0], v[2], v[1]]                                        # §11.3 : échange des sommets 1 et 2 (R15) → D > 0
+        D = -D
+    st = TriSetup()
+    st.v, st.D = v, D
+    xs = [p[0] for p in v]
+    ys = [p[1] for p in v]
+    st.A, st.B, st.xj, st.yj, st.tl = [], [], [], [], []
+    for i, j, k in ((0, 1, 2), (1, 2, 0), (2, 0, 1)):
+        A, B = ys[j] - ys[k], xs[k] - xs[j]                           # §11.3 : A_i = y_j − y_k, B_i = x_k − x_j
+        st.A.append(A)
+        st.B.append(B)
+        st.xj.append(xs[j])
+        st.yj.append(ys[j])
+        st.tl.append(A > 0 or (A == 0 and B > 0))                     # haut-gauche_i
+    # boîte découpée à la cible : px_min = max(0, (min x − 8 + 15) >> 4), px_max = min(W − 1, (max x − 8) >> 4), idem y avec H
+    st.px_min = max(0, (min(xs) - 8 + 15) >> 4)
+    st.px_max = min(W - 1, (max(xs) - 8) >> 4)
+    st.py_min = max(0, (min(ys) - 8 + 15) >> 4)
+    st.py_max = min(H - 1, (max(ys) - 8) >> 4)
+    # attributs : u ∈ {z} (+ R8, V8, B8 si Gouraud) ; pente par pixel avec 16 bits de fraction, puis décalage d'origine
+    if st.px_min <= st.px_max and st.py_min <= st.py_max:
+        def attribut(u0, u1, u2):
+            gx = w48(floor_div(16 * 65536 * ((u1 - u0) * st.A[1] + (u2 - u0) * st.A[2]), D))
+            gy = w48(floor_div(16 * 65536 * ((u1 - u0) * st.B[1] + (u2 - u0) * st.B[2]), D))
+            o = w48(u0 * 65536 + ((gx * (16 * st.px_min + 8 - xs[0]) + gy * (16 * st.py_min + 8 - ys[0])) >> 4))
+            return (o, gx, gy)
+        st.az = attribut(v[0][2], v[1][2], v[2][2])
+        st.ac = None
+        if gouraud:
+            c = [rgb565_8(p[3]) for p in v]
+            st.ac = [attribut(c[0][m], c[1][m], c[2][m]) for m in range(3)]
+    return st
+
 
 # ---- générateur de listes de commandes aléatoires (bancs du RTL, tests) ----
 PALETTE_TEST = (0x0000, 0xFFFF, 0xF800, 0x07E0, 0x001F, 0xFFE0, 0x07FF, 0xF81F)
@@ -622,7 +852,8 @@ def _set_target(sel, surf):
     return [_hdr(C_SET_TARGET, sel), (base >> 16) & 0x3F, base & 0xFFFF, w & 0xFFFF, h & 0xFFFF]
 
 
-def liste_aleatoire(rng, n, surfaces, avec_swap=True, avec_vbl=True, avec_3d=True, avec_inconnus=True, extremes=0.04):
+def liste_aleatoire(rng, n, surfaces, avec_swap=True, avec_vbl=True, avec_3d=True, avec_inconnus=True, extremes=0.04,
+                    codes_3d=CODES_3D):
     """Liste aléatoire de commandes 2D (mots de 16 bits) pour comparer le RTL au modèle : n commandes COMPLÈTES (+ des SET_TARGET
     d'accompagnement), toutes les commandes 2D, des coordonnées en partie hors cible (jusqu'à ±32 768), des w et h négatifs ou nuls,
     des BLIT recouvrants (même surface en source et en cible), de la transparence, des codes inconnus et des codes 3D sautés.
@@ -731,9 +962,126 @@ def liste_aleatoire(rng, n, surfaces, avec_swap=True, avec_vbl=True, avec_3d=Tru
                 words.append(_hdr(code, rng.randrange(256)))
         else:
             if avec_3d:
-                code = rng.choice(CODES_3D)
+                code = rng.choice(codes_3d)   # codes_3d : ceux que l'appelant veut voir (le banc 2D de l'étape 6 retire 0x10)
                 words.extend([_hdr(code, rng.randrange(256))] + [rng.randrange(65536) for _ in range(LONGUEURS[code] - 1)])
     return words
+
+
+def tri_2d_mots(v0, v1, v2):
+    """Les 13 mots d'un TRI_2D (§10.3) : en-tête 0x1000, puis x, y, z, couleur de chaque sommet. Chaque sommet = (x, y, z, c) avec
+    x, y entiers S12.4 (−32 768 … 32 767, 1/16 de pixel), z 0-65 535, c RGB565."""
+    w = [_hdr(C_TRI_2D)]
+    for (x, y, z, c) in (v0, v1, v2):
+        w += [x & 0xFFFF, y & 0xFFFF, z & 0xFFFF, c & 0xFFFF]
+    return w
+
+
+def triangles_aleatoires(rng, n, w, h, avec_etat=True, avec_rejets=True, extremes=0.03):
+    """Liste aléatoire de TRI_2D (et de SET_STATE) pour comparer le RTL au modèle : au moins n triangles COMPLETS (13 mots chacun ;
+    les paires, éventails et rejets en ajoutent quelques-uns de plus), pour une cible couleur de w × h pixels (le programme a fait
+    SET_TARGET avant : le générateur n'écrit QUE TRI_2D et SET_STATE). Les cas, tirés au hasard :
+      normal      : 3 sommets dans (ou près de) la cible, côtés jusqu'à la moitié de la cible ;
+      minuscule   : sommets à moins de 1,5 pixel les uns des autres (0, 1 ou 2 centres de pixel dedans), z et couleurs très différents
+                    (gradients énormes : wrap48 et saturation à 0 / 65 535 / 255) ;
+      allongé     : un côté de 1 à 1,5 fois la taille de la cible, le 3e sommet à quelques 1/16 de pixel de ce côté (D petit) ;
+      hors écran  : sommets jusqu'à ±2 047 pixels (loin hors de la cible : boîte découpée, parfois vide) ;
+      voisins     : 2 à 5 triangles qui se partagent une arête ou un sommet (éventail), tournant dans les deux sens ;
+      extrême     : coordonnées −32 768 / 32 767 (et valeurs voisines), z = 0 / 65 535 ;
+      rejet       : (si avec_rejets) 3 points alignés (D = 0 : sommets confondus, sur une droite, un seul point) ;
+      dos         : triangle retourné (sens de rotation inverse, D < 0, rejeté seulement si SET_STATE[3] = 1).
+    avec_etat : intercaler des SET_STATE aléatoires (4 bits : test Z, écriture Z, Gouraud, faces arrière) avant ~1 triangle sur 6 ;
+    si False, aucun SET_STATE (le mot d'état courant reste). extremes : probabilité du cas « extrême ».
+    rng : random.Random. Déterministe pour une graine donnée."""
+    words = []
+    pal = PALETTE_TEST
+    dedans = lambda lim: rng.randrange(-lim // 8 - 1, lim + lim // 8 + 2)
+
+    def sommet(x, y, z=None, c=None):
+        if z is None:
+            z = rng.choice((0, 65535, rng.randrange(65536), rng.randrange(65536), rng.randrange(65536), rng.randrange(1000, 2000)))
+        if c is None:
+            c = rng.choice(pal) if rng.random() < 0.5 else rng.randrange(65536)
+        return (max(-32768, min(32767, x)), max(-32768, min(32767, y)), z, c)
+
+    def px(lim):                                   # coordonnée S12.4 tirée dans [-lim/8, lim + lim/8] pixels
+        return rng.randrange(16 * (-lim // 8 - 1), 16 * (lim + lim // 8 + 2))
+
+    def tourner(t):
+        """Un sens de rotation au hasard, un des 3 décalages circulaires au hasard (le triangle est le même)."""
+        t = list(t)
+        k = rng.randrange(3)
+        t = t[k:] + t[:k]
+        return [t[0], t[2], t[1]] if rng.random() < 0.5 else t
+
+    def un():
+        r = rng.random()
+        if r < extremes:                           # extrême
+            e = (-32768, -32767, 32766, 32767, 0, -1, 1, 16, -16)
+            return [tourner([sommet(rng.choice(e), rng.choice(e), rng.choice((0, 65535, 1, 65534))) for _ in range(3)])]
+        r = rng.random()
+        if r < 0.40:                               # normal
+            x0, y0 = px(w), px(h)
+            sx, sy = 8 * w, 8 * h
+            return [tourner([sommet(x0, y0)] + [sommet(x0 + rng.randrange(-sx, sx + 1), y0 + rng.randrange(-sy, sy + 1)) for _ in range(2)])]
+        if r < 0.52:                               # minuscule
+            x0, y0 = px(w), px(h)
+            return [tourner([sommet(x0 + rng.randrange(-24, 25), y0 + rng.randrange(-24, 25)) for _ in range(3)])]
+        if r < 0.64:                               # allongé
+            x0, y0 = px(w), px(h)
+            L = rng.choice((w, h, max(w, h))) * 16
+            ang = rng.random() * 6.2831853
+            from math import cos, sin
+            x1, y1 = x0 + int(L * rng.uniform(1.0, 1.5) * cos(ang)), y0 + int(L * rng.uniform(1.0, 1.5) * sin(ang))
+            t = rng.random()
+            x2 = x0 + int((x1 - x0) * t) + rng.randrange(-6, 7)
+            y2 = y0 + int((y1 - y0) * t) + rng.randrange(-6, 7)
+            return [tourner([sommet(x0, y0), sommet(x1, y1), sommet(x2, y2)])]
+        if r < 0.72:                               # hors écran
+            f = lambda: rng.randrange(-32768, 32768) if rng.random() < 0.5 else rng.randrange(-2048 * 16, 2048 * 16)
+            return [tourner([sommet(f(), f()) for _ in range(3)])]
+        if r < 0.88:                               # voisins : arête commune ou éventail
+            k = rng.randrange(2, 6)
+            cx, cy = px(w), px(h)
+            s = 6 * max(w, h) if rng.random() < 0.3 else 2 * max(w, h)
+            pts = [sommet(cx + rng.randrange(-s, s + 1), cy + rng.randrange(-s, s + 1)) for _ in range(k + 1)]
+            centre = sommet(cx, cy)
+            if rng.random() < 0.5:                 # éventail autour du centre
+                return [tourner([centre, pts[i], pts[i + 1]]) for i in range(k)]
+            return [tourner([pts[i], pts[i + 1], pts[(i + 2) % (k + 1)]]) for i in range(k - 1)] + [tourner([pts[0], pts[1], centre])]
+        if r < 0.94 and avec_rejets:               # rejet : alignés
+            x0, y0 = px(w), px(h)
+            kind = rng.randrange(4)
+            if kind == 0:                          # un seul point
+                p = sommet(x0, y0)
+                return [[p, sommet(x0, y0), sommet(x0, y0)]]
+            dx, dy = rng.randrange(-40, 41), rng.randrange(-40, 41)
+            if kind == 1:                          # deux sommets confondus
+                a, b = sommet(x0, y0), sommet(x0 + dx * 7, y0 + dy * 7)
+                return [tourner([a, a[:2] + (rng.randrange(65536), a[3]), b])]
+            k1, k2 = rng.randrange(-9, 10), rng.randrange(-9, 10)
+            return [tourner([sommet(x0, y0), sommet(x0 + dx * k1, y0 + dy * k1), sommet(x0 + dx * k2, y0 + dy * k2)])]
+        # dos : un triangle normal, de sens inversé (pour que « face arrière » apparaisse souvent) ; sans rejets : un normal
+        x0, y0 = px(w), px(h)
+        v = [sommet(x0, y0), sommet(x0 + rng.randrange(1, 9 * w), y0 + rng.randrange(-8 * h, 8 * h)),
+             sommet(x0 + rng.randrange(-8 * w, 8 * w), y0 + rng.randrange(1, 9 * h))]
+        return [v if rng.random() < 0.5 else [v[0], v[2], v[1]]]
+
+    nt = 0
+    while nt < n:
+        if avec_etat and rng.random() < 0.17:
+            words += [_hdr(C_SET_STATE), rng.choice((0x3, 0x3, 0x7, 0xB, 0xF, 0x1, 0x2, 0x0, 0x5, 0x6, rng.randrange(16)))]
+        for t in un():
+            words += tri_2d_mots(*t)
+            nt += 1
+    return words
+
+
+def liste_triangles(rng, n, w, h, base=0, zbase=0x080200, z_init=0, **kw):
+    """Liste COMPLÈTE pour un banc de l'étape 6 : SET_TARGET cible couleur (base, w, h), SET_TARGET plan Z (zbase), SET_STATE 0x0003,
+    CLEAR couleur 0 et Z = z_init (p = 3), puis triangles_aleatoires(rng, n, w, h, **kw). base et zbase : adresses A16 paires ; le plan Z
+    (zbase, w × h) ne doit pas recouvrir la cible couleur (R17). Défaut du placement recommandé du §7.2 (640 × 360) : zbase = 0x080200."""
+    return (_set_target(0, (base, w, h)) + _set_target(1, (zbase, w, h)) + [_hdr(C_SET_STATE), 0x0003]
+            + [_hdr(C_CLEAR, 3), 0, z_init & 0xFFFF] + triangles_aleatoires(rng, n, w, h, **kw))
 
 
 def _load_any(path, w=None, h=None):

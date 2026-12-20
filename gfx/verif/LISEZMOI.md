@@ -464,6 +464,20 @@ coup, sur le texte du RTL.
 | `gfx/verif/gen_2d.py` | génère (graines fixes) les listes de commandes, les zones de SDRAM initiales et attendues : `build/verif/g2d_*.hex` |
 | `tb_g2d.v` (racine) | les 5 bancs ; à compiler avec `tb_gvid.v` (`gvid_chk`) et `gfx/verif/sdram_rafale_model.v` |
 
+# Étape 6 : TRI_2D, le triangle (`tb_gtri`, `tb_gtri_rej`, `tb_gtri_maille`, `tb_gtri_z`, `tb_gtri720`, `tb_gtri54`)
+
+Écrits par le vérificateur **à partir du rapport 16** (§6.2 `GFX_REJ` / `GFX_PIX` / `GFX_CMD` / `GFX_FREE` / `GFX_STAT`, §7 adresses A16, §10.2-10.3 commandes
+et `SET_STATE`, **§11 en entier** : D, rejets, échange des sommets, règle haut-gauche, échantillon au centre du pixel, gradients, test Z strict, §12.2 ports,
+§14, §20-§23) et de la référence `outils/gfx_model.py` (classe `Moteur(tri_2d=True)`, règles R1-R20), **sans lire `gfx/tri_gfx.v`** avant que les bancs soient
+finis. Le RTL a été lu ensuite, pour placer les mutants T01-T21.
+
+| Fichier | Rôle |
+|---|---|
+| `gfx/verif/gen_tri.py` | **à lancer avant les bancs** (numpy requis) : écrit `build/verif/gtri_*.hex` (commandes, mémoire initiale, mémoire attendue, masques, compteurs attendus). Graines fixes. Contient un 2e rastériseur indépendant (`Mini`, formule directe du §11) qui contrôle `Moteur` : tout écart arrête le script (code 1) |
+| `tb_gtri.v` (racine) | les 6 bancs ci-dessous, construits sur le module `gtri_card` (pont + cœur + modèle de puce) |
+| `tb_gvid.v` (racine) | à compiler avec : il fournit `gvid_chk` |
+| `gfx/verif/sdram_rafale_model.v` | le modèle de puce de l'étape 3, tel quel |
+
 ## Lignes de commande
 
 ```sh
@@ -573,3 +587,96 @@ et s'arrêtent au premier qui le tue ; les unités tournent en parallèle.
 
 Les 25 mutants D sont tués. L'original passe les 5 bancs. Un essai `-k` complet a dépassé les 900 s de `RUN_TIMEOUT` pour `tb_g2d54` (machine chargée) : la limite est maintenant 2 400 s.
 **Mutant non codé** : « priorité balayage / fenêtre inversée » (`g_sel` de `sdram_gfx.v` : fenêtre avant balayage). Les deux bancs 720p passent avec la latence de la fenêtre à 202 au lieu de 332 cycles et `GFX_STAT[11]` = 0 : le CPU ne peut pas saturer la SDRAM, l'effet n'est pas observable. D24 (moteur avant balayage) le remplace.
+
+python3 gfx/verif/gen_tri.py        # build/verif/gtri_*.hex (≈ 3 s) ; --liste : noms des cas ; --ens rej,mai : seulement ces ensembles
+# sh / bash ; en zsh, écrire les fichiers en clair
+for TB in tb_gtri tb_gtri_rej tb_gtri_maille tb_gtri_z tb_gtri720 tb_gtri54; do
+  iverilog -g2005 -DIM1_SIM -s $TB -o build/verif/$TB tb_gtri.v tb_gvid.v gfx/verif/sdram_rafale_model.v im1_ref.v \
+           gfx/gfx_ref.v gfx/moteur_gfx.v gfx/tri_gfx.v gfx/video_gfx.v gfx/tmds_gfx.v gfx/sdram_gfx.v && vvp -n build/verif/$TB
+done
+# un seul cas (mise au point) : vvp -n build/verif/tb_gtri_maille +cas=19 ; ne pas s'arrêter au 1er cas faux : -DGTRI_CONT=1 ;
+# nombre maximal d'interrogations de GFX_STAT à la fin d'un cas : -DGTRI_NPOLL=40000 (défaut)
+
+# pour gfx/run_gfx_tests.sh (non modifié ici) : gen_tri.py une fois, puis une ligne par banc (gfx/tri_gfx.v doit être dans $GFX) :
+#   python3 gfx/verif/gen_tri.py
+#   grun tb_gtri "" tb_gtri.v tb_gvid.v gfx/verif/sdram_rafale_model.v im1_ref.v $GFX      (idem tb_gtri_rej, _maille, _z, 720, 54)
+
+# mutants T01-T21 seulement (-k : un mutant tué n'est plus essayé sur les bancs suivants ; gen_tri.py est lancé tout seul)
+python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v T01 T02 T03 T04 T05 T06 T07 T08 T09 T10 T11 T12 T13 T14 T15 T16 T17 T18 T19 T20 T21 -j 3 -k
+```
+
+## Ce que vérifie chaque banc
+
+Tous : les listes de commandes sont envoyées par le CPU (pont `im1r_gbridge`) en respectant `GFX_FREE` (FIFO à 1024 mots au repos, §10.1) ; à la fin
+d'un cas, attente du moteur au repos (`GFX_STAT[1]` = 0 et `[2]` = 1 ; **jamais** « moteur libre ET FIFO non vide » entre deux), puis **comparaison mot à mot**
+(couleur et Z) des zones de la SDRAM avec le résultat du modèle ; `GFX_REJ` lu = attendu **et relu = 0** (remis à 0 par la lecture) ; `GFX_PIX` idem ;
+`GFX_CERR` = `GFX_LOST` = `GFX_ERR` = 0, `GFX_STAT[10]` = 0, `GFX_FREE` = 1024. La mémoire est **préchargée de bruit** (jamais à 0) dans le tableau du modèle de
+puce, pour qu'un pixel non écrit ou écrit au mauvais endroit se voie ; en fin de banc, le reste de la SDRAM est intact (`check_outside`) et la puce n'a
+signalé aucune violation. Chaque cas commence par un reset du bus. Les cibles SIM_PETIT ont au plus 320 de large.
+
+**tb_gtri_rej** (SIM_PETIT, 23 s, 24 cas). Un cas par règle du §11.2 : D = 0 sous 7 formes (sommets confondus, alignés horizontal / vertical / oblique, extrêmes
+±32 766 en x et y), face arrière avec élimination (`SET_STATE[3]`), **et par « ce qui n'est PAS un rejet »** : D < 0 sans élimination (dessiné après l'échange des
+sommets 1 et 2, plat et Gouraud), triangle hors de la cible, collé au bord, boîte vide (aucun centre de pixel dedans), un seul centre dedans, cible vide,
+slivers D = ±1. Rejets mélangés à des triangles valides ; `GFX_REJ` lu **en cours de liste** (cas `split`) puis en fin ; un rejeté ne touche ni la couleur ni le Z.
+
+**tb_gtri_maille** (SIM_PETIT, 29 maillages, ≈ 2 min). Carrés coupés en 2 dont les coins sont sur des centres de pixels, rectangles aléatoires, bandes fines, éventails
+(masque = polygone convexe), grilles jitterées, **rectangles de 305 px de large** (rangées de plus de 254 pixels : travées coupées). Chaque maillage est dessiné **deux fois** :
+passe A dans l'ordre, passe B dans l'ordre inverse, sur deux cibles ; il faut : A = B (aucun doublon), aucun trou dans le polygone (masque calculé par un POLYGONE, pas par les triangles),
+rien dessiné hors du polygone, = modèle. Sens horaire, antihoraire et mélangé (sans élimination).
+
+**tb_gtri_z** (SIM_PETIT, 11 cas, ≈ 2 min). Plans qui se croisent dessinés dans 2 ordres, 3 plans dans 4 ordres, plans parallèles à 1 d'écart, **test strict** (même z : le premier gagne), z = 0 ne passe
+jamais, Z effacé à 0xFFFF / 0xFFFE, `SET_STATE` (R13 : écriture Z sans test, test sans écriture), Gouraud × 3, Gouraud + Z.
+
+**tb_gtri** (SIM_PETIT, 21 listes aléatoires de `gfx_model.liste_triangles`, ≈ 2 min). Normaux, minuscules, allongés, hors écran, voisins, extrêmes, D = 0, dos ; 21 cibles (tailles, bases, Z initial différents,
+dont 320 × 8 pour les travées de plus de 254 pixels) ; `GFX_REJ` et `GFX_PIX` exacts.
+
+**tb_gtri720** (720p réel, ≈ 4 min seul, 9 min avec 5 simulations en parallèle). 330 triangles avec Z (276 dessinés, 36 rejetés, dont des triangles de 400 à 1300 px de large) sur une
+cible 640 × 360, **pendant** que l'image 1280 × 720 est balayée (3 images exactes pixel pour pixel, `dbg_rgb` et TMDS) et que le CPU martèle la fenêtre 0xE000 (13 909 écritures, 9 850 lectures justes).
+Latence maximale de la fenêtre **314 cycles de bus** (limite 767) ; `GFX_ERR` = 0 ; `GFX_STAT[11]` (ligne en retard) = 0 ; résultat du moteur exact ; `GFX_REJ` = 36 ; `GFX_PIX` = 3 367.
+
+**tb_gtri54** : comme `tb_gtri720` avec `clk_core` = 54 MHz (repli du §4.2) ; OK, 977 s avec 3 à 5 simulations en parallèle ; latence maximale de la fenêtre 405 cycles du bus (limite 767).
+
+## Hypothèses (le rapport ne les écrit pas) : voir l'en-tête de `gfx/verif/gen_tri.py`
+
+T1 `GFX_PIX` = mots de 16 bits écrits (couleur **et** Z) ÷ 256 depuis le reset du bus ; T2 seuls D = 0 et la face arrière éliminée comptent dans `GFX_REJ` (boîte vide, hors cible,
+cible vide : non) ; T3 le « hors S12.4 » du §11.2 ne peut pas se produire pour TRI_2D (coordonnées entières sur 16 bits) ; T4 la couleur d'un triangle plat est celle du sommet 0 **après** l'échange éventuel des
+sommets 1 et 2 ; T5 plan Z de la même taille que la cible, à `zbase + y × W + x`, sans recouvrement avec la couleur.
+
+## Défaut trouvé dans `gfx/tri_gfx.v` (corrigé dans le dépôt à l'intégration de l'étape 6)
+
+Une rangée de **254 pixels ou plus** dont le premier pixel est de parité impaire (`pp` = 1) **bloque le moteur pour toujours** : `nw <= ({7'd0, pp} + cn[7:0] + 8'd1) >> 1;` somme sur 8 bits, 1 + 254 + 1 = 256 → 0,
+donc `nw` = 0 au lieu de 128 mots, `rem` = 0, et `xc` descend à 511 (`F_XF` n'en sort jamais, `GFX_STAT[1]` reste à 0). Vu par `tb_gtri_maille` cas 19 (rectangle de 309 px de large, ligne 3, `px` = 275) et par `tb_gtri720`.
+Correction (appliquée dans `gfx/tri_gfx.v`) : `reg [8:0] nw;`, `nw <= ({8'd0, pp} + cn + 9'd1) >> 1;`, `rem <= nw;` et la comparaison de `inO` sur 9 bits : les 6 bancs passent.
+
+## Mutants T01-T21 (`python3 gfx/mutants.py ... -k`)
+
+Les bancs sont essayés du plus court au plus long : `tb_gtri_rej` (23 s), `tb_gtri_z`, `tb_gtri_maille`, `tb_gtri`, `tb_gtri720` ; `-k` : un mutant tué n'est plus essayé sur les bancs
+suivants. `tb_gtri54` n'est lancé qu'avec `-b`. Ces mutants ont été essayés sur le RTL FINAL de `gfx/tri_gfx.v` **avec la correction de `nw` ci-dessus** (sans elle l'original
+échoue sur `tb_gtri_maille` et `tb_gtri720`, donc `mutants.py` refuserait de compter). Résultat : « OK gfx/mutants.py : 21 mutants, tous tués ; chaque banc en tue au moins un ».
+Avec `-k`, 13 mutants sont tués par `tb_gtri_rej`, 4 par `tb_gtri_z`, 2 par `tb_gtri_maille`, 2 par `tb_gtri`, 1 par `tb_gtri720` (T10 est tué aussi par `tb_gtri720`, tous deux étant lancés en même temps).
+
+| Mutant | Faute | Premier banc qui le tue |
+|---|---|---|
+| T01 | D = 0 non rejeté | tb_gtri_rej (GFX_REJ) |
+| T02 | élimination des faces arrière ignorée | tb_gtri_rej |
+| T03 | GFX_REJ : un rejet compte 2 | tb_gtri_rej |
+| T04 | GFX_REJ non remis à 0 par la lecture | tb_gtri_rej |
+| T05 | échange des sommets 1 et 2 sans la couleur (Gouraud) | tb_gtri_rej |
+| T06 | échange des sommets 1 et 2 sans le z | tb_gtri (listes aléatoires) |
+| T07 | règle haut-gauche de l'arête 0 inversée (A = 0) | tb_gtri_maille |
+| T08 | arête 2 incluse quand E = 0 | tb_gtri_rej (cas « collés au bord » : 1 mot faux) |
+| T09 | boîte : bord gauche arrondi à 8/16 au lieu de 7/16 | tb_gtri_rej |
+| T10 | bas de la boîte coupé une ligne trop bas (écrit sous la cible) | tb_gtri, tb_gtri720 |
+| T11 | test Z non strict (>=) | tb_gtri_rej |
+| T12 | écriture Z seulement avec le test Z (R13) | tb_gtri_z |
+| T13 | Z du tampon jamais lu | tb_gtri_rej |
+| T14 | test Z en nombres signés | tb_gtri_z |
+| T15 | Gouraud inutilisé | tb_gtri_rej, tb_gtri_z |
+| T16 | diviseur : quotient négatif tronqué (pas floor) | tb_gtri_rej |
+| T17 | diviseur : numérateur négatif sans le -1 (ceil) | tb_gtri_rej |
+| T18 | saturation d'une couleur négative oubliée | tb_gtri_z (cas 7, 1 mot faux) |
+| T19 | travée coupée à 254 pixels : le reste de la rangée abandonné | tb_gtri_maille (cas 19, rectangle de 309 px) |
+| T20 | GFX_PIX : 1 au lieu de 2 pour un mot de 2 pixels | tb_gtri_rej |
+| T21 | arbitre SDRAM : moteur avant la fenêtre du CPU | tb_gtri720 seul (28 lectures fausses de la fenêtre) |
+
+Mutants à noter : T08, T09 et T18 ne sont tués que par un ou deux mots faux. `tb_gtri54` ne tue aucun mutant (même scénario que `tb_gtri720`, à 54 MHz).

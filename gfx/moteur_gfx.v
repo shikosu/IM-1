@@ -10,9 +10,10 @@
 //     empty = FIFO vide (GFX_STAT[2]).
 //
 //  2. Interpréteur : lit l'en-tête [15:8] code, [7:0] paramètre, puis les mots de la commande (longueur FIXE par code, §10.1).
-//     Un mot de FIFO coûte 2 cycles (lecture BSRAM à 1 cycle de latence). Codes 0x00-0x09 : exécutés. Codes 3D 0x10-0x14
-//     (§10.3, étapes 6 et 7) : SAUTÉS avec leur longueur complète (13, 13, 6, 5, 2 mots), sans effet, sans compter GFX_CERR
-//     (décision de l'étape 5). Tout autre code : en-tête seul sauté, cmd_unknown (GFX_CERR + 1).
+//     Un mot de FIFO coûte 2 cycles (lecture BSRAM à 1 cycle de latence). Codes 0x00-0x09 : exécutés. Code 0x10 TRI_2D
+//     (étape 6) : les 12 mots sont passés au module im1gfx_tri (tri_gfx.v), qui pilote ensuite l'arbitre SDRAM à la place de
+//     l'interpréteur (états S_T0 à S_T2 : départ, attente de busy, attente de la fin). Codes 3D 0x11-0x14 (§10.3, étapes 7 et 8) :
+//     SAUTÉS avec leur longueur complète (13, 6, 5, 2 mots), sans effet, sans compter GFX_CERR (décision de l'étape 5). Tout autre code : en-tête seul sauté, cmd_unknown (GFX_CERR + 1).
 //
 //  3. RÈGLES CHOISIES (le rapport ne les écrit pas) :
 //     R1  au reset les trois surfaces (cible, source) valent base 0, W = H = 0 (cible vide : rien ne se dessine avant le
@@ -67,6 +68,17 @@ module im1gfx_moteur #(
     // ---- état (pour la 3D, étape 6) ----
     output reg  [15:0]  st_state,            // mot d'état de SET_STATE (0x0003 au reset)
     output reg  [15:0]  st_key,              // KEY
+    output wire [21:0]  o_tb,                // base de la cible couleur, du plan Z, largeur et hauteur de la cible (pour TRI_2D)
+    output wire [21:0]  o_zb,
+    output wire [15:0]  o_tw,
+    output wire [15:0]  o_th,
+    // ---- TRI_2D (étape 6, gfx/tri_gfx.v) : les 12 mots, le départ, la fin ; les mots écrits par le triangle (GFX_PIX) ----
+    output reg          tw_we,               // impulsion : mot d'indice tw_i de la commande (0-11) = tw_d
+    output reg  [3:0]   tw_i,
+    output reg  [15:0]  tw_d,
+    output reg          tri_go,              // impulsion : dessiner le triangle
+    input  wire         tri_busy,            // 1 pendant le dessin
+    input  wire [1:0]   pix_add,             // mots de 16 bits écrits par le triangle (1 cycle après)
     // ---- SWAP / WAIT_VBL (avec le cœur) ----
     output reg          swap_wr,             // impulsion : écrire DISP_BASE_H/L (comme une écriture directe)
     output reg  [5:0]   swap_h,
@@ -131,8 +143,9 @@ module im1gfx_moteur #(
         S_LP0  = 26, S_LP1  = 27, S_LP2 = 28, S_LP3 = 29,
         S_BL0  = 30, S_BL1  = 31, S_BL2 = 32, S_BL3 = 33, S_BL4 = 34, S_BL5 = 35, S_BL6 = 36,
         S_BL7  = 37, S_BL8  = 38, S_BL9 = 39, S_BL10 = 40, S_BL11 = 41,
-        S_BS0  = 42, S_BS1  = 43, S_BS2 = 44, S_BS3 = 45, S_BS4 = 46, S_BS5 = 47, S_BS6 = 48;
-    localparam NS = 49;
+        S_BS0  = 42, S_BS1  = 43, S_BS2 = 44, S_BS3 = 45, S_BS4 = 46, S_BS5 = 47, S_BS6 = 48,
+        S_T0   = 49, S_T1   = 50, S_T2  = 51;       // TRI_2D : départ, attente de busy, attente de la fin
+    localparam NS = 52;
 
 
     reg  [NS-1:0] sh;                             // état : un bit par état (one-hot : décodage nul, timing)
@@ -167,14 +180,15 @@ module im1gfx_moteur #(
         case (c)
             8'h01: dispatch = S_TG;   8'h02: dispatch = S_CL0;  8'h03: dispatch = S_FR0;  8'h04: dispatch = S_LN0;
             8'h05: dispatch = S_BL0;  8'h06: dispatch = S_KY;   8'h07: dispatch = S_SW0;  8'h08: dispatch = S_VBL;
-            8'h09: dispatch = S_ST;
-            default: dispatch = S_IDLE;                      // NOP, 3D sautés
+            8'h09: dispatch = S_ST;   8'h10: dispatch = S_T0;
+            default: dispatch = S_IDLE;                      // NOP, 3D sautés (sauf TRI_2D)
         endcase
     endfunction
 
     // ---- surfaces ----
     reg  [21:0] tb, zb, sb;                       // bases (A16) : cible couleur, plan Z, source
     reg  [15:0] tW, tH, sW, sH;
+    assign o_tb = tb; assign o_zb = zb; assign o_tw = tW; assign o_th = tH;
     wire signed [17:0] tW18 = {2'b00, tW}, tH18 = {2'b00, tH}, sW18 = {2'b00, sW}, sH18 = {2'b00, sH};
     wire signed [17:0] s0 = {{2{pr0[15]}}, pr0}, s1 = {{2{pr1[15]}}, pr1}, s2 = {{2{pr2[15]}}, pr2},
                        s3 = {{2{pr3[15]}}, pr3}, s4 = {{2{pr4[15]}}, pr4}, s5 = {{2{pr5[15]}}, pr5};
@@ -228,11 +242,11 @@ module im1gfx_moteur #(
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            sh <= (49'd1 << S_IDLE); mw_ret <= S_IDLE; ishdr <= 1'b1; hdr <= 16'd0; fidx <= 4'd0; fnum <= 4'd0;
+            sh <= (52'd1 << S_IDLE); mw_ret <= S_IDLE; ishdr <= 1'b1; hdr <= 16'd0; fidx <= 4'd0; fnum <= 4'd0;
             pr0 <= 16'd0; pr1 <= 16'd0; pr2 <= 16'd0; pr3 <= 16'd0; pr4 <= 16'd0; pr5 <= 16'd0; unk_r <= 1'b0;
             tb <= 22'd0; zb <= 22'd0; sb <= 22'd0; tW <= 16'd0; tH <= 16'd0; sW <= 16'd0; sH <= 16'd0;
             st_state <= 16'h0003; st_key <= 16'd0;
-            swap_wr <= 1'b0; swap_h <= 6'd0; swap_l <= 16'd0;
+            swap_wr <= 1'b0; swap_h <= 6'd0; swap_l <= 16'd0; tw_we <= 1'b0; tw_i <= 4'd0; tw_d <= 16'd0; tri_go <= 1'b0;
             mu_go <= 1'b0; mu_ai <= 32'd0; mu_bi <= 16'd0;
             bx_go <= 1'b0; bx_we <= 1'b0; bx_cm <= 1'b0; bx_key <= 1'b0; bx_sh <= 1'b0; bx_pr <= 1'b0; bx_pd <= 1'b0; bx_eo <= 1'b0;
             bx_wa <= 21'd0; bx_nw <= 22'd1; bx_c <= 16'd0;
@@ -245,7 +259,7 @@ module im1gfx_moteur #(
             rowsl <= 18'sd0; rem <= 18'sd0; off <= 18'sd0; samesurf <= 1'b0; rdown <= 1'b0; rf <= 1'b0; inr_r <= 1'b0;
             srow <= 22'd0; drow <= 22'd0; sstep <= 22'd0; dstep <= 22'd0; sa <= 22'd0; da <= 22'd0; seglen <= 11'd0;
         end else begin
-            mu_go <= 1'b0; bx_go <= 1'b0; swap_wr <= 1'b0; unk_r <= 1'b0;
+            mu_go <= 1'b0; bx_go <= 1'b0; swap_wr <= 1'b0; unk_r <= 1'b0; tw_we <= 1'b0; tri_go <= 1'b0;
                 // ---------------- lecture de la FIFO ----------------
                 if (sh[S_IDLE]) if (fcnt != 11'd0) begin `GO(S_IDLE, S_FQ) ishdr <= 1'b1; end
                 if (sh[S_FQ]) if (fcnt != 11'd0) `GO(S_FQ, S_FG)
@@ -261,6 +275,7 @@ module im1gfx_moteur #(
                             4'd3: pr3 <= fq;  4'd4: pr4 <= fq;  4'd5: pr5 <= fq;
                             default: ;
                         endcase
+                        if (hdr[15:8] == 8'h10) begin tw_we <= 1'b1; tw_i <= fidx; tw_d <= fq; end      // TRI_2D : mot → module triangle
                         fidx <= fidx + 4'd1;
                         if (fidx + 4'd1 == fnum) `GO(S_FG, dispatch(hdr[15:8]))
                         else `GO(S_FG, S_FQ)
@@ -279,6 +294,9 @@ module im1gfx_moteur #(
                     endcase
                     `GO(S_TG, S_IDLE)
                 end
+                if (sh[S_T0]) begin tri_go <= 1'b1; `GO(S_T0, S_T1) end            // TRI_2D : départ
+                if (sh[S_T1]) `GO(S_T1, S_T2)                                       // busy monte 2 cycles après S_T0
+                if (sh[S_T2]) if (!tri_busy) `GO(S_T2, S_IDLE)
                 if (sh[S_KY]) begin st_key   <= pr0; `GO(S_KY, S_IDLE) end
                 if (sh[S_ST]) begin st_state <= pr0; `GO(S_ST, S_IDLE) end
                 if (sh[S_VBL]) if (vb_new) `GO(S_VBL, S_IDLE)
@@ -496,7 +514,7 @@ module im1gfx_moteur #(
     wire        mk1   = (lastw & bx_eo) | km1;
     reg         wreq_d;                            // wreq d'il y a un cycle : wmask contient alors le masque de ce mot
     wire [1:0]  incr  = wreq_d ? ({1'b0, ~wmask[0]} + {1'b0, ~wmask[1]}) : 2'd0;     // mots de 16 bits écrits (GFX_PIX)
-    wire [8:0]  lo_sum = {1'b0, pix_lo} + {7'd0, incr};
+    wire [8:0]  lo_sum = {1'b0, pix_lo} + {7'd0, incr} + {7'd0, pix_add};     // pix_add : mots écrits par TRI_2D (jamais en même temps)
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin

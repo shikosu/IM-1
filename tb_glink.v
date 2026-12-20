@@ -19,10 +19,11 @@
 //    tb_glink_sys_absent  idem SANS carte graphique (RDY_N_GFX = 1) : le programme finit vite et lit 0.
 //
 //  Paramètres de l'étape (rapport 16 §12.2 : « les registres dont l'étape n'est pas faite lisent 0 ») :
-//    ETAPE      (défaut 5, -DGLINK_ETAPE=n) : GFX_FREE et GFX_STAT[2] valent 0 avant l'étape 5 ; aux étapes 1 et 2, GFX_STAT = 0x0021 / 0x0001
+//    ETAPE      (défaut 6, -DGLINK_ETAPE=n) : GFX_FREE et GFX_STAT[2] valent 0 avant l'étape 5 ; aux étapes 1 et 2, GFX_STAT = 0x0021 / 0x0001
 //               exactement, sauf le bit 6 (balayage dans le blanking vertical, étape 2) ; aux étapes 3 et 4, sauf aussi les bits 4, 8, 9
 //               (auto-test de la SDRAM : ce banc n'a pas de puce) et, à l'étape 4, le bit 3 (SWAP) ; à partir de l'étape 5, seuls les bits 0, 1, 2 et 5
 //               (0x0025 au reset : carte prête, moteur au repos [1] = 0, FIFO de commandes vide [2] = 1, 720p) ; GFX_FREE = 1 024.
+//               Étape 6 (TRI_2D) : aucun bit de GFX_STAT ne change (le triangle occupe le moteur : [1] reste 1 pendant le dessin) ; GFX_REJ (0xF0B0) lit 0 au reset.
 //    CORE_REGS  (défaut 1, -DGLINK_CORE_REGS=0) : 1 = GWIN_BANK, GFX_DISP, DISP_*, GFX_SDCAL, GFX_LEDS existent déjà (domaine du cœur, derrière la
 //               FIFO asynchrone : c'est ce qui teste l'ordre écriture → lecture) ; 0 = ils lisent 0 et les écritures sont sans effet.
 //  Convention GFX_CNT (non écrite dans le rapport) : comme im1es_link, la lecture de GFX_CNT se compte elle-même.
@@ -33,7 +34,7 @@
 `timescale 1ns/1ps
 
 `ifndef GLINK_ETAPE
-`define GLINK_ETAPE 5
+`define GLINK_ETAPE 6
 `endif
 `ifndef GLINK_CORE_REGS
 `define GLINK_CORE_REGS 1

@@ -70,6 +70,10 @@ def SWAP(p, base): return [0x0700 | p, (base >> 16) & 0xFFFF, base & 0xFFFF]
 def WAIT_VBL(): return [0x0800]
 def SET_STATE(s): return [0x0900, s & 0xFFFF]
 def UNKNOWN(code, p=0): return [(code << 8) | p]
+# Étape 6 (rapport 16 §25) : TRI_2D (0x10) est dessiné par le moteur et vérifié par tb_gtri ; ce banc 2D ne génère donc plus
+# que les codes 3D encore sautés (0x11-0x14 jusqu'à l'étape 7).
+SAUTES_3D = [0x11, 0x12, 0x13, 0x14]
+
 def SKIP3D(code, rng, p=0):
     """une commande 3D avec ses mots de paramètres : des en-têtes qui ressemblent à des commandes valides (un saut trop court
     les exécuterait : écriture dans la SDRAM ou GFX_CERR + 1)"""
@@ -451,14 +455,14 @@ def hand_cases(rng):
     c.add(UNKNOWN(0x80)); c.add(UNKNOWN(0x16)); c.add(UNKNOWN(0x1F)); c.add(UNKNOWN(0x09 + 0x7F, 0))
     cases.append(c)
 
-    c, L = mk("H15 commandes 3D sautées avec leur longueur (13, 13, 6, 5, 2 mots), sans GFX_CERR", 0x0E2500, [(64, 40)])
+    c, L = mk("H15 commandes 3D encore sautées avec leur longueur (13, 6, 5, 2 mots), sans GFX_CERR", 0x0E2500, [(64, 40)])
     r3 = random.Random(77)
     c.add(L.target(0))
     c.add(FILL(0, 0, 4, 4, 0x1111))
-    for code in (0x10, 0x11, 0x12, 0x13, 0x14):
+    for code in SAUTES_3D:
         c.add(SKIP3D(code, r3, 0x00), code == 0x12)
         c.add(FILL(5 * (code - 0x0F), 10, 4, 4, 0x2000 + code))
-    c.add(SKIP3D(0x10, r3, 0xFF)); c.add(SKIP3D(0x14, r3, 0x07)); c.add(SKIP3D(0x13, r3, 0x80)); c.add(SKIP3D(0x12, r3, 0x01))
+    c.add(SKIP3D(0x11, r3, 0xFF)); c.add(SKIP3D(0x14, r3, 0x07)); c.add(SKIP3D(0x13, r3, 0x80)); c.add(SKIP3D(0x12, r3, 0x01))
     c.add(UNKNOWN(0x17)); c.add(UNKNOWN(0x0A))
     c.add(FILL(0, 30, 10, 3, 0x3333))
     cases.append(c)
@@ -627,7 +631,7 @@ def random_case(rng, k, ncmd, zbase):
             code = rng.choice([0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x15, 0x16, 0x20, 0x7F, 0x80, 0xFE, 0xFF])
             c.add(UNKNOWN(code, rng.getrandbits(8)), drain)
         elif r < 0.91:
-            c.add(SKIP3D(rng.choice([0x10, 0x11, 0x12, 0x13, 0x14]), rng, rng.getrandbits(8)), drain)
+            c.add(SKIP3D(rng.choice(SAUTES_3D), rng, rng.getrandbits(8)), drain)
         elif r < 0.93:
             c.add(SWAP(0, 2 * rng.randrange(0, 0x1FFFFF)), drain)
         elif r < 0.935 and not used_vbl:
@@ -666,7 +670,8 @@ def model_case(k, zbase, n, avec_swap, extremes):
     c = Case("L%02d liste de gfx_model.liste_aleatoire (graine %d, swap %s, extrêmes %.2f)" % (k, 5000 + k, avec_swap, extremes),
              zbase, lay.n + mx)
     c.ini = init_random(rng, c.zn, 0.4)
-    words = gfx_model.liste_aleatoire(rng, n, list(lay.S), avec_swap=avec_swap, avec_vbl=False, extremes=extremes)
+    words = gfx_model.liste_aleatoire(rng, n, list(lay.S), avec_swap=avec_swap, avec_vbl=False, extremes=extremes,
+                                    codes_3d=SAUTES_3D)
     c.add(words)
     return c
 

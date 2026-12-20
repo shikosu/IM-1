@@ -11,6 +11,9 @@
 #             avec tb_gvid.v (gvid_chk) et le modèle de puce
 #   D01-D25 : étape 5, FIFO de commandes + moteur 2D → bancs de tb_g2d.v (tb_g2dfifo, tb_g2dswap, tb_g2d, tb_g2d720, tb_g2d54) ;
 #             fautes dans gfx/moteur_gfx.v et dans la partie FIFO / registres de gfx/gfx_ref.v ; gen_2d.py est lancé avant
+#   T01-Tnn : étape 6, TRI_2D (3D en coordonnées d'écran) → bancs de tb_gtri.v (tb_gtri_rej, tb_gtri_z, tb_gtri_maille, tb_gtri,
+#             tb_gtri720 ; tb_gtri54 seulement avec -b) ; fautes dans gfx/tri_gfx.v (et le compteur GFX_REJ / GFX_PIX de gfx/gfx_ref.v). Ils se
+#             compilent avec tb_gvid.v et le modèle de puce ; gfx/verif/gen_tri.py est lancé tout seul avant les bancs.
 #
 #   python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v                             tous les mutants, chacun avec ses bancs
 #   python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v M05 V12                     ceux-là seulement
@@ -50,7 +53,9 @@ TB_FILE = {"tb_gmire": "tb_gvid.v", "tb_gmire720": "tb_gvid.v", "tb_gtexte": "tb
            "tb_gimg720": ("tb_gimg.v", "tb_gvid.v"), "tb_gdbuf": ("tb_gimg.v", "tb_gvid.v"),
            "tb_g2d": ("tb_g2d.v", "tb_gvid.v"), "tb_g2dfifo": ("tb_g2d.v", "tb_gvid.v"), "tb_g2dswap": ("tb_g2d.v", "tb_gvid.v"),
            "tb_g2d720": ("tb_g2d.v", "tb_gvid.v"), "tb_g2d54": ("tb_g2d.v", "tb_gvid.v")}
-COMPAGNONS = ["gfx/video_gfx.v", "gfx/tmds_gfx.v", "gfx/sdram_gfx.v", "gfx/moteur_gfx.v", MODELE]
+for _b in ("tb_gtri", "tb_gtri_rej", "tb_gtri_maille", "tb_gtri_z", "tb_gtri720", "tb_gtri54"):   # étape 6
+    TB_FILE[_b] = ("tb_gtri.v", "tb_gvid.v")
+COMPAGNONS = ["gfx/video_gfx.v", "gfx/tmds_gfx.v", "gfx/sdram_gfx.v", "gfx/moteur_gfx.v", "gfx/tri_gfx.v", MODELE]
 RUN_TIMEOUT = 2400                                                    # s par simulation
 
 # (nom, description, rôle du fichier, module (ou None = tout le fichier), ancre (regex ou None), motif (regex),
@@ -249,7 +254,7 @@ MUTANTS = [
     # ---- interpréteur : longueurs, codes inconnus ----
     ("D09", "code 0x14 (TRI) compte comme commande inconnue", "carte", "im1gfx_moteur", None,
      r"c\s*<=\s*8'h14\s*\)", "c <= 8'h13)", False),
-    ("D10", "code 0x10 (TRI_2D) saute 12 mots au lieu de 13", "carte", "im1gfx_moteur", None,
+    ("D10", "code 0x10 (TRI_2D) : 11 mots lus au lieu de 12 apres l'en-tete", "carte", "im1gfx_moteur", None,
      r"8'h10:\s*plen\s*=\s*4'd12", "8'h10: plen = 4'd11", False),
     # ---- commandes 2D ----
     ("D11", "CLEAR p = 2 : le plan Z recoit la couleur (champs couleur et z echanges)", "carte", "im1gfx_moteur", None,
@@ -288,6 +293,54 @@ MUTANTS = [
     #  Ce n'est pas un defaut observable avec ce CPU : inversion sans effet, a ne pas ecrire dans le rapport comme verifiee.)
     ("D25", "moteur : rafales de 256 mots (au lieu de 64) : la fenetre attend trop longtemps", "carte", "im1gfx_core", None,
      r"(MOT_BURST\s*=\s*)64\b", r"\g<1>256", False),
+    # ================ ÉTAPE 6 : TRI_2D (bancs de tb_gtri.v ; mutants « T ») ================
+    # ---- rejets, échange des sommets, compteur GFX_REJ (R12-R15) ----
+    ("T01", "TRI_2D : D = 0 n'est pas rejete (triangle plat dessine avec une division par 0)", "carte", "im1gfx_tri", None,
+     r"dz\s*<=\s*\(ps\s*==\s*37'sd0\)", "dz <= 1'b0", False),
+    ("T02", "TRI_2D : l'elimination des faces arriere (SET_STATE[3]) est ignoree", "carte", "im1gfx_tri", r"M_REJ\s*:",
+     r"if\s*\(cull\)\s*begin\s*rej", "if (1'b0) begin rej", False),
+    ("T03", "GFX_REJ : un rejet compte pour 2", "carte", "im1gfx_core", None,
+     r"rej_cnt\s*<=\s*rej_cnt\s*\+\s*16'd1", "rej_cnt <= rej_cnt + 16'd2", False),
+    ("T04", "GFX_REJ : la lecture ne remet pas le compteur a 0", "carte", "im1gfx_core", None,
+     r"if\s*\(rd_rej\)\s*rej_cnt\s*<=\s*\{15'd0,\s*tri_rej\}", "if (1'b0) rej_cnt <= {15'd0, tri_rej}", False),
+    ("T05", "TRI_2D : l'echange des sommets 1 et 2 oublie la couleur (ombrage de Gouraud)", "carte", "im1gfx_tri", None,
+     r"(vz1\s*<=\s*vz2;\s*)vc1\s*<=\s*vc2;", r"\1", False),
+    ("T06", "TRI_2D : l'echange des sommets 1 et 2 oublie le z", "carte", "im1gfx_tri", None,
+     r"(vy1\s*<=\s*vy2;\s*)vz1\s*<=\s*vz2;", r"\1", False),
+    # ---- règle haut-gauche, boîte englobante, découpe en travées ----
+    ("T07", "TRI_2D : regle haut-gauche de l'arete 0 inversee quand A = 0 (arete horizontale)", "carte", "im1gfx_tri", None,
+     r"\(Ar0\s*==\s*18'sd0\)\s*&\s*\(Br0\s*>\s*18'sd0\)", "(Ar0 == 18'sd0) & (Br0 < 18'sd0)", False),
+    ("T08", "TRI_2D : arete 2 incluse quand E = 0 (pixels de l'arete dessines par les deux triangles voisins)", "carte", "im1gfx_tri", None,
+     r"wire\s+in2\s*=\s*\(ec2\s*>\s*38'sd0\)", "wire in2 = (ec2 >= 38'sd0)", False),
+    ("T09", "TRI_2D : boite englobante, bord gauche arrondi a 8/16 au lieu de 7/16 (pixel dont le centre est sur le bord perdu)", "carte", "im1gfx_tri", None,
+     r"t_pxmin\s*=\s*\(bxn\s*\+\s*18'sd7\)", "t_pxmin = (bxn + 18'sd8)", False),
+    ("T10", "TRI_2D : le bas de la boite n'est coupe qu'a la ligne H (une ligne sous la cible est ecrite)", "carte", "im1gfx_tri", None,
+     r"\(t_pymax\s*>\s*hm1\)\s*\?", "(t_pymax > hm1 + 18'sd1) ?", False),
+    ("T19", "TRI_2D : apres 254 pixels d'une rangee, le reste de la rangee est abandonne (travee coupee)", "carte", "im1gfx_tri", None,
+     r"(cn\s*==\s*9'd253\)\s*begin\s*fs\s*<=\s*F_ADDR;\s*more\s*<=\s*)1'b1", r"\g<1>1'b0", False),
+    # ---- test Z et écriture Z (R13) ----
+    ("T11", "TRI_2D : test Z non strict (>= au lieu de >)", "carte", "im1gfx_tri", None,
+     r"qE\[31:16\]\s*>\s*qZ\[15:0\]", "qE[31:16] >= qZ[15:0]", False),
+    ("T12", "TRI_2D : l'ecriture Z (SET_STATE[1]) n'a lieu qu'avec le test Z (SET_STATE[0])", "carte", "im1gfx_tri", None,
+     r"fph\s*==\s*2'd1\s*&&\s*zwr", "fph == 2'd1 && zwr && ztest", False),
+    ("T13", "TRI_2D : le Z du tampon n'est jamais lu (test toujours passe)", "carte", "im1gfx_tri", None,
+     r"fph\s*<=\s*ztest\s*\?\s*2'd0\s*:\s*2'd1", "fph <= 2'd1", False),
+    ("T14", "TRI_2D : comparaison Z faite en nombres signes (z >= 32768 se croit negatif)", "carte", "im1gfx_tri", None,
+     r"qE\[31:16\]\s*>\s*qZ\[15:0\]", "$signed(qE[31:16]) > $signed(qZ[15:0])", False),
+    # ---- Gouraud, gradients (diviseur), saturation ----
+    ("T15", "TRI_2D : la couleur de Gouraud n'est pas utilisee (couleur du sommet 0 partout)", "carte", "im1gfx_tri", None,
+     r"gour\s*\?\s*\{r8", "1'b0 ? {r8", False),
+    ("T16", "TRI_2D : diviseur, quotient negatif : bits non complementes (tronque vers 0 au lieu de floor)", "carte", "im1gfx_div", None,
+     r"ge\s*\^\s*ng\}", "ge}", False),
+    ("T17", "TRI_2D : diviseur, numerateur negatif : le -1 (20 uns) est remplace par 0 (ceil au lieu de floor)", "carte", "im1gfx_div", None,
+     r"\{20\{neg\}\}", "{20{1'b0}}", False),
+    ("T18", "TRI_2D : saturation d'une composante de couleur negative oubliee (u < 0 donne un mod 256)", "carte", "im1gfx_tri", r"function\s*\[7:0\]\s*clc",
+     r"if\s*\(u\[47\]\)\s*clc\s*=\s*8'd0;\s*else\s*", "", False),
+    # ---- GFX_PIX, masque d'écriture, arbitrage ----
+    ("T20", "TRI_2D : GFX_PIX compte 1 quand les 2 pixels d'un mot sont ecrits", "carte", "im1gfx_tri", None,
+     r"pix_add\s*<=\s*\{wE\s*&\s*wO,\s*wE\s*\^\s*wO\}", "pix_add <= {1'b0, wE | wO}", False),
+    ("T21", "SDRAM : le moteur / triangle passe avant la fenetre du CPU (latence de la fenetre non bornee)", "carte", "im1gfx_sdram", None,
+     r"c_req\[1\]\s*\?\s*2'd1\s*:\s*c_req\[2\]\s*\?\s*2'd2", "c_req[2] ? 2'd2 : c_req[1] ? 2'd1", False),
 ]
 
 # famille d'un mutant → bancs lancés par défaut (option -b : ces bancs-là pour tous les mutants choisis)
@@ -296,6 +349,7 @@ BENCHES_SDRAM = ["tb_gsdram", "tb_gsdram54"]                           # étape 
 BENCHES_MODELE = ["tb_gmodel"]                                         # étape 3 : S20-S22 (modèle de puce)
 BENCHES_IMAGE = ["tb_gdbuf", "tb_gimg", "tb_gimg480", "tb_gimg720"]    # étape 4 : I01-I15 (du plus court au plus long : voir -k)
 BENCHES_MOTEUR = ["tb_g2dfifo", "tb_g2dswap", "tb_g2d", "tb_g2d720", "tb_g2d54"]   # étape 5 : D01-D25 (du plus court au plus long)
+BENCHES_TRI = ["tb_gtri_rej", "tb_gtri_z", "tb_gtri_maille", "tb_gtri", "tb_gtri720"]   # étape 6 : T01-Tnn (tb_gtri54 : -b)
 
 
 def famille(name):
@@ -303,8 +357,12 @@ def famille(name):
         return BENCHES_VIDEO
     if name.startswith("I"):
         return BENCHES_IMAGE
+    if name == "D10":                                                  # étape 6 : TRI_2D est dessiné, plus sauté ; seuls ses bancs l'envoient
+        return BENCHES_TRI
     if name.startswith("D"):
         return BENCHES_MOTEUR
+    if name.startswith("T"):
+        return BENCHES_TRI
     if name.startswith("S"):
         return BENCHES_MODELE if int(name[1:]) >= 20 else BENCHES_SDRAM
     return BENCHES
@@ -418,7 +476,7 @@ def main():
             stop_kill = True; i += 1; continue
         if a == "-b":
             only_b = args[i + 1].split(","); i += 2; continue
-        if re.fullmatch(r"[MVSID]\d+", a):
+        if re.fullmatch(r"[MVSIDT]\d+", a):
             wanted.add(a)
         else:
             files.append(a)
@@ -429,7 +487,7 @@ def main():
     if only_b:
         benches = list(only_b)
     else:
-        benches = [b for b in BENCHES + BENCHES_VIDEO + BENCHES_SDRAM + BENCHES_MODELE + BENCHES_IMAGE + BENCHES_MOTEUR if any(b in mb(m[0]) for m in sel)]
+        benches = [b for b in BENCHES + BENCHES_VIDEO + BENCHES_SDRAM + BENCHES_MODELE + BENCHES_IMAGE + BENCHES_MOTEUR + BENCHES_TRI if any(b in mb(m[0]) for m in sel)]
     role, others = {}, []
     for f in files:
         p = f if os.path.isabs(f) else os.path.join(ROOT, f)
@@ -473,6 +531,12 @@ def main():
         if r.returncode != 0:
             print("ECHEC gfx/mutants.py : gfx/verif/gen_2d.py : " + (r.stdout + r.stderr)[-300:])
             sys.exit(2)
+    if any(b.startswith("tb_gtri") for b in benches):                   # listes de commandes et mémoire attendue de l'étape 6
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "gfx", "verif", "gen_tri.py")],
+                           capture_output=True, text=True, cwd=ROOT)
+        if r.returncode != 0:
+            print("ECHEC gfx/mutants.py : gfx/verif/gen_tri.py : " + (r.stdout + r.stderr)[-200:])
+            sys.exit(2)
     print("carte : %s ; CPU : %s ; autres : %s ; bancs : %s" % (os.path.relpath(gfx0, ROOT), os.path.relpath(cpu0, ROOT),
           " ".join(os.path.relpath(p, ROOT) for p in extra0) or "-", " ".join(benches)), flush=True)
 
@@ -482,9 +546,9 @@ def main():
         if wanted and name not in wanted:
             continue
         path, src = role[rl]
-        if module and not re.search(r"\bmodule\s+%s\b" % re.escape(module), src):   # module dans un autre fichier ?
+        if module and not re.search(r"\bmodule\s+%s\b" % re.escape(module), mask_comments(src)):   # module dans un autre fichier ?
             for (p, t) in [role["carte"], role["cpu"]] + others:
-                if re.search(r"\bmodule\s+%s\b" % re.escape(module), t):
+                if re.search(r"\bmodule\s+%s\b" % re.escape(module), mask_comments(t)):
                     path, src = p, t
                     break
         new, why = apply(src, module, anchor, pat, repl, every)

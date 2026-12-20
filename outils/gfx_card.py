@@ -35,7 +35,16 @@ décodage) ; SWAP change DISP_BASE_H/L (lus par le CPU) et la nouvelle base est 
     et le moment des SWAP en dépendent.
   Reset du bus : FIFO vidée, moteur remis à l'état du §6.2, compteurs à 0 (la SDRAM reste). Option `moteur=False` : la FIFO se
   remplit sans que personne ne la vide (pour tester GFX_LOST).
-Le paramètre `etape` dit jusqu'où le RTL est arrivé : ce qui n'existe pas encore sur la vraie carte lit 0 (§6.2, §12.2). Défaut : 5.
+Étape 6 (3D en coordonnées d'écran, GfxCard(etape=6)) : le moteur exécute aussi TRI_2D (0x10, 13 mots ; gfx_model.Moteur(tri_2d=True),
+règles du §11 et R11-R20 de la docstring de Moteur) ; GFX_REJ (0xF0B0) compte les triangles rejetés (D = 0, face arrière : §11.2) et
+est remis à 0 à la lecture ; GFX_PIX compte aussi les pixels des triangles (couleur + Z écrit). Les codes 0x11-0x14 (étape 7) restent sautés.
+  Coût estimé d'un TRI_2D, en cycles de clk_core : 3 + 13 (décodage et lecture des mots, comme les autres commandes) ; triangle rejeté
+    ou de boîte vide : + 8 (calcul de D et de la boîte) ; sinon + 40 de « setup » (D, 3 × (A, B), 4 divisions de gradients par un
+    diviseur séquentiel ≈ 4 × 8 = 32 cycles + origines) puis 2,2 cycles par pixel TESTÉ de la boîte englobante découpée (chiffre du
+    §7.3 : une travée de 30 pixels coûte 66 cycles, Z lu + Z écrit + couleur écrite + 3 mises en route de rafale). [À VÉRIFIER avec
+    le RTL de l'étape 6 : ces deux chiffres (40 et 2,2) sont des estimations ; seuls GFX_STAT[1], GFX_FREE et le moment des SWAP en dépendent.]
+Le paramètre `etape` dit jusqu'où le RTL est arrivé : ce qui n'existe pas encore sur la vraie carte lit 0 (§6.2, §12.2). Défaut : 5
+(l'étape 6 est demandée par GfxCard(etape=6) : avant, les codes 3D sont sautés et GFX_REJ lit 0).
 
 Trois parties, comme le matériel :
   1. le PONT de la carte CPU (im1r_gbridge, §5.2, §5.5, §12.1) : quelles écritures du CPU partent vers la carte
@@ -73,6 +82,7 @@ Utilisation :
     cpu.gfx = GfxCard(etape=3, sd_alias=1 << 13)     # défaut : ligne d'adresse coupée : la banque b+2 tombe sur b (b[1] perdu)
     cpu.gfx = GfxCard(etape=4)              # images F16 : DISP_*, double tampon au blanking vertical, GFX_STAT[3]
     cpu.gfx = GfxCard(etape=5)              # FIFO de commandes + moteur 2D (GFX_FREE, GFX_LOST, GFX_STAT[1], [2] et [10], GFX_PIX…), défaut
+    cpu.gfx = GfxCard(etape=6)              # + TRI_2D (3D en coordonnées d'écran) et GFX_REJ
     cpu.gfx = GfxCard(etape=2)              # comme avant l'étape 3 (pas de SDRAM, pas d'images, pas de commandes)
     cpu.gfx.settle()                        # (tests) finit toutes les commandes en attente avant de relire la SDRAM
     img = cpu.gfx.screen(cpu.cycles)        # image active de la carte (liste de lignes de pixels RVB 24 bits)
@@ -103,6 +113,10 @@ COST_BURST = 8                  # mise en route d'une rafale de SDRAM (64 mots d
 COST_PIXEL = 0.5                # un mot de 16 bits en rafale (2 pixels par cycle) ; BLIT : lecture + écriture = 1 cycle par pixel
 COST_LINE_STEP = 4.39           # LINE : un pas de Bresenham (tous, même hors de la cible)
 COST_LINE_WRITE = 1.68          # LINE : en plus, un pixel écrit dans la cible (4,39 + 1,68 = 6,07)
+# coût de TRI_2D (étape 6, ESTIMATION d'après §7.3, à vérifier avec le RTL), en cycles de clk_core
+COST_TRI_SETUP = 88             # setup d'un triangle dessiné, mesuré sur gfx/tri_gfx.v (étape 6) : 79 cycles en plat, 88 en Gouraud ; on garde le pire
+COST_TRI_PIXEL = 2.2            # par pixel testé de la boîte englobante découpée (§7.3 : 66 cycles pour une travée de 30 pixels)
+COST_TRI_REJ = 8                # triangle rejeté ou de boîte vide : seulement D et la boîte
 
 
 def motif16(a22, inv=0):
@@ -231,7 +245,7 @@ class GfxCard:
         self._pixfrac = 0               # pixels écrits pas encore comptés dans GFX_PIX (÷ 256)
         self.eng_t = float(cycles)      # cycle CPU où le moteur sera libre
         self.cur_end = float(cycles)    # fin de la commande en cours
-        self.model = Moteur(SdramVue(self)) if self.etape >= 5 else None
+        self.model = Moteur(SdramVue(self), tri_2d=self.etape >= 6) if self.etape >= 5 else None
         self.swap_log = []              # (base, attend, cycle du décodage, cycle où le moteur repart) de chaque SWAP (pour les tests)
         self.fifo_max = 0               # plus grand nombre de mots vus dans la FIFO de commandes (pour les tests)
         self.vreg = [0, 0, 0, 0x0F, 0, 0, 0, 0]     # 0xF010-0xF017 au reset, comme la carte CPU (VID_COLORS = 0x0F)
@@ -616,10 +630,11 @@ class GfxCard:
         """Exécute UNE commande complète qui démarre au cycle CPU `start` (ses mots quittent la FIFO à cet instant)."""
         m = self.model
         code, p = words[0] >> 8, words[0] & 0xFF
-        c0, x0 = m.compteurs['cerr'], m.compteurs['pix']
+        c0, x0, r0 = m.compteurs['cerr'], m.compteurs['pix'], m.compteurs.get('rej', 0)
         a0 = dict(m.acces)
         m.execute(words)
         self.cerr = (self.cerr + m.compteurs['cerr'] - c0) & MASK
+        self.rej = (self.rej + m.compteurs.get('rej', 0) - r0) & MASK        # GFX_REJ (étape 6)
         tot = self._pixfrac + m.compteurs['pix'] - x0
         self.pix = (self.pix + (tot >> 8)) & MASK                 # GFX_PIX = pixels écrits ÷ 256
         self._pixfrac = tot & 255
@@ -627,6 +642,8 @@ class GfxCard:
         core = COST_CMD + len(words) + da['rafales'] * COST_BURST + da['mots'] * COST_PIXEL
         if da['pas']:
             core += da['pas'] * COST_LINE_STEP + (m.compteurs['pix'] - x0) * COST_LINE_WRITE
+        if da.get('tri') or da.get('tri_court'):                  # TRI_2D (étape 6)
+            core += da['tri'] * COST_TRI_SETUP + da['boite'] * COST_TRI_PIXEL + da['tri_court'] * COST_TRI_REJ
         end = start + core / CORE_PER_CPU
         if code == 0x07:                                          # SWAP : DISP_BASE_H/L (prise au blanking vertical)
             base, attend = m.swaps[-1]

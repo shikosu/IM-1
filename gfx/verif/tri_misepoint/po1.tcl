@@ -1,0 +1,23 @@
+# build_gfx.tcl : synthèse de la carte graphique 720p en ligne de commande (rapport 16 §13.1)
+# Usage (depuis la racine du dépôt) :  sh gfx/gw_build.sh gfx/build_gfx.tcl <dossier de travail>
+# gw_sh écrit le dossier impl/ dans le dossier de travail. Les sources sont prises À CÔTÉ de ce script.
+# Police : Gowin lit le $readmemh à partir du dossier de video_gfx.v : im1gfx_top lui donne "../font_ref.hex"
+# (racine du dépôt). Si le journal contient « EX3988 : Cannot open file », la police est vide : vérifier le chemin.
+# Résultats : impl/gwsynthesis/gfx_720_syn.rpt.html, impl/pnr/gfx_720.rpt.txt (ressources),
+#             impl/pnr/gfx_720.tr (timing en texte), impl/pnr/gfx_720.fs (bitstream).
+set D /Users/shikosu/Documents/IM-1-gfx6/gfx
+set_device -device_version C GW2AR-LV18QN88C8/I7
+add_file $D/gfx_ref.v
+add_file $D/video_gfx.v
+add_file $D/tmds_gfx.v
+add_file $D/sdram_gfx.v
+add_file $D/moteur_gfx.v
+add_file $D/tri_gfx.v
+add_file $D/gfx_ref.cst
+add_file $D/gfx_ref.sdc
+set_option -top_module im1gfx_top
+set_option -verilog_std v2001
+set_option -output_base_name gfx_720
+set_option -place_option 1
+set_option -gen_text_timing_rpt 1
+run all

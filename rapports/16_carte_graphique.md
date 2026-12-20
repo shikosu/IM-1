@@ -1352,3 +1352,88 @@ du contrôleur SDRAM vers le tampon de ligne) est positive mais faible : à reli
    12), puis « RESULTAT : OK ». Une touche rend la main au moniteur.
 6. `RESULTAT : ECHEC` sur les débits seulement : la SDRAM ou la liaison est plus lente que prévu ; relever les trois
    chiffres. Pixels faux : relancer `gfx_sdram.asm` (§22.4).
+
+## 25. Étape 6 — triangles en coordonnées d'écran (`TRI_2D`), Z séparé, ombrage plat et Gouraud, rejets
+
+### 25.1 Les fichiers
+
+| Fichier | Contenu |
+|---|---|
+| `gfx/tri_gfx.v` | `im1gfx_div` (diviseur séquentiel exact, 1 bit par cycle) et `im1gfx_tri` : rejets (§11.2), setup (§11.3 : D, fonctions d'arête, 8 gradients par 8 diviseurs en parallèle), parcours de la boîte découpée, test Z strict (§11.4), écriture par travées de 254 pixels au plus (tampons pairs/impairs et Z lu : 3 BSRAM) ; 2 multiplieurs 18×18, aucune multiplication par pixel |
+| `gfx/moteur_gfx.v`, `gfx/gfx_ref.v` | l'interpréteur passe les 12 mots d'un `TRI_2D` au module (`tw_we`, `tw_i`, `tw_d`), le lance et lui laisse le client n° 2 de l'arbitre SDRAM jusqu'à la fin ; registre `GFX_REJ` (0xF0B0, remis à 0 à la lecture) |
+| `gfx/build_gfx*.tcl`, `gfx/run_gfx_tests.sh`, `tb_glink.v` | `tri_gfx.v` ajouté ; option de placement `set_option -place_option 1` (nom de l'option [À VÉRIFIER] dans le guide de `gw_sh` : elle a donné ≈ 2 ns de marge) ; `tb_glink` par défaut à l'étape 6 (aucun bit de `GFX_STAT` ne change) |
+| `outils/gfx_model.py` | `Moteur(mem, tri_2d=True)` : `TRI_2D` bit à bit (règles R11-R20 de sa docstring) ; `liste_aleatoire(..., codes_3d=…)` |
+| `outils/gfx_card.py`, `outils/test_gfx_tri_emu.py` | `GfxCard(etape=6)` ; coût `COST_TRI_SETUP` = 88 cycles (mesuré sur le RTL : 79 en plat, 88 en Gouraud ; le modèle de coût disait 40), 2,2 cycles par pixel de la boîte ; test émulateur |
+| `gfx/verif/gen_2d.py` | le banc 2D ne génère plus `TRI_2D` (dessiné, vérifié par les bancs de l'étape 6) : seuls 0x11-0x14 restent « sautés » |
+| `tb_gtri.v`, `gfx/verif/gen_tri.py` | bancs du vérificateur (écrits d'après le rapport et le modèle, sans décider du comportement d'après le RTL) et générateur des listes, de la mémoire attendue, de `GFX_REJ` et de `GFX_PIX` ; un second rastériseur indépendant (`Mini`) doit donner le même résultat que le modèle |
+| `gfx/mutants.py`, `gfx/verif/LISEZMOI.md` | mutants T01-T21 ; la recherche du module d'un mutant ignore maintenant les commentaires |
+| `gfx/verif/tri_misepoint/` | bancs de mise au point de l'agent RTL (gardés pour mémoire, pas lancés par les scripts) |
+
+### 25.2 Règles que le rapport n'écrivait pas (R11-R20, les mêmes dans le RTL et le modèle)
+
+- R11 : un `TRI_2D` ne peut pas être « hors format S12.4 » (ses x, y sont déjà des entiers 16 bits signés) ; seuls D = 0
+  et « D < 0 avec élimination des faces arrière » le rejettent (un seul `GFX_REJ` + 1 par triangle) ;
+- R12 : une boîte vide après découpage (triangle hors cible, cible vide) n'est **pas** un rejet : rien n'est lu ni écrit ;
+- R13 : `SET_STATE` : [0] test Z, [1] écriture Z, [2] Gouraud, [3] faces arrière ; l'écriture Z ne dépend pas du test ;
+  test strict z_pixel > Z_tampon ;
+- R14 : ombrage plat = c0 telle quelle ; Gouraud : R8/V8/B8 tirés de RGB565 par recopie des bits de poids fort (§7.2) ;
+- R15 : l'échange des sommets 1 et 2 (D < 0 sans élimination) emporte x, y, z **et** couleur ;
+- R16 : `GFX_PIX` compte chaque mot écrit (couleur, et Z s'il est écrit) ;
+- R17 : plan Z et plan couleur qui se recouvrent : résultat non défini pour le matériel (les générateurs ne le font pas) ;
+- R18 : calculs exacts, seuls les wrap48 du §11.3 ; R19 : adresses modulo 2^22 ; R20 : l'ordre des écritures dans un
+  triangle est sans importance (aucun pixel visité deux fois).
+
+### 25.3 Ce que les bancs vérifient
+
+| Banc | Vérifie |
+|---|---|
+| `gen_tri.py` (≈ 3 s) | listes et mémoire attendue ; le modèle et le second rastériseur `Mini` donnent la même mémoire, le même `GFX_REJ` et le même `GFX_PIX` sur tous les cas |
+| `tb_gtri_rej` (≈ 25 s) | 24 cas, un par règle de rejet ou de non-rejet (D = 0 sous toutes ses formes, face arrière avec et sans élimination, hors cible, boîte vide, cible vide, coordonnées extrêmes) ; `GFX_REJ` remis à 0 à la lecture ; la commande suivante est exécutée |
+| `tb_gtri_z` (≈ 2 min) | 11 cas : test Z strict, écriture Z sans test, le plus proche gagne quel que soit l'ordre, Z ≥ 32 768, Gouraud et saturation |
+| `tb_gtri_maille` (≈ 2 min) | 29 maillages (éventails, grilles, rectangles de 305 px de large) : chaque pixel écrit **exactement une fois**, aucun hors de la surface (« voisins sans trou ni doublon », §11.5) |
+| `tb_gtri` (≈ 2 min) | 21 listes aléatoires mêlant 2D et `TRI_2D` (dont une cible 320 × 8) : SDRAM = modèle mot pour mot |
+| `tb_gtri720`, `tb_gtri54` (≈ 4-10 et 16 min) | 330 triangles avec Z sur une cible 1280×720 balayée, CPU qui martèle la fenêtre 0xE000, à 74,25 et 54 MHz : image exacte, `GFX_ERR` = 0, `GFX_STAT[11]` = 0, `GFX_REJ` = 36, `GFX_PIX` = 3 367 (÷ 256) ; latence de la fenêtre au plus **314 cycles du bus à 74,25 MHz, 405 à 54 MHz** (limite 767) |
+| `test_gfx_tri_emu` (≈ 1 min) | modèle et carte émulée : un test par rejet, voisins sans trou ni doublon, cas calculés à la main, comparaison à un rastériseur indépendant en nombres exacts, coût en temps, 20 mutants du modèle tués |
+
+**Défaut trouvé par le vérificateur et corrigé** : une travée de 254 pixels dont le premier pixel a une adresse impaire
+bloquait le moteur pour toujours (le nombre de mots `nw` = (1 + 254 + 1) / 2 était calculé sur 8 bits : 256 → 0). Cela
+touchait tout triangle de plus de 254 pixels de large, donc le 720p. `nw` est passé à 9 bits dans `gfx/tri_gfx.v`
+(l. 334, 557). Les bancs écrits par l'agent RTL ne dessinaient pas de rangée aussi large : c'est l'intérêt du vérificateur
+indépendant.
+
+**Résultats en simulation (21 décembre 2026)** : **suite complète** (`python3 outils/run_tests_par.py -j 7`) : **132 tests,
+tous passent**, en 2 938 s (machine partagée avec trois sous-agents). Durées des bancs de l'étape : tb_gtri_rej 37 s,
+tb_gtri_z 210 s, tb_gtri_maille 183 s, tb_gtri 141 s, tb_gtri720 992 s, tb_gtri54 1 357 s, test_gfx_tri_emu 22 s. Les
+bancs de l'étape 5, de la carte E/S et de la carte CPU passent sans changement. Pas de contrôle croisé : l'étape 6 ne
+touche ni `im1_ref.v`, ni `im1emu.py`, ni `run_tests.sh`, ni `tb_system_ref.v` (§14).
+
+**Mutants T01-T21** (`python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v T01 … T21 D09 D10 -j 7 -k`, sur le RTL corrigé) :
+**les 21 sont détectés** ; premiers bancs qui les détectent : tb_gtri_rej 13, tb_gtri_z 3, tb_gtri_maille 2, tb_gtri 2,
+tb_gtri720 1 (T21, « le triangle passe avant la fenêtre du CPU » : 28 lectures fausses de la fenêtre). D09 et D10 (longueurs
+des codes 3D) sont toujours détectés : D09 par tb_g2d, D10 (« `TRI_2D` lu avec 11 mots au lieu de 12 ») maintenant par
+tb_gtri_rej, puisque le banc 2D n'envoie plus de `TRI_2D`. Table complète dans `gfx/verif/LISEZMOI.md`.
+
+**Débits mesurés sur le RTL** (cycles de `clk_core`, triangle rectangle, boîte ≈ 2 × pixels dessinés) : setup 79 cycles en
+plat, 88 en Gouraud ; 10 pixels : 144 sans Z, 240 avec Z, 249 avec Z + Gouraud ; 98 pixels : 392 / 777 / 786 ; 1 018
+pixels : 2 149 / 4 138 / 4 148, soit à 74,25 MHz **35 Mpx/s sans Z et 18 Mpx/s avec Z** pour de grands triangles. Le
+budget du §6 (Z séparé : 24-27 Mpx/s de bande passante restante) n'est donc pas la limite : c'est le parcours (≈ 2
+cycles par pixel avec Z, 3 rafales par travée).
+
+**Synthèse (`gw_sh` 1.9.11.03, arbre intégré, 20 décembre 2026)** :
+
+| Carte graphique | Logique | Registres | BSRAM | DSP | Fmax `clk_core` | Fmax `clk_pix` | Pire marge setup / hold |
+|---|---|---|---|---|---|---|---|
+| 720p | 10 443 / 20 736 (51 %) | 6 149 | 13/46 | 9/24 | 88,05 MHz | 91,05 MHz | +2,111 / +0,208 ns, 0 violation |
+| 480p | 10 425 (51 %) | 6 103 | 13/46 | 9/24 | 85,19 MHz | 87,80 MHz (25,2 visés) | +1,729 / +0,211 ns, 0 violation |
+
+Le triangle coûte ≈ 4 600 cases de logique, 3 BSRAM et les DSP (2 multiplieurs 18×18 et les additionneurs 54 bits des
+gradients). Le pire chemin de setup reste dans le contrôleur SDRAM (`u_sdram`), pas dans le triangle. La marge de hold
+en 480p, faible à l'étape 5 (+0,079 ns), remonte à +0,211 ns grâce à l'option de placement. Le plafond de l'étape 9
+(65 % de logique = 13 478 cases, §15) laisse ≈ 3 000 cases pour la géométrie (étape 7) et les modes hérités (étape 8).
+
+### 25.4 Mise en route (fiche d'essai)
+
+L'étape 6 n'a pas de programme d'essai à elle : sur la carte, les triangles sont essayés par `gfx_cube.asm` de l'étape 7
+(§26), dont chaque face passe par le même chemin `TRI_2D`. Avant l'étape 7, la seule vérification possible sur la carte
+est celle de l'étape 5 (`gfx_2d.asm`, §24.4), qui doit toujours donner « RESULTAT : OK » avec le bitstream de l'étape 6
+(le moteur 2D n'a pas changé ; seul le code 0x10 est maintenant dessiné au lieu d'être sauté).
