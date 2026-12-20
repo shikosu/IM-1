@@ -1,0 +1,7 @@
+#!/bin/sh
+SC=/private/tmp/claude-501/s/215974115691/scratchpad/rtl5
+export PETIT=0 TB=tb_m5lat TBF=tb_m5lat TMAX=400_000_000
+$SC/run1.sh $SC/m/L74 -DM5_SKIPA -DM5_NC=114 -DM5_NOPS=700 > $SC/m/L74.out 2>&1 &
+$SC/run1.sh $SC/m/L54 -DM5_SKIPA -DM5_NC=114 -DM5_NOPS=700 -DM5_TCORE=18.5185185 -DM5_CORE_HZ=54_000_000 -DM5_BURST=64 > $SC/m/L54.out 2>&1 &
+$SC/run1.sh $SC/m/L54b -DM5_SKIPA -DM5_NC=114 -DM5_NOPS=700 -DM5_TCORE=18.5185185 -DM5_CORE_HZ=54_000_000 -DM5_BURST=128 > $SC/m/L54b.out 2>&1 &
+wait

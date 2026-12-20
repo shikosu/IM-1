@@ -293,7 +293,7 @@ Valeurs au reset du bus identiques à la carte CPU.
 | 0xF0AD | `DISP_H` | L/É | hauteur en lignes |
 | 0xF0AE | `GFX_SDCAL` | L/É | [1:0] `rd_extra`, [2] front de capture (0 montant, 1 descendant) ; en écriture [15] = relancer l'auto-test (efface la SDRAM) |
 | 0xF0AF | `GFX_LEDS` | L/É | [6] = 1 : LEDs = [5:0] ; 0 : LEDs d'état (§8.5) |
-| 0xF0B0 | `GFX_REJ` | L | triangles rejetés (§11.6), remis à 0 à la lecture |
+| 0xF0B0 | `GFX_REJ` | L | triangles rejetés (§11.2), remis à 0 à la lecture |
 | 0xF0B1 | `GFX_PIX` | L | pixels écrits par le moteur ÷ 256 (mesure de débit), remis à 0 à la lecture |
 | 0xF0B2 | `GFX_CERR` | L | commandes inconnues sautées (§10.1), remis à 0 à la lecture |
 | 0xF0B3 | `GFX_LOST` | L | mots de commande perdus (FIFO pleine), remis à 0 à la lecture |
@@ -416,9 +416,9 @@ bord de l'image active. Elle ne dépend ni de la SDRAM, ni du bus, ni de la cart
 
 ### 8.4 Double tampon
 
-Commande `SWAP` (§10.3) : la nouvelle base d'affichage est prise **au début du prochain blanking vertical** ; le moteur
-n'exécute aucune commande suivante tant que l'échange n'a pas eu lieu (il ne dessine donc jamais dans l'image encore
-affichée). `GFX_STAT[3]` = 1 pendant l'attente. Les écritures directes de `DISP_BASE_H/L` prennent effet au prochain
+Commande `SWAP` (§10.2) : la nouvelle base d'affichage est prise **au début du prochain blanking vertical** ; avec
+p[0] = 1, le moteur n'exécute aucune commande suivante tant que l'échange n'a pas eu lieu (il ne dessine donc jamais dans
+l'image encore affichée) ; avec p[0] = 0 (un seul tampon) il continue. `GFX_STAT[3]` = 1 jusqu'à l'échange. Les écritures directes de `DISP_BASE_H/L` prennent effet au prochain
 blanking vertical aussi (copie des registres d'affichage, §4.2).
 
 ### 8.5 LEDs de la carte graphique (allumées = vrai)
@@ -682,6 +682,7 @@ Carte graphique en 720p (`gw_sh` 1.9.11.03), étape par étape ; le détail et l
 | 2 (image, texte) | 1 164 (6 %) | — | 5/46 | 124,2 / 122,5 MHz | +5,30 ns |
 | 3 (SDRAM) | 1 925 (10 %) | 1 835 | 5/46 | 114,7 / 105,2 MHz | +3,96 ns |
 | 4 (images F16) | 2 625 (13 %) | 2 298 | 8/46 | 94,46 / 89,59 MHz | +2,31 ns |
+| 5 (moteur 2D) | 5 866 (29 %) | 3 938 | 10/46 | 89,56 / 95,97 MHz | +2,30 ns |
 
 Plafonds du §13.2 : logique ≤ 65 %, BSRAM ≤ 36/46, marge ≥ +0,5 ns : tenus.
 
@@ -1255,3 +1256,99 @@ Aucun changement (§20.3). Un écran HDMI sur la carte graphique.
    SD, puis `run gfx_img.imx PHOTO.F16` (après `python3 outils/mkimx.py exemples/gfx_img.asm exemples/GFX_IMG.IMX`).
 5. Image qui tremble, lignes décalées ou noires : lire `GFX_STAT` (0xF0A1) : bit 11 = 1 → le débit manque (le repli à 54 MHz le réduirait encore : afficher plutôt en ×2) ;
    bit 9 = 1 → la SDRAM (§22.4).
+
+## 24. Étape 5 — FIFO de commandes et moteur 2D
+
+### 24.1 Les fichiers
+
+| Fichier | Contenu |
+|---|---|
+| `gfx/moteur_gfx.v` | `im1gfx_moteur` : FIFO de commandes de 1 024 mots (1 BSRAM), interpréteur, CLEAR, FILL_RECT, LINE, BLIT (tampon d'une ligne, 1 BSRAM), SET_KEY, SWAP, WAIT_VBL, SET_STATE ; rafales de 64 mots de 32 bits au plus (`BURST_MAX`) ; multiplieur séquentiel pour l'adresse d'un début de ligne seulement (aucune multiplication par pixel) |
+| `gfx/gfx_ref.v` | moteur branché comme client 2 de l'arbitre SDRAM ; `GFX_FREE`, `GFX_CMD`, `GFX_PIX`, `GFX_CERR`, `GFX_LOST` ; `GFX_STAT[1, 2, 3, 10]` ; paramètre `MOT_BURST` (64) |
+| `gfx/sdram_gfx.v`, `gfx/build_gfx*.tcl`, `tb_glink.v` | commentaire ; `moteur_gfx.v` ajouté à la synthèse ; `tb_glink` vérifie les bits de `GFX_STAT` de l'étape 5 |
+| `tb_g2d.v`, `gfx/verif/gen_2d.py` | bancs du vérificateur (écrits d'après le rapport sans lire le RTL) et générateur des listes et des résultats attendus |
+| `gfx/mutants.py` | mutants D01-D25 ; option `-k` réécrite (les bancs d'un mutant tournent l'un après l'autre et s'arrêtent au premier qui le détecte) |
+| `gfx/verif/moteur_misepoint/` | bancs de mise au point de l'agent RTL (gardés pour mémoire, pas lancés par les scripts) |
+| `outils/gfx_model.py` | modèle de référence du moteur (`Moteur`), règles R1-R10, générateur `liste_aleatoire` |
+| `outils/gfx_card.py`, `outils/test_gfx_2d_emu.py` | émulation de la FIFO et du moteur (temps estimé d'après les débits mesurés sur le RTL) ; test (120 contrôles) |
+| `outils/mk_gfx_2d.py`, `outils/gfx_2d.tpl`, `exemples/gfx_2d.asm`, `exemples/GFX_2D.IMX` | démo 2D : le programme est écrit dans le gabarit, les tables de commandes et les pixels attendus sont calculés par le modèle (ne pas modifier `gfx_2d.asm` à la main) |
+| `exemples/GFX_IMG.IMX` | l'étape 4 ne l'avait pas fabriqué |
+
+### 24.2 Règles que le rapport n'écrivait pas
+
+Choisies par les agents (en tête de `moteur_gfx.v` et dans la docstring de `gfx_model.py`), les mêmes dans le RTL et le
+modèle, confirmées par les bancs du vérificateur :
+- au reset du bus, les 3 surfaces valent W = H = 0 : rien n'est dessiné avant le premier `SET_TARGET` ; état 0x0003,
+  `KEY` = 0 ; le reset du bus vide la FIFO, arrête le moteur, annule un `SWAP` en attente et remet `GFX_LOST`,
+  `GFX_CERR`, `GFX_PIX` à 0, mais garde la SDRAM ;
+- bases forcées paires, W et H non signés, adresses modulo 2^22 ; coordonnées sur 16 bits signés, calcul exact (sans
+  débordement) ; W impair hors contrat ;
+- `GFX_PIX` compte chaque mot de 16 bits écrit (couleur et Z, donc un `CLEAR` couleur + Z de 640×360 compte 460 800) ;
+  un pixel transparent n'est ni écrit ni compté ; le reste de la division par 256 est gardé d'une lecture à l'autre ;
+- `SWAP` écrit `DISP_BASE_H/L` d'un seul coup (contrairement au CPU, qui écrit les deux registres l'un après l'autre,
+  §23.2) ; `GFX_STAT[3]` = 1 jusqu'au blanking, avec p[0] = 0 comme avec p[0] = 1 ;
+- `WAIT_VBL` attend le **prochain** début de blanking (lancé pendant un blanking, il attend le suivant) ;
+- codes 0x10-0x14 (3D, étapes 6-7) : sautés avec leur longueur complète (13, 13, 6, 5, 2 mots), sans effet ni
+  `GFX_CERR` ; autre code inconnu : en-tête seul sauté, `GFX_CERR` + 1 ;
+- `BLIT` sur la même surface : lignes de bas en haut si dy > sy, segments de droite à gauche si dx > sx (résultat
+  « comme si toute la source était lue avant d'écrire », §10.2) ; segments de 1 020 pixels au plus.
+
+### 24.3 Ce que les bancs vérifient
+
+| Banc | Vérifie |
+|---|---|
+| `gen_2d.py` | 50 listes (30 cas écrits à la main, 14 aléatoires, 4 de `liste_aleatoire`, 1 en 640×360) ; le résultat attendu est calculé par **deux modèles indépendants** (celui de l'agent logiciel et un second écrit par le vérificateur d'après le rapport) : ils donnent la même mémoire, les mêmes compteurs et les mêmes `SWAP` |
+| `tb_g2d` (≈ 45 s) | les 50 listes poussées **par le bus** dans `GFX_CMD` avec le contrôle de flux par `GFX_FREE` du §10.1 ; SDRAM = modèle mot pour mot (hors zone comprise), `GFX_CERR`, `GFX_PIX` |
+| `tb_g2dfifo` (≈ 30 s) | `GFX_FREE` au repos (1 024) et exact ; 2 000 NOP ; débordement voulu (`GFX_LOST`, `GFX_STAT[10]` collant puis remis à 0 par la lecture de `GFX_LOST`) ; `GFX_STAT[1]` et `[2]` jamais à 0 ensemble ; reset du bus pendant une commande longue |
+| `tb_g2dswap` (≈ 45 s) | `SWAP` p[0] = 1 : rien n'est écrit avant le blanking ; p[0] = 0 : pas d'attente ; `WAIT_VBL` ; 6 dessins en double tampon sur 9 trames sans image déchirée ; reset pendant un `SWAP` ; `GFX_STAT[3]` |
+| `tb_g2d720`, `tb_g2d54` (≈ 10 min chacun) | 720p ×1 : le moteur écrit 604 808 mots en rafales pendant que le CPU martèle la fenêtre, à 74,25 et 54 MHz : image exacte, aucune lecture fausse, `GFX_ERR` = 0, `GFX_STAT[11]` = 0 |
+| `test_gfx_2d_emu` (≈ 10 s) | modèle sur des cas à la main (découpage, LINE dans les 8 octants, BLIT recouvrants dans les 4 sens, transparence, codes inconnus et 3D sautés) ; `gfx_2d.asm` dans l'émulateur en 720p et 480p (SDRAM = modèle, écrans, un `SWAP` par trame) ; 8 défauts injectés dans la carte émulée, tous vus par le programme ; carte absente ou en panne |
+
+**Résultats en simulation (20-21/12/2026)** :
+**Suite complète** (`python3 outils/run_tests_par.py -j 7`, 20 décembre 2026) : **125 tests, tous passent**, en 2 138 s.
+La durée est allongée parce que trois sous-agents tournaient en même temps sur la machine (856 s à vide pour 118 tests).
+Durées des bancs de l'étape : tb_g2d 83 s, tb_g2dfifo 47 s, tb_g2dswap 97 s, tb_g2d720 847 s, tb_g2d54 1 323 s ;
+`mk_gfx_2d --check` « à jour » ; `test_gfx_2d_emu` 120 vérifications, 0 échec. Les tests des étapes 1 à 4, ceux de la
+carte E/S (dont les bancs USB et `tb_system_ref`) et ceux de la carte CPU passent sans changement. Pas de contrôle croisé
+avec l'étape 8 de Téo : l'étape 5 ne touche ni `im1_ref.v`, ni `im1emu.py`, ni `run_tests.sh`, ni `tb_system_ref.v`
+(règle §14).
+
+**Mutants D01-D25** (défauts injectés dans le moteur et la FIFO) : **les 25 sont détectés**. tb_g2d en détecte 10,
+tb_g2dfifo 8, tb_g2dswap 7, tb_g2d720 et tb_g2d54 le D24 (« le moteur passe avant le balayage » : 919 040 pixels faux sur
+921 600). Liste complète dans `gfx/verif/LISEZMOI.md`. Le mutant « fenêtre et balayage inversés » de l'étape 4 reste
+impossible à voir : même avec le moteur, le CPU ne charge pas assez la SDRAM pour retarder une ligne. D24 le remplace
+(il inverse le balayage et le moteur, ce qui se voit).
+
+**Débits mesurés sur le RTL** (cycles de `clk_core` par pixel, les mêmes à 74,25 et à 54 MHz) : `CLEAR` et grand
+`FILL_RECT` 0,54 (soit ≈ 137 Mpx/s à 74,25 MHz : un `CLEAR` de 640×360 en 1,7 ms) ; `FILL_RECT` 8×8 1,50 ; `LINE` 6,07
+(4,39 pour une ligne hors de la cible) ; `BLIT` 1,10.
+
+**Latence de la fenêtre 0xE000**, moteur en rafales sans arrêt, balayage 720p ×1, lecture placée derrière 16 écritures
+en attente (le pire cas que le CPU peut créer) : **332 cycles du bus à 74,25 MHz, 483 à 54 MHz**, pour une limite de 768.
+Le calcul de l'agent RTL donnait ≈ 600 au pire à 54 MHz ; les bancs ne l'atteignent pas. Avec des rafales de 128 mots
+la latence montait (177 au lieu de 145 dans le même banc de mise au point) : 64 est gardé.
+
+**Synthèse (`gw_sh` 1.9.11.03)** :
+
+| Carte graphique | Logique | Registres | BSRAM | Fmax `clk_core` | Fmax `clk_pix` | Pire marge setup / hold |
+|---|---|---|---|---|---|---|
+| 720p | 5 866 / 20 736 (29 %) | 3 938 | 10/46 (8 SDPB + 2 pROM) | 89,56 MHz | 95,97 MHz | +2,30 / +0,313 ns, 0 violation |
+| 480p | 5 825 (29 %) | 3 892 | 10/46 | 93,36 MHz | 79,47 MHz (25,2 visés) | +2,76 / +0,079 ns, 0 violation |
+
+Le moteur coûte ≈ 3 300 cases de logique et 2 BSRAM (FIFO, tampon du BLIT). La marge de hold en 480p (+0,079 ns, chemin
+du contrôleur SDRAM vers le tampon de ligne) est positive mais faible : à relire à chaque synthèse.
+
+### 24.4 Mise en route, dans l'ordre (fiche d'essai)
+
+1. Bitstream de l'étape 5 (`sh gfx/gw_build.sh gfx/build_gfx.tcl <dossier>`), les trois cartes reliées comme au §20.3,
+   écran HDMI sur la carte graphique.
+2. `python3 outils/im1send.py exemples/gfx_2d.asm --follow` (ou `run gfx_2d.imx`, ≈ 8 s en tout).
+3. Lire sur l'UART : présence de la carte, auto-test, « pixels faux : 0 sur 93 » (pixels de la scène de test relus par
+   la fenêtre), `GFX_CERR` = 2 (deux codes inconnus mis exprès).
+4. Regarder l'écran (≈ 7 s) : la scène de test (2 s), puis 300 images en double tampon : étoile de 16 lignes qui rebondit,
+   4 bandes de BLIT qui se recouvrent, 7 sprites transparents qui rebondissent. **Aucune déchirure** ni scintillement
+   (le programme vérifie aussi `GFX_VFRAME` = +300 : une image par trame).
+5. Lire les débits mesurés : `CLEAR` ≥ 30, `BLIT` ≥ 15, `LINE` ≥ 2 Mpx/s attendus (le RTL en simulation : ≈ 137, 67 et
+   12), puis « RESULTAT : OK ». Une touche rend la main au moniteur.
+6. `RESULTAT : ECHEC` sur les débits seulement : la SDRAM ou la liaison est plus lente que prévu ; relever les trois
+   chiffres. Pixels faux : relancer `gfx_sdram.asm` (§22.4).

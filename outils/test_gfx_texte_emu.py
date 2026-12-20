@@ -73,7 +73,7 @@ check('fichiers : PPM 1280x720 relu identique ; hexa (un pixel par ligne, comme 
 r = subprocess.run([sys.executable, os.path.join(HERE, 'gfx_model.py'), 'compare', hx, p, '160', '90'], capture_output=True, text=True)
 check('ligne de commande « compare » : tailles différentes = ECHEC (code 1)', r.returncode == 1 and 'ECHEC' in r.stdout, r.stdout + r.stderr)
 
-g7, g4 = GfxCard(), GfxCard(p720=False)
+g7, g4 = GfxCard(etape=2), GfxCard(p720=False, etape=2)
 ok = True
 for t, vf, s6 in ((403_199, 0, 0), (403_200, 1, 1), (419_999, 1, 1), (420_000, 1, 0), (823_200, 2, 1)):
     g7.now = t
@@ -195,7 +195,7 @@ def run_demo(card):
     return s, bytes(cpu.uart_tx[start:]).decode('latin-1').replace('\r\n', '\n'), snaps
 
 
-for fmt, card in (('720', GfxCard()), ('480', GfxCard(p720=False))):
+for fmt, card in (('720', GfxCard(etape=2)), ('480', GfxCard(p720=False, etape=2))):
     s, out, snaps = run_demo(card)
     cpu = s.cpu
     print(out)
@@ -278,7 +278,7 @@ for name, card in (('GfxCard(present=False)', GfxCard(present=False)), ('pas de 
 # ---------------------------------------------------------------------------------------------------------------
 
 
-for fmt, card in (('720', GfxCard()), ('480', GfxCard(p720=False))):
+for fmt, card in (('720', GfxCard(etape=2)), ('480', GfxCard(p720=False, etape=2))):
     s = Session(os.path.join(ROOT, 'monitor_uart.hex'), gfx=card)
     cpu = s.cpu
     t = cpu.cycles

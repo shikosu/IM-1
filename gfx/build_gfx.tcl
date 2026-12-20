@@ -11,6 +11,7 @@ add_file $D/gfx_ref.v
 add_file $D/video_gfx.v
 add_file $D/tmds_gfx.v
 add_file $D/sdram_gfx.v
+add_file $D/moteur_gfx.v
 add_file $D/gfx_ref.cst
 add_file $D/gfx_ref.sdc
 set_option -top_module im1gfx_top

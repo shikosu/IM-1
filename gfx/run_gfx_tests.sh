@@ -18,7 +18,7 @@ grun() {
     echo "$out"
     case "$out" in OK*) ;; *) status=1 ;; esac
 }
-GFX="gfx/gfx_ref.v gfx/video_gfx.v gfx/tmds_gfx.v gfx/sdram_gfx.v"
+GFX="gfx/gfx_ref.v gfx/video_gfx.v gfx/tmds_gfx.v gfx/sdram_gfx.v gfx/moteur_gfx.v"
 ES="es/es_ref.v es/usb_host_es.v es/audio_es.v"
 
 # --- Étape 1 : la liaison (rapport 16 §5, §20) ---
@@ -68,6 +68,24 @@ done
 # émulateur : gfx_img.asm (deux images, ×1/×2, échange à chaque image, texte par-dessus, chargement d'un .F16)
 printf '%-21s ' test_gfx_img_emu
 out=$(python3 outils/test_gfx_img_emu.py 2>&1 | tail -1); echo "$out"
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+# --- Étape 5 : FIFO de commandes et moteur 2D (rapport 16 §10, §24) ---
+# gen_2d.py : 50 listes (cas écrits à la main, aléatoires, liste_aleatoire du modèle) + résultat attendu par deux modèles
+# indépendants (gfx_model.Moteur et le modèle du vérificateur) dans build/verif/g2d_* ; numpy obligatoire.
+# tb_g2d : listes poussées par le bus avec contrôle de flux GFX_FREE, SDRAM = modèle mot pour mot, GFX_CERR, GFX_PIX ;
+# tb_g2dfifo : FIFO pleine (GFX_LOST, GFX_STAT[10]), reset du bus ; tb_g2dswap : SWAP, WAIT_VBL, double tampon ;
+# tb_g2d720 / tb_g2d54 : 720p ×1 pendant que le moteur dessine et que le CPU martèle la fenêtre (74,25 / 54 MHz, ≈ 10 min)
+python3 gfx/verif/gen_2d.py > build/gen_2d.log 2>&1 || { echo "gen_2d ECHEC (voir build/gen_2d.log)"; status=1; }
+for tb in tb_g2d tb_g2dfifo tb_g2dswap tb_g2d720 tb_g2d54; do
+    grun $tb "" tb_g2d.v tb_gvid.v gfx/verif/sdram_rafale_model.v im1_ref.v $GFX
+done
+# exemples/gfx_2d.asm est généré par outils/mk_gfx_2d.py (gabarit outils/gfx_2d.tpl + tables du modèle) : il doit être à jour
+printf '%-21s ' mk_gfx_2d
+out=$(python3 outils/mk_gfx_2d.py --check 2>&1 | tail -1); echo "$out"
+case "$out" in OK*) ;; *) status=1 ;; esac
+# émulateur : modèle 2D (cas à la main, listes aléatoires) et gfx_2d.asm en 720p et 480p, carte absente ou en panne
+printf '%-21s ' test_gfx_2d_emu
+out=$(python3 outils/test_gfx_2d_emu.py 2>&1 | tail -1); echo "$out"
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 # émulateur : gfx_link_test.asm (carte présente, absente, muette, fils collés, paquets mal formés)
 printf '%-21s ' test_gfx_link_emu

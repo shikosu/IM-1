@@ -95,8 +95,8 @@ out, cpu = run_prog(card, on_pc=mark)
 print(out)
 check('(a) RESULTAT : OK', 'RESULTAT : OK' in out, out[-400:])
 check('(a) aucune ligne ERREUR, erreurs : 0000', 'ERREUR' not in out and 'erreurs : 0000' in out)
-check('(a) GFX_ID = 6F01, GFX_STAT = 0021 ou 0061 (720p, [6] = blanking), GFX_FREE = 0000 (avant l\'étape 5)',
-      'GFX_ID = 6F01' in out and re.search(r'GFX_STAT = 00[26]1 \(1280x720\)', out) and 'GFX_FREE = 0000' in out)
+check('(a) GFX_ID = 6F01, GFX_STAT = 0025 ou 0065 (720p, [2] = FIFO vide, [6] = blanking), GFX_FREE = 0400 (étape 5, par défaut)',
+      'GFX_ID = 6F01' in out and re.search(r'GFX_STAT = 00[26]5 \(1280x720\)', out) and 'GFX_FREE = 0400' in out)
 per = [b[1] - a[1] for a, b in zip(marks[0::2], marks[1::2])]
 check(f'(a) {NPASS} passes', len(marks) == 2 * NPASS and all(a[0] == LAB['pass'] for a in marks[0::2]), str(marks))
 check(f'(a) paquets d\'une passe = KPASS + 1 = {LAB["KPASS"] + 1} (aucun affichage pendant une passe)',
@@ -178,7 +178,7 @@ check('(d) carte absente : registres à 0, LINK_STAT = 0, écritures jetées (la
       (m.read(0xF0A5), m.read(0xF0A0), m.read(0xF0F0)) == (0, 0, 0) and m.vram[5] == 0x0F41 and g.vram[5] == 0 and g.sent == 0)
 
 m = IM1()
-g = GfxCard()
+g = GfxCard(etape=2)
 seen = []
 real_mw = g.mirror_write
 g.mirror_write = lambda a, v: (seen.append((a, v)), real_mw(a, v))
@@ -234,15 +234,15 @@ check('(d) GFX_CMD : mots gardés (sans modèle), GFX_FREE = 0 avant l\'étape 5
 g5 = GfxCard(etape=5)
 g5.now = 3 * 420_000 + 5
 check('(d) GfxCard(etape=5) : GFX_FREE = 1024 (FIFO vide), GFX_VFRAME compte les trames', (g5.reg_read(2), g5.reg_read(4)) == (1024, 3))
-check('(d) GFX_STAT en 480p = 0001, DISP_H = 480', (GfxCard(p720=False).stat(), GfxCard(p720=False).disp_h) == (1, 480))
-g5.model = object()                                # un moteur qui ne consomme rien : la FIFO de commandes se remplit
+check('(d) GFX_STAT en 480p = 0001 (étape 2) ou 0005 (étape 5, par défaut), DISP_H = 480', (GfxCard(p720=False, etape=2).stat(), GfxCard(p720=False).disp_h, GfxCard(p720=False).stat()) == (1, 480, 5))
+g5.moteur_actif = False                            # un moteur qui ne consomme rien : la FIFO de commandes se remplit
 for i in range(1024 + 3):
     g5.reg_write(3, i)
 st = g5.reg_read(1)
 check('(d) étape 5, FIFO de commandes pleine : mot PERDU, GFX_LOST = 3, GFX_STAT[10] = 1, [2] = 0, GFX_FREE = 0 (§10.1)',
       (g5.reg_read(2), (st >> 10) & 1, (st >> 2) & 1, len(g5.cmds), g5.reg_read(0x13), g5.reg_read(0x13), (g5.reg_read(1) >> 10) & 1)
       == (0, 1, 0, 1024, 3, 0, 0), hex(st))
-g2 = GfxCard()
+g2 = GfxCard(etape=2)
 g2.reg_write(3, 1)
 check('(d) avant l\'étape 5 : GFX_CMD sans effet (GFX_FREE, GFX_LOST, GFX_STAT[2] et [10] à 0)',
       (g2.reg_read(2), g2.reg_read(0x13), g2.reg_read(1) & 0x404) == (0, 0, 0))
@@ -292,7 +292,7 @@ check('(d) carte muette : 1re écriture (cycle 9) perdue après 1 023 cycles, le
 
 # fenêtre 0xE000 (étape 3) : GfxCard(etape=3) a GFX_WIN = 1 (avant l'étape 3 : fenêtre sans effet, lecture 0)
 m = IM1()
-g = GfxCard(win=True)
+g = GfxCard(win=True, etape=2)
 m.gfx = g
 m.write(0xE123, 0x5A5A)
 check('(d) étape 2 avec win = True : la carte n\'a pas encore de SDRAM (écriture sans effet, lecture 0)',

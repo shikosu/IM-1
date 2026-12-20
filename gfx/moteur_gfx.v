@@ -1,0 +1,542 @@
+// =============================================================================
+//  IM-1 — CARTE GRAPHIQUE : FIFO de commandes + moteur 2D (rapport 16 §10, étape 5)
+// =============================================================================
+//  Module im1gfx_moteur (domaine clk_core, reset du BUS : il vide la FIFO et arrête le moteur ; le reset local, lui, ne
+//  touche pas aux images, qui sont dans la SDRAM).
+//
+//  1. FIFO de commandes : 1 024 mots de 16 bits dans UN bloc BSRAM, alimentée par les écritures de GFX_CMD (0xF0A3).
+//     Un mot écrit quand la FIFO est pleine est PERDU (cmd_lost, 1 impulsion) : le cœur compte GFX_LOST et lève
+//     GFX_STAT[10]. free = places libres (GFX_FREE). busy = commande en cours OU FIFO non vide (GFX_STAT[1]),
+//     empty = FIFO vide (GFX_STAT[2]).
+//
+//  2. Interpréteur : lit l'en-tête [15:8] code, [7:0] paramètre, puis les mots de la commande (longueur FIXE par code, §10.1).
+//     Un mot de FIFO coûte 2 cycles (lecture BSRAM à 1 cycle de latence). Codes 0x00-0x09 : exécutés. Codes 3D 0x10-0x14
+//     (§10.3, étapes 6 et 7) : SAUTÉS avec leur longueur complète (13, 13, 6, 5, 2 mots), sans effet, sans compter GFX_CERR
+//     (décision de l'étape 5). Tout autre code : en-tête seul sauté, cmd_unknown (GFX_CERR + 1).
+//
+//  3. RÈGLES CHOISIES (le rapport ne les écrit pas) :
+//     R1  au reset les trois surfaces (cible, source) valent base 0, W = H = 0 (cible vide : rien ne se dessine avant le
+//         premier SET_TARGET), le plan Z a la base 0 ; KEY = 0, état 0x0003 ;
+//     R2  SET_TARGET : base = {base_h[5:0], base_l[15:1], 0} (bit 0 forcé à 0 : « les bases sont paires », comme DISP_BASE_L) ;
+//         W et H = les mots tels quels, NON signés 0-65 535, sans forçage ; p[1:0] = 3 : les 4 mots sont lus, aucun effet ;
+//         p[7:2] ignorés partout ;
+//     R3  coordonnées 16 bits signées, calculs exacts sur 18 bits signés ; découpage à la cible 0 ≤ x < W, 0 ≤ y < H ;
+//         w ≤ 0 ou h ≤ 0 : rien ; les adresses de pixel sont calculées modulo 2^22 (A16 sur 22 bits : une surface qui
+//         dépasse la SDRAM revient à 0) ;
+//     R4  les commandes 2D n'écrivent que la couleur (et le plan Z pour CLEAR p[1]) : elles ignorent SET_STATE ;
+//     R5  CLEAR avec p[1:0] = 0 : rien ; cible vide (W × H = 0) : rien ; au plus 2^22 pixels par plan (la SDRAM entière) ;
+//     R6  GFX_PIX compte chaque MOT de 16 bits écrit (couleur ET Z), ÷ 256, remis à 0 à la lecture (la fraction < 256 reste) ;
+//         un pixel de BLIT transparent (= KEY) n'est pas écrit, donc pas compté ;
+//     R7  BLIT : la source est lue une LIGNE (segment de ≤ SEG_MAX pixels) à la fois, puis écrite : avec la même surface en
+//         source et en cible (même base) les lignes sont parcourues de bas en haut si dy > sy, et chaque ligne de droite à
+//         gauche (par segments) si dx > sx : le résultat est celui de « toute la source lue avant d'écrire ». Deux surfaces
+//         de bases différentes qui se recouvrent : non défini (comme le rapport) ;
+//     R8  SWAP : écrit DISP_BASE_H/L d'un seul coup (les deux moitiés dans le même cycle : jamais une adresse à moitié
+//         changée) ; GFX_STAT[3] = 1 jusqu'à la photo du blanking (cœur) ; avec p[0] = 1 le moteur attend la photo ;
+//         WAIT_VBL : attend le prochain début de blanking vertical (impulsion vb_new du cœur) ;
+//     R9  le reset du bus pendant un dessin : le masque d'écriture repasse à « rien n'est écrit » : le reste d'une rafale
+//         en cours n'abîme pas l'image.
+//
+//  4. Accès SDRAM : client n°2 de l'arbitre (gfx/sdram_gfx.v), rafales de 1 à BURST_MAX mots de 32 bits dans une page de
+//     256 mots (1 mot = 2 pixels). La longueur d'une rafale est bornée par BURST_MAX pour borner la latence d'une lecture
+//     de la fenêtre 0xE000 par le CPU (rapport 16 §5.2 : < 768 cycles de bus). Écritures par rafales (CLEAR : tout le plan ;
+//     FILL_RECT et BLIT : une travée par ligne) ; LINE : un pixel = une rafale d'un mot (masque par moitié).
+//     BLIT : lecture d'un segment de ligne source dans un tampon (1 BSRAM 512 × 32), puis écriture en rafales ; si les
+//     parités d'adresse de la source et de la destination diffèrent, le mot écrit est fabriqué avec deux mots voisins
+//     du tampon (décalage d'un demi-mot).
+//  Multiplications : une seule multiplication séquentielle de 16 cycles par ligne de départ (adresse y × W), jamais par pixel.
+// =============================================================================
+`timescale 1ns/1ps
+
+module im1gfx_moteur #(
+    parameter integer BURST_MAX = 64,        // mots de 32 bits au plus par rafale du moteur (1 à 256)
+    parameter integer SEG_MAX   = 1020       // pixels au plus par segment de ligne d'un BLIT (tampon de 512 mots)
+) (
+    input  wire         clk,                 // clk_core
+    input  wire         rst_n,               // reset du BUS (rst_c_n)
+    // ---- FIFO de commandes ----
+    input  wire         cmd_we,              // écriture de GFX_CMD (impulsion d'un cycle)
+    input  wire [15:0]  cmd_d,
+    output wire         cmd_lost,            // impulsion : mot jeté (FIFO pleine)
+    output wire         cmd_unknown,         // impulsion : commande inconnue sautée
+    output wire [10:0]  free,                // GFX_FREE : places libres (0 à 1 024)
+    output wire         busy,                // GFX_STAT[1]
+    output wire         empty,               // GFX_STAT[2]
+    input  wire         rd_pix,              // lecture de GFX_PIX (remise à 0)
+    output wire [15:0]  pix_cnt,             // GFX_PIX
+    // ---- état (pour la 3D, étape 6) ----
+    output reg  [15:0]  st_state,            // mot d'état de SET_STATE (0x0003 au reset)
+    output reg  [15:0]  st_key,              // KEY
+    // ---- SWAP / WAIT_VBL (avec le cœur) ----
+    output reg          swap_wr,             // impulsion : écrire DISP_BASE_H/L (comme une écriture directe)
+    output reg  [5:0]   swap_h,
+    output reg  [15:0]  swap_l,
+    input  wire         swap_pend,           // GFX_STAT[3] : échange en attente
+    input  wire         vb_new,              // impulsion : début du blanking vertical
+    // ---- client n°2 de la SDRAM (interface : en-tête de sdram_gfx.v) ----
+    output reg          req,
+    output reg          we,
+    output reg  [20:0]  addr,
+    output reg  [8:0]   len,
+    input  wire         ack,
+    input  wire         wreq,
+    output reg  [31:0]  wdata,
+    output reg  [1:0]   wmask,
+    input  wire         rvalid,
+    input  wire [31:0]  rdata
+);
+    // =========================================================================
+    // 1. FIFO de commandes : 1 024 × 16 (1 BSRAM)
+    // =========================================================================
+    reg [15:0] fmem [0:1023];
+`ifdef IM1_SIM
+    integer ii;
+    initial for (ii = 0; ii < 1024; ii = ii + 1) fmem[ii] = 16'h0000;
+`endif
+    reg  [9:0]  fwa, fra;
+    reg  [10:0] fcnt;
+    reg  [15:0] fq;
+    wire        f_full = fcnt[10];
+    wire        f_push = cmd_we & ~f_full;
+    wire        f_pop;                        // st == S_FG
+    assign cmd_lost = cmd_we & f_full;
+    assign free     = 11'd1024 - fcnt;
+    assign empty    = (fcnt == 11'd0);
+    always @(posedge clk) begin
+        if (f_push) fmem[fwa] <= cmd_d;
+        fq <= fmem[fra];                      // lecture à fra tous les cycles : fq valable 1 cycle après
+    end
+    always @(posedge clk or negedge rst_n)
+        if (!rst_n) begin fwa <= 10'd0; fra <= 10'd0; fcnt <= 11'd0; end
+        else begin
+            if (f_push) fwa <= fwa + 10'd1;
+            if (f_pop)  fra <= fra + 10'd1;
+            case ({f_push, f_pop})
+                2'b10:   fcnt <= fcnt + 11'd1;
+                2'b01:   fcnt <= fcnt - 11'd1;
+                default: ;
+            endcase
+        end
+
+    // =========================================================================
+    // 2. Interpréteur de commandes
+    // =========================================================================
+    localparam integer
+        S_IDLE = 0,  S_FQ  = 1,  S_FG  = 2,  S_MW  = 3,  S_WD  = 4,
+        S_TG   = 5,  S_KY   = 6,  S_ST  = 7,  S_VBL = 8,
+        S_SW0  = 9,  S_SW1  = 10, S_SW2 = 11,
+        S_CL0  = 12, S_CL1  = 13, S_CL2 = 14, S_CL3 = 15,
+        S_FR0  = 16, S_FR1  = 17, S_FR2 = 18, S_FR3 = 19, S_FR4 = 20, S_FR5 = 21, S_FR6 = 22,
+        S_LN0  = 23, S_LN1  = 24, S_LN2 = 25,
+        S_LP0  = 26, S_LP1  = 27, S_LP2 = 28, S_LP3 = 29,
+        S_BL0  = 30, S_BL1  = 31, S_BL2 = 32, S_BL3 = 33, S_BL4 = 34, S_BL5 = 35, S_BL6 = 36,
+        S_BL7  = 37, S_BL8  = 38, S_BL9 = 39, S_BL10 = 40, S_BL11 = 41,
+        S_BS0  = 42, S_BS1  = 43, S_BS2 = 44, S_BS3 = 45, S_BS4 = 46, S_BS5 = 47, S_BS6 = 48;
+    localparam NS = 49;
+
+
+    reg  [NS-1:0] sh;                             // état : un bit par état (one-hot : décodage nul, timing)
+    reg  [6:0]  mw_ret;                           // état de retour après une multiplication
+    `define GO(a, b) begin sh[a] <= 1'b0; sh[b] <= 1'b1; end
+    assign f_pop = sh[S_FG];
+    reg         ishdr;
+    reg  [15:0] hdr;
+    reg  [3:0]  fidx, fnum;
+    reg  [15:0] pr0, pr1, pr2, pr3, pr4, pr5;     // paramètres de la commande
+    reg         unk_r;
+    assign cmd_unknown = unk_r;
+    assign busy = ~sh[S_IDLE] | (fcnt != 11'd0);
+
+    // nombre de mots de paramètres (hors en-tête) de chaque code (§10.2, §10.3)
+    function [3:0] plen;
+        input [7:0] c;
+        case (c)
+            8'h00: plen = 4'd0;   8'h01: plen = 4'd4;   8'h02: plen = 4'd2;   8'h03: plen = 4'd5;
+            8'h04: plen = 4'd5;   8'h05: plen = 4'd6;   8'h06: plen = 4'd1;   8'h07: plen = 4'd2;
+            8'h08: plen = 4'd0;   8'h09: plen = 4'd1;
+            8'h10: plen = 4'd12;  8'h11: plen = 4'd12;  8'h12: plen = 4'd5;   8'h13: plen = 4'd4;   8'h14: plen = 4'd1;
+            default: plen = 4'd0;
+        endcase
+    endfunction
+    function known;
+        input [7:0] c;
+        known = (c <= 8'h09) || (c >= 8'h10 && c <= 8'h14);
+    endfunction
+    function [6:0] dispatch;
+        input [7:0] c;
+        case (c)
+            8'h01: dispatch = S_TG;   8'h02: dispatch = S_CL0;  8'h03: dispatch = S_FR0;  8'h04: dispatch = S_LN0;
+            8'h05: dispatch = S_BL0;  8'h06: dispatch = S_KY;   8'h07: dispatch = S_SW0;  8'h08: dispatch = S_VBL;
+            8'h09: dispatch = S_ST;
+            default: dispatch = S_IDLE;                      // NOP, 3D sautés
+        endcase
+    endfunction
+
+    // ---- surfaces ----
+    reg  [21:0] tb, zb, sb;                       // bases (A16) : cible couleur, plan Z, source
+    reg  [15:0] tW, tH, sW, sH;
+    wire signed [17:0] tW18 = {2'b00, tW}, tH18 = {2'b00, tH}, sW18 = {2'b00, sW}, sH18 = {2'b00, sH};
+    wire signed [17:0] s0 = {{2{pr0[15]}}, pr0}, s1 = {{2{pr1[15]}}, pr1}, s2 = {{2{pr2[15]}}, pr2},
+                       s3 = {{2{pr3[15]}}, pr3}, s4 = {{2{pr4[15]}}, pr4}, s5 = {{2{pr5[15]}}, pr5};
+
+    // ---- multiplicateur séquentiel (16 cycles) : mu_p = mu_ai × mu_bi modulo 2^32 (mu_ai signé 32 bits, mu_bi non signé) ----
+    reg  [31:0] mu_ai, mu_a, mu_p;
+    reg  [15:0] mu_bi, mu_b;
+    reg         mu_go, mu_busy;
+    reg  [4:0]  mu_n;
+    always @(posedge clk or negedge rst_n)
+        if (!rst_n) begin mu_a <= 32'd0; mu_b <= 16'd0; mu_p <= 32'd0; mu_busy <= 1'b0; mu_n <= 5'd0; end
+        else if (mu_go) begin mu_a <= mu_ai; mu_b <= mu_bi; mu_p <= 32'd0; mu_n <= 5'd16; mu_busy <= 1'b1; end
+        else if (mu_busy) begin
+            if (mu_b[0]) mu_p <= mu_p + mu_a;
+            mu_a <= {mu_a[30:0], 1'b0};
+            mu_b <= {1'b0, mu_b[15:1]};
+            mu_n <= mu_n - 5'd1;
+            if (mu_n == 5'd1) mu_busy <= 1'b0;
+        end
+
+    // ---- exécuteur de rafales (section 3) : configuration et départ ----
+    reg         bx_go;                            // impulsion : lancer un transfert
+    reg         bx_we, bx_cm, bx_key, bx_sh, bx_pr, bx_pd, bx_eo;
+    reg  [20:0] bx_wa;
+    reg  [21:0] bx_nw;
+    reg  [15:0] bx_c;
+    wire        bx_busy;
+    wire        bx_idle = ~bx_go & ~bx_busy;
+
+    // ---- registres de travail ----
+    reg         cl_z;                             // CLEAR : plan en cours (1 = Z)
+    reg  [22:0] cl_n;
+    reg signed [17:0] xs, ys, fx0, fx1, fy0, fy1, fn, frows, rl;
+    reg  [21:0] row_a;
+    reg signed [17:0] ex, ey;                     // LINE
+    reg  signed [15:0] lx, ly;
+    reg  signed [19:0] ldx, ldy, lerr;
+    reg         sxp, syp, fxs, fys;
+    reg  [21:0] la, lsx, lsy, dla;
+    reg signed [17:0] a1, a2, a3, a4, m0, m1, i0, i1, nwv, j0, j1, nhv, sxs, dxs, rjs, rjd, rowsl, rem, off;
+    reg         samesurf, rdown, rf, inr_r;
+    reg  [21:0] srow, drow, sstep, dstep, sa, da;
+    reg  [10:0] seglen;
+    wire signed [17:0] lx18 = {{2{lx[15]}}, lx}, ly18 = {{2{ly[15]}}, ly};
+    wire        inr = (lx18 >= 18'sd0) && (lx18 < tW18) && (ly18 >= 18'sd0) && (ly18 < tH18);
+    wire signed [20:0] le2 = {lerr, 1'b0};
+    wire signed [20:0] ldx21 = ldx, ldy21 = ldy;       // signés : comparaison avec e2
+    wire signed [17:0] fsum_s = fn + 18'sd1;
+    wire [17:0] bl_sum_r = {7'd0, sa[0]} + {7'd0, seglen} + 18'd1;       // mots de 32 bits lus
+    wire [17:0] bl_sum_w = {7'd0, da[0]} + {7'd0, seglen} + 18'd1;       // mots de 32 bits écrits
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            sh <= (49'd1 << S_IDLE); mw_ret <= S_IDLE; ishdr <= 1'b1; hdr <= 16'd0; fidx <= 4'd0; fnum <= 4'd0;
+            pr0 <= 16'd0; pr1 <= 16'd0; pr2 <= 16'd0; pr3 <= 16'd0; pr4 <= 16'd0; pr5 <= 16'd0; unk_r <= 1'b0;
+            tb <= 22'd0; zb <= 22'd0; sb <= 22'd0; tW <= 16'd0; tH <= 16'd0; sW <= 16'd0; sH <= 16'd0;
+            st_state <= 16'h0003; st_key <= 16'd0;
+            swap_wr <= 1'b0; swap_h <= 6'd0; swap_l <= 16'd0;
+            mu_go <= 1'b0; mu_ai <= 32'd0; mu_bi <= 16'd0;
+            bx_go <= 1'b0; bx_we <= 1'b0; bx_cm <= 1'b0; bx_key <= 1'b0; bx_sh <= 1'b0; bx_pr <= 1'b0; bx_pd <= 1'b0; bx_eo <= 1'b0;
+            bx_wa <= 21'd0; bx_nw <= 22'd1; bx_c <= 16'd0;
+            cl_z <= 1'b0; cl_n <= 23'd0;
+            xs <= 18'sd0; ys <= 18'sd0; fx0 <= 18'sd0; fx1 <= 18'sd0; fy0 <= 18'sd0; fy1 <= 18'sd0; fn <= 18'sd0; frows <= 18'sd0; rl <= 18'sd0;
+            row_a <= 22'd0; ex <= 18'sd0; ey <= 18'sd0; lx <= 16'sd0; ly <= 16'sd0; ldx <= 20'sd0; ldy <= 20'sd0; lerr <= 20'sd0;
+            sxp <= 1'b0; syp <= 1'b0; fxs <= 1'b0; fys <= 1'b0; la <= 22'd0; lsx <= 22'd0; lsy <= 22'd0; dla <= 22'd0;
+            a1 <= 18'sd0; a2 <= 18'sd0; a3 <= 18'sd0; a4 <= 18'sd0; m0 <= 18'sd0; m1 <= 18'sd0; i0 <= 18'sd0; i1 <= 18'sd0;
+            nwv <= 18'sd0; j0 <= 18'sd0; j1 <= 18'sd0; nhv <= 18'sd0; sxs <= 18'sd0; dxs <= 18'sd0; rjs <= 18'sd0; rjd <= 18'sd0;
+            rowsl <= 18'sd0; rem <= 18'sd0; off <= 18'sd0; samesurf <= 1'b0; rdown <= 1'b0; rf <= 1'b0; inr_r <= 1'b0;
+            srow <= 22'd0; drow <= 22'd0; sstep <= 22'd0; dstep <= 22'd0; sa <= 22'd0; da <= 22'd0; seglen <= 11'd0;
+        end else begin
+            mu_go <= 1'b0; bx_go <= 1'b0; swap_wr <= 1'b0; unk_r <= 1'b0;
+                // ---------------- lecture de la FIFO ----------------
+                if (sh[S_IDLE]) if (fcnt != 11'd0) begin `GO(S_IDLE, S_FQ) ishdr <= 1'b1; end
+                if (sh[S_FQ]) if (fcnt != 11'd0) `GO(S_FQ, S_FG)
+                if (sh[S_FG]) begin                                          // fq = mot en tête, sorti de la FIFO à ce front
+                    if (ishdr) begin
+                        hdr <= fq; fidx <= 4'd0; fnum <= plen(fq[15:8]);
+                        if (!known(fq[15:8])) begin unk_r <= 1'b1; `GO(S_FG, S_IDLE) end
+                        else if (plen(fq[15:8]) == 4'd0) `GO(S_FG, dispatch(fq[15:8]))
+                        else begin ishdr <= 1'b0; `GO(S_FG, S_FQ) end
+                    end else begin
+                        case (fidx)
+                            4'd0: pr0 <= fq;  4'd1: pr1 <= fq;  4'd2: pr2 <= fq;
+                            4'd3: pr3 <= fq;  4'd4: pr4 <= fq;  4'd5: pr5 <= fq;
+                            default: ;
+                        endcase
+                        fidx <= fidx + 4'd1;
+                        if (fidx + 4'd1 == fnum) `GO(S_FG, dispatch(hdr[15:8]))
+                        else `GO(S_FG, S_FQ)
+                    end
+                end
+                if (sh[S_MW]) if (!mu_go && !mu_busy) `GO(S_MW, mw_ret)           // attente d'une multiplication
+                if (sh[S_WD]) if (bx_idle) `GO(S_WD, S_IDLE)                      // attente de la fin du dernier transfert
+
+                // ---------------- commandes simples ----------------
+                if (sh[S_TG]) begin                                           // SET_TARGET
+                    case (hdr[1:0])
+                        2'd0: begin tb <= {pr0[5:0], pr1[15:1], 1'b0}; tW <= pr2; tH <= pr3; end
+                        2'd1: zb <= {pr0[5:0], pr1[15:1], 1'b0};
+                        2'd2: begin sb <= {pr0[5:0], pr1[15:1], 1'b0}; sW <= pr2; sH <= pr3; end
+                        default: ;
+                    endcase
+                    `GO(S_TG, S_IDLE)
+                end
+                if (sh[S_KY]) begin st_key   <= pr0; `GO(S_KY, S_IDLE) end
+                if (sh[S_ST]) begin st_state <= pr0; `GO(S_ST, S_IDLE) end
+                if (sh[S_VBL]) if (vb_new) `GO(S_VBL, S_IDLE)
+                if (sh[S_SW0]) begin                                          // SWAP : écriture atomique de DISP_BASE_H/L
+                    swap_wr <= 1'b1; swap_h <= pr0[5:0]; swap_l <= {pr1[15:1], 1'b0};
+                    `GO(S_SW0, hdr[0] ? S_SW1 : S_IDLE)
+                end
+                if (sh[S_SW1]) `GO(S_SW1, S_SW2)                                   // swap_wr est vu par le cœur : swap_pend monte au cycle suivant
+                if (sh[S_SW2]) if (!swap_pend) `GO(S_SW2, S_IDLE)
+
+                // ---------------- CLEAR ----------------
+                if (sh[S_CL0]) begin
+                    if (!(hdr[0] | hdr[1])) `GO(S_CL0, S_IDLE)
+                    else begin mu_ai <= {16'd0, tH}; mu_bi <= tW; mu_go <= 1'b1; mw_ret <= S_CL1; `GO(S_CL0, S_MW) end
+                end
+                if (sh[S_CL1]) begin
+                    if (mu_p == 32'd0) `GO(S_CL1, S_IDLE)
+                    else begin
+                        cl_n <= (mu_p > 32'h0040_0000) ? 23'h40_0000 : mu_p[22:0];
+                        cl_z <= ~hdr[0];
+                        `GO(S_CL1, S_CL2)
+                    end
+                end
+                if (sh[S_CL2]) if (bx_idle) begin
+                    bx_we <= 1'b1; bx_cm <= 1'b1; bx_key <= 1'b0; bx_sh <= 1'b0; bx_pr <= 1'b0; bx_pd <= 1'b0;
+                    bx_eo <= cl_n[0]; bx_c <= cl_z ? pr1 : pr0;
+                    bx_wa <= cl_z ? zb[21:1] : tb[21:1];
+                    bx_nw <= (cl_n + 23'd1) >> 1;
+                    bx_go <= 1'b1; `GO(S_CL2, S_CL3)
+                end
+                if (sh[S_CL3]) if (bx_idle) begin
+                    if (!cl_z && hdr[1]) begin cl_z <= 1'b1; `GO(S_CL3, S_CL2) end
+                    else `GO(S_CL3, S_IDLE)
+                end
+
+                // ---------------- FILL_RECT : x y w h couleur ----------------
+                if (sh[S_FR0]) begin xs <= s0 + s2; ys <= s1 + s3; `GO(S_FR0, S_FR1) end
+                if (sh[S_FR1]) begin
+                    fx0 <= (s0 < 18'sd0) ? 18'sd0 : s0;   fx1 <= (xs < tW18) ? xs : tW18;
+                    fy0 <= (s1 < 18'sd0) ? 18'sd0 : s1;   fy1 <= (ys < tH18) ? ys : tH18;
+                    `GO(S_FR1, S_FR2)
+                end
+                if (sh[S_FR2]) begin fn <= fx1 - fx0; frows <= fy1 - fy0; `GO(S_FR2, S_FR3) end
+                if (sh[S_FR3]) begin
+                    if (fn <= 18'sd0 || frows <= 18'sd0) `GO(S_FR3, S_IDLE)
+                    else begin mu_ai <= {14'd0, fy0}; mu_bi <= tW; mu_go <= 1'b1; mw_ret <= S_FR4; `GO(S_FR3, S_MW) end
+                end
+                if (sh[S_FR4]) begin row_a <= tb + mu_p[21:0] + {4'd0, fx0}; rl <= frows; `GO(S_FR4, S_FR5) end
+                if (sh[S_FR5]) if (bx_idle) begin
+                    bx_we <= 1'b1; bx_cm <= 1'b1; bx_key <= 1'b0; bx_sh <= 1'b0; bx_pr <= 1'b0;
+                    bx_pd <= row_a[0]; bx_eo <= row_a[0] ^ fn[0]; bx_c <= pr4;
+                    bx_wa <= row_a[21:1];
+                    bx_nw <= {5'd0, ({17'd0, row_a[0]} + fn[16:0] + 17'd1) >> 1};
+                    bx_go <= 1'b1;
+                    row_a <= row_a + {6'd0, tW}; rl <= rl - 18'sd1;
+                    `GO(S_FR5, S_FR6)
+                end
+                if (sh[S_FR6]) `GO(S_FR6, (rl == 18'sd0) ? S_WD : S_FR5)
+
+                // ---------------- LINE : x0 y0 x1 y1 couleur (Bresenham de test_cube_emu_model.py:7-21) ----------------
+                if (sh[S_LN0]) begin
+                    ex <= s2 - s0; ey <= s3 - s1;
+                    sxp <= (s0 < s2); syp <= (s1 < s3);
+                    lx <= pr0; ly <= pr1;
+                    `GO(S_LN0, S_LN1)
+                end
+                if (sh[S_LN1]) begin
+                    ldx <= ex[17] ? -{{2{ex[17]}}, ex} : {{2{ex[17]}}, ex};         // |x1 − x0|
+                    ldy <= ey[17] ? {{2{ey[17]}}, ey} : -{{2{ey[17]}}, ey};         // −|y1 − y0|
+                    mu_ai <= {{16{ly[15]}}, ly}; mu_bi <= tW; mu_go <= 1'b1; mw_ret <= S_LN2; `GO(S_LN1, S_MW)
+                end
+                if (sh[S_LN2]) begin
+                    lerr <= ldx + ldy;
+                    la   <= tb + mu_p[21:0] + {{6{lx[15]}}, lx};
+                    lsy  <= syp ? {6'd0, tW} : -{6'd0, tW};
+                    lsx  <= sxp ? 22'd1 : 22'h3FFFFF;
+                    inr_r <= inr;
+                    `GO(S_LN2, S_LP0)
+                end
+                if (sh[S_LP0]) begin
+                    if (!inr_r) `GO(S_LP0, S_LP1)
+                    else if (bx_idle) begin
+                        bx_we <= 1'b1; bx_cm <= 1'b1; bx_key <= 1'b0; bx_sh <= 1'b0; bx_pr <= 1'b0;
+                        bx_pd <= la[0]; bx_eo <= ~la[0]; bx_c <= pr4; bx_wa <= la[21:1]; bx_nw <= 22'd1;
+                        bx_go <= 1'b1; `GO(S_LP0, S_LP1)
+                    end
+                end
+                if (sh[S_LP1]) begin
+                    if (lx == pr2 && ly == pr3) `GO(S_LP1, S_WD)
+                    else begin
+                        fxs <= (le2 >= ldy21);               // e2 >= dy : err += dy ; x += sx
+                        fys <= (le2 <= ldx21);               // e2 <= dx : err += dx ; y += sy
+                        `GO(S_LP1, S_LP2)
+                    end
+                end
+                if (sh[S_LP2]) begin
+                    lerr <= lerr + (fxs ? ldy : 20'sd0) + (fys ? ldx : 20'sd0);
+                    lx   <= lx + (fxs ? (sxp ? 16'sd1 : -16'sd1) : 16'sd0);
+                    ly   <= ly + (fys ? (syp ? 16'sd1 : -16'sd1) : 16'sd0);
+                    dla  <= (fxs ? lsx : 22'd0) + (fys ? lsy : 22'd0);
+                    `GO(S_LP2, S_LP3)
+                end
+                if (sh[S_LP3]) begin la <= la + dla; inr_r <= inr; `GO(S_LP3, S_LP0) end
+
+                // ---------------- BLIT : sx sy w h dx dy ----------------
+                if (sh[S_BL0]) begin a1 <= -s0; a2 <= -s4; a3 <= sW18 - s0; a4 <= tW18 - s4; `GO(S_BL0, S_BL1) end
+                if (sh[S_BL1]) begin m0 <= (a1 < 18'sd0) ? 18'sd0 : a1; m1 <= (s2 < a3) ? s2 : a3; `GO(S_BL1, S_BL2) end
+                if (sh[S_BL2]) begin i0 <= (a2 > m0) ? a2 : m0; i1 <= (a4 < m1) ? a4 : m1; `GO(S_BL2, S_BL3) end
+                if (sh[S_BL3]) begin
+                    nwv <= i1 - i0;
+                    a1 <= -s1; a2 <= -s5; a3 <= sH18 - s1; a4 <= tH18 - s5;
+                    `GO(S_BL3, S_BL4)
+                end
+                if (sh[S_BL4]) begin m0 <= (a1 < 18'sd0) ? 18'sd0 : a1; m1 <= (s3 < a3) ? s3 : a3; `GO(S_BL4, S_BL5) end
+                if (sh[S_BL5]) begin j0 <= (a2 > m0) ? a2 : m0; j1 <= (a4 < m1) ? a4 : m1; `GO(S_BL5, S_BL6) end
+                if (sh[S_BL6]) begin
+                    nhv <= j1 - j0; sxs <= s0 + i0; dxs <= s4 + i0; samesurf <= (sb == tb);
+                    `GO(S_BL6, S_BL7)
+                end
+                if (sh[S_BL7]) begin
+                    if (nwv <= 18'sd0 || nhv <= 18'sd0) `GO(S_BL7, S_IDLE)
+                    else begin
+                        rdown <= samesurf & (s5 > s1);               // même surface, vers le bas : lignes de bas en haut
+                        rf    <= samesurf & (s4 > s0);               // même surface, vers la droite : segments de droite à gauche
+                        `GO(S_BL7, S_BL8)
+                    end
+                end
+                if (sh[S_BL8]) begin
+                    rjs <= s1 + (rdown ? j1 - 18'sd1 : j0);
+                    rjd <= s5 + (rdown ? j1 - 18'sd1 : j0);
+                    sstep <= rdown ? -{6'd0, sW} : {6'd0, sW};
+                    dstep <= rdown ? -{6'd0, tW} : {6'd0, tW};
+                    rowsl <= nhv; rem <= nwv;
+                    `GO(S_BL8, S_BL9)
+                end
+                if (sh[S_BL9]) begin mu_ai <= {{14{rjs[17]}}, rjs}; mu_bi <= sW; mu_go <= 1'b1; mw_ret <= S_BL10; `GO(S_BL9, S_MW) end
+                if (sh[S_BL10]) begin
+                    srow <= sb + mu_p[21:0];
+                    mu_ai <= {{14{rjd[17]}}, rjd}; mu_bi <= tW; mu_go <= 1'b1; mw_ret <= S_BL11; `GO(S_BL10, S_MW)
+                end
+                if (sh[S_BL11]) begin drow <= tb + mu_p[21:0]; `GO(S_BL11, S_BS0) end
+                // ---- un segment de ligne : lecture de la source dans le tampon, puis écriture ----
+                if (sh[S_BS0]) begin seglen <= (rem > SEG_MAX) ? SEG_MAX : rem[10:0]; `GO(S_BS0, S_BS1) end
+                if (sh[S_BS1]) begin off <= rf ? (rem - {7'd0, seglen}) : (nwv - rem); `GO(S_BS1, S_BS2) end
+                if (sh[S_BS2]) begin sa <= srow + {4'd0, sxs}; da <= drow + {4'd0, dxs}; `GO(S_BS2, S_BS3) end
+                if (sh[S_BS3]) begin sa <= sa + {4'd0, off}; da <= da + {4'd0, off}; `GO(S_BS3, S_BS4) end
+                if (sh[S_BS4]) if (bx_idle) begin
+                    bx_we <= 1'b0; bx_wa <= sa[21:1]; bx_nw <= {4'd0, bl_sum_r[17:1]};
+                    bx_go <= 1'b1; `GO(S_BS4, S_BS5)
+                end
+                if (sh[S_BS5]) if (bx_idle) begin
+                    bx_we <= 1'b1; bx_cm <= 1'b0; bx_key <= hdr[0];
+                    bx_sh <= sa[0] ^ da[0]; bx_pr <= sa[0] & ~da[0];
+                    bx_pd <= da[0]; bx_eo <= da[0] ^ seglen[0];
+                    bx_wa <= da[21:1]; bx_nw <= {4'd0, bl_sum_w[17:1]};
+                    bx_go <= 1'b1; `GO(S_BS5, S_BS6)
+                end
+                if (sh[S_BS6]) if (bx_idle) begin
+                    rem <= rem - {7'd0, seglen};
+                    if (rem == {7'd0, seglen}) begin                  // ligne finie
+                        srow <= srow + sstep; drow <= drow + dstep; rowsl <= rowsl - 18'sd1; rem <= nwv;
+                        `GO(S_BS6, (rowsl == 18'sd1) ? S_IDLE : S_BS0)
+                    end else `GO(S_BS6, S_BS0)
+                end
+        end
+    end
+
+    // =========================================================================
+    // 3. Exécuteur de rafales : un transfert de bx_nw mots de 32 bits à partir du mot bx_wa
+    // =========================================================================
+    //  bx_we = 1 : écriture ; la donnée vient soit de bx_c (bx_cm = 1 : couleur constante, 2 pixels par mot), soit du
+    //    tampon (bx_cm = 0, BLIT). Masque par moitié : première moitié non écrite si bx_pd = 1 (le premier pixel est à
+    //    une adresse A16 impaire), dernière moitié non écrite si bx_eo = 1, moitié = KEY si bx_key.
+    //    bx_sh = 1 : les parités source et destination diffèrent : mot écrit = {bas du mot courant, haut du mot précédent} ;
+    //    bx_pr = 1 : le décalage utilise le mot SUIVANT (source impaire, destination paire) : un mot est lu d'avance.
+    //  bx_we = 0 : lecture dans le tampon (mots dans l'ordre à partir de l'indice 0).
+    //  bx_busy = 1 de l'impulsion bx_go jusqu'à ce que TOUS les mots aient été échangés (wreq ou rvalid comptés).
+    //  Les rafales : min(mots restants, BURST_MAX, mots restant dans la page de 256 mots). La demande suivante est posée
+    //  dès que l'acquittement (ack) de la précédente est vu : le contrôleur n'attend pas.
+    reg  [31:0] bmem [0:511];                      // tampon de BLIT : 512 mots de 32 bits (1 BSRAM)
+`ifdef IM1_SIM
+    integer jj;
+    initial for (jj = 0; jj < 512; jj = jj + 1) bmem[jj] = 32'd0;
+`endif
+    reg         b_busy, b_run, b_we;
+    reg  [20:0] bwa;
+    reg  [21:0] bwl, bdl;
+    reg         bfirst;
+    reg  [8:0]  bp, bwp;
+    reg  [1:0]  pw;
+    reg  [31:0] prv, qb;
+    reg  [7:0]  pix_lo;
+    reg  [15:0] pix_hi;
+    assign bx_busy = b_busy;
+    assign pix_cnt = pix_hi;
+
+    wire        adv_i = (pw == 2'd1) & bx_pr;      // avance interne de l'amorçage (lecture du 1er mot du tampon)
+    wire        adv   = wreq | adv_i;
+    wire [8:0]  bra   = adv ? bp + 9'd1 : bp;      // adresse de lecture du tampon : la tête avance quand un mot part
+    always @(posedge clk) begin
+        if (rvalid) bmem[bwp] <= rdata;
+        qb <= bmem[bra];
+    end
+
+    wire [8:0]  room = 9'd256 - {1'b0, bwa[7:0]};
+    wire [8:0]  lcap = (room < BURST_MAX) ? room : BURST_MAX;
+    wire [8:0]  lnew = (bwl < {13'd0, lcap}) ? bwl[8:0] : lcap;
+
+    wire [31:0] o32   = bx_sh ? {qb[15:0], prv[31:16]} : qb;
+    wire [31:0] d32   = bx_cm ? {bx_c, bx_c} : o32;
+    wire        km0   = bx_key & ~bx_cm & (o32[15:0]  == st_key);
+    wire        km1   = bx_key & ~bx_cm & (o32[31:16] == st_key);
+    wire        lastw = (bdl == 22'd1);
+    wire        mk0   = (bfirst & bx_pd) | km0;
+    wire        mk1   = (lastw & bx_eo) | km1;
+    reg         wreq_d;                            // wreq d'il y a un cycle : wmask contient alors le masque de ce mot
+    wire [1:0]  incr  = wreq_d ? ({1'b0, ~wmask[0]} + {1'b0, ~wmask[1]}) : 2'd0;     // mots de 16 bits écrits (GFX_PIX)
+    wire [8:0]  lo_sum = {1'b0, pix_lo} + {7'd0, incr};
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            b_busy <= 1'b0; b_run <= 1'b0; b_we <= 1'b0; req <= 1'b0; we <= 1'b0; addr <= 21'd0; len <= 9'd1;
+            bwa <= 21'd0; bwl <= 22'd0; bdl <= 22'd0; bfirst <= 1'b0; bp <= 9'd0; bwp <= 9'd0; pw <= 2'd0;
+            prv <= 32'd0; wdata <= 32'd0; wmask <= 2'b11; wreq_d <= 1'b0; pix_lo <= 8'd0; pix_hi <= 16'd0;
+        end else begin
+            // ---- GFX_PIX ----
+            wreq_d <= wreq;
+            pix_lo <= lo_sum[7:0];
+            if (rd_pix) pix_hi <= {15'd0, lo_sum[8]};
+            else        pix_hi <= pix_hi + {15'd0, lo_sum[8]};
+            // ---- demande en cours ----
+            if (ack) req <= 1'b0;
+            if (bx_go) begin
+                b_busy <= 1'b1; b_we <= bx_we; bwa <= bx_wa; bwl <= bx_nw; bdl <= bx_nw; bfirst <= 1'b1;
+                bp <= 9'd0; bwp <= 9'd0;
+                if (bx_we && !bx_cm) begin b_run <= 1'b0; pw <= 2'd2; end      // amorçage du tampon
+                else b_run <= 1'b1;
+            end else begin
+                if (pw != 2'd0) begin
+                    pw <= pw - 2'd1;
+                    if (pw == 2'd1) b_run <= 1'b1;
+                end
+                // émission des rafales
+                if (b_run && bwl != 22'd0 && !req) begin
+                    req <= 1'b1; we <= b_we; addr <= bwa; len <= lnew;
+                    bwa <= bwa + {12'd0, lnew}; bwl <= bwl - {13'd0, lnew};
+                end
+                // fin : plus rien à demander, plus rien à échanger
+                if (b_busy && b_run && bwl == 22'd0 && !req && bdl == 22'd0) b_busy <= 1'b0;
+            end
+            // ---- tampon : la tête avance à chaque mot envoyé (et à l'amorçage) ----
+            if (adv) begin bp <= bp + 9'd1; prv <= qb; end
+            if (rvalid) begin bwp <= bwp + 9'd1; bdl <= bdl - 22'd1; end
+            // ---- mot d'écriture demandé par le contrôleur : présenté au cycle suivant (rapport : en-tête de sdram_gfx.v) ----
+            if (wreq) begin
+                wdata <= d32; wmask <= {mk1, mk0};
+                bfirst <= 1'b0; bdl <= bdl - 22'd1;
+            end
+        end
+    end
+endmodule

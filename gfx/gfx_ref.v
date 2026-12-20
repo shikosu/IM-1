@@ -372,7 +372,8 @@ module im1gfx_core #(
     parameter CORE_HZ        = 74_250_000,        // fréquence de clk_core (LED 0, LED 5, délais de la SDRAM)
     parameter FONT_HEX       = "font_ref.hex",    // police 8×16 (étape 2)
     parameter SDCAL_INIT     = 3'b100,            // GFX_SDCAL au reset local : [2] front de capture, [1:0] rd_extra
-    parameter SELFTEST_WORDS = 2_097_152          // mots de 32 bits de l'auto-test SDRAM (toute la puce)
+    parameter SELFTEST_WORDS = 2_097_152,         // mots de 32 bits de l'auto-test SDRAM (toute la puce)
+    parameter MOT_BURST      = 64                 // moteur 2D : mots de 32 bits au plus par rafale SDRAM (étape 5, §23)
 ) (
     // ---- bus (broches, domaine bus_clk) ----
     input  wire        bus_clk,
@@ -589,8 +590,9 @@ module im1gfx_core #(
     reg  [15:0] cerr_cnt;                 // GFX_CERR : commandes inconnues sautées (étape 5), remis à 0 à la lecture
     reg  [15:0] lost_cnt;                 // GFX_LOST : mots de commande perdus, FIFO pleine (étape 5), remis à 0 à la lecture
     reg         lost_flag;                // GFX_STAT[10] : au moins un mot perdu (collant jusqu'à la lecture de GFX_LOST)
-    wire        cmd_unknown = 1'b0;       // étape 5 : impulsion « commande inconnue sautée »
-    wire        cmd_lost    = 1'b0;       // étape 5 : impulsion « mot de GFX_CMD jeté, FIFO de commandes pleine »
+    wire        cmd_unknown;              // impulsion « commande inconnue sautée » (moteur, 5.7b)
+    wire        cmd_lost;                 // impulsion « mot de GFX_CMD jeté, FIFO de commandes pleine » (moteur, 5.7b)
+    wire        rd_pix  = c_re & z_reg & (c_a[4:0] == 5'h11);       // lecture de GFX_PIX (0xF0B1)
     wire        rd_cerr = c_re & z_reg & (c_a[4:0] == 5'h12);       // lecture de GFX_CERR (0xF0B2)
     wire        rd_lost = c_re & z_reg & (c_a[4:0] == 5'h13);       // lecture de GFX_LOST (0xF0B3)
 
@@ -634,9 +636,15 @@ module im1gfx_core #(
     // (étape 4, AJOUT au rapport : voir 5.6) ; [1], [2], [7] : étapes 5 et 8
     wire        st_fini, st_err;          // auto-test (5.7, reset LOCAL)
     wire        st_ok = st_fini & ~st_err;
+    wire        swap_wr;                  // moteur : SWAP, écriture atomique de DISP_BASE_H/L
+    wire [5:0]  swap_h;
+    wire [15:0] swap_l;
     reg         swap_pend;                // DISP_BASE écrit, pas encore pris par le balayage (jusqu'au prochain blanking vertical)
     reg         late_flag;                // une ligne d'image est arrivée en retard (collant jusqu'à l'écriture de GFX_DISP)
-    wire [15:0] gfx_stat = {4'd0, late_flag, lost_flag, st_err, st_fini, 1'b0, vbl_s[1], V720, st_ok, swap_pend, 2'd0, 1'b1};
+    wire        mot_busy, mot_empty;      // moteur occupé (commande en cours ou FIFO non vide), FIFO de commandes vide
+    wire [10:0] mot_free;                 // GFX_FREE
+    wire [15:0] mot_pix;                  // GFX_PIX
+    wire [15:0] gfx_stat = {4'd0, late_flag, lost_flag, st_err, st_fini, 1'b0, vbl_s[1], V720, st_ok, swap_pend, mot_empty, mot_busy, 1'b1};
 
     // ---- lecture (combinatoire, prise dans c_resp_data au front suivant) ----
     reg  [15:0] c_rdata;
@@ -645,6 +653,7 @@ module im1gfx_core #(
         if (z_reg)
             case (c_a[4:0])
                 5'h01: c_rdata = gfx_stat;                  // GFX_STAT
+                5'h02: c_rdata = {5'd0, mot_free};          // GFX_FREE
                 5'h04: c_rdata = vframe;                    // GFX_VFRAME
                 5'h08: c_rdata = {6'd0, gwin_bank};         // GWIN_BANK
                 5'h09: c_rdata = {12'd0, gfx_disp};         // GFX_DISP
@@ -654,9 +663,10 @@ module im1gfx_core #(
                 5'h0D: c_rdata = disp_h;                    // DISP_H
                 5'h0E: c_rdata = {13'd0, sdcal};            // GFX_SDCAL
                 5'h0F: c_rdata = {9'd0, leds_reg};          // GFX_LEDS
+                5'h11: c_rdata = mot_pix;                   // GFX_PIX
                 5'h12: c_rdata = cerr_cnt;                  // GFX_CERR
                 5'h13: c_rdata = lost_cnt;                  // GFX_LOST
-                default: c_rdata = 16'h0000;                // GFX_FREE, GFX_REJ, GFX_PIX, réservés : étapes suivantes
+                default: c_rdata = 16'h0000;                // GFX_REJ (étape 6), réservés
             endcase
     end
 
@@ -706,6 +716,8 @@ module im1gfx_core #(
                     5'h0F: leds_reg    <= c_d[6:0];
                     default: ;                              // GFX_CMD (étape 5), GFX_SDCAL (plus bas), lecture seule
                 endcase
+            // SWAP du moteur : DISP_BASE_H et DISP_BASE_L d'un seul coup (comme une écriture directe, mais atomique)
+            if (swap_wr) begin disp_base_h <= swap_h; disp_base_l <= swap_l; end
             // écriture des registres vidéo hérités (miroir)
             if (w_vid)
                 case (c_a[2:0])
@@ -726,7 +738,7 @@ module im1gfx_core #(
             if (cp_go)  cp_tgl <= ~cp_tgl;
             // GFX_STAT[3] : une écriture de DISP_BASE_H/L attend le prochain blanking vertical (la photo prise à vb_new ne
             // contient pas encore une écriture faite à ce même front : l'écriture gagne)
-            if (c_wr && z_reg && (c_a[4:0] == 5'h0A || c_a[4:0] == 5'h0B)) swap_pend <= 1'b1;
+            if ((c_wr && z_reg && (c_a[4:0] == 5'h0A || c_a[4:0] == 5'h0B)) || swap_wr) swap_pend <= 1'b1;
             else if (vb_new) swap_pend <= 1'b0;
             // GFX_STAT[11] : ligne d'image en retard (late_tgl du balayage, 2 bascules) ; remis à 0 par une écriture de GFX_DISP
             late_s <= {late_s[1:0], late_tgl_p};
@@ -837,12 +849,24 @@ module im1gfx_core #(
         .req(bal_req), .addr(bal_addr), .len(bal_len), .ack(sd_ack[0]), .rvalid(sd_rv[0]), .rdata(sd_rdata),
         .lb_we(lb_wr_we), .lb_buf(lb_wr_buf), .lb_idx(lb_wr_idx), .lb_data(lb_wr_data)
     );
-    // ---- client 2 : moteur (étape 5) — pas encore branché ----
-    wire        mot_req = 1'b0, mot_we = 1'b0;
-    wire [20:0] mot_addr = 21'd0;
-    wire [8:0]  mot_len = 9'd1;
-    wire [31:0] mot_wdata = 32'd0;
-    wire [1:0]  mot_wmask = 2'b00;
+    // ---- client 2 : FIFO de commandes + moteur 2D (étape 5, gfx/moteur_gfx.v, reset du bus) ----
+    //  GFX_CMD (0xF0A3) pousse un mot dans la FIFO de 1 024 mots ; le moteur est le client 2 de l'arbitre. Longueur d'une rafale
+    //  du moteur : BURST_MAX mots de 32 bits (borne la latence de la fenêtre du CPU, rapport 16 §23).
+    wire        mot_req, mot_we;
+    wire [20:0] mot_addr;
+    wire [8:0]  mot_len;
+    wire [31:0] mot_wdata;
+    wire [1:0]  mot_wmask;
+    wire [15:0] mot_state, mot_key;       // mot d'état (SET_STATE) et KEY : utilisés par la 3D (étape 6)
+    im1gfx_moteur #(.BURST_MAX(MOT_BURST)) u_moteur (
+        .clk(clk_core), .rst_n(rst_c_n),
+        .cmd_we(w_cmd), .cmd_d(c_d), .cmd_lost(cmd_lost), .cmd_unknown(cmd_unknown),
+        .free(mot_free), .busy(mot_busy), .empty(mot_empty), .rd_pix(rd_pix), .pix_cnt(mot_pix),
+        .st_state(mot_state), .st_key(mot_key),
+        .swap_wr(swap_wr), .swap_h(swap_h), .swap_l(swap_l), .swap_pend(swap_pend), .vb_new(vb_new),
+        .req(mot_req), .we(mot_we), .addr(mot_addr), .len(mot_len), .ack(sd_ack[2]), .wreq(sd_wreq[2]),
+        .wdata(mot_wdata), .wmask(mot_wmask), .rvalid(sd_rv[2]), .rdata(sd_rdata)
+    );
 
     // ---- client 1 : fenêtre 0xE000-0xEFFF (reset du bus) ----
     //  Mot de 16 bits A16 = {GWIN_BANK, A[11:0]} → mot de 32 bits A16 >> 1 = {GWIN_BANK, A[11:1]}, moitié A[0]

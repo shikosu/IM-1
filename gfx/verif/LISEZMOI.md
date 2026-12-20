@@ -445,3 +445,131 @@ sont les seuls à le tuer :
 **Mutant essayé et non détectable** : priorité du balayage / de la fenêtre inversée (`g_sel` de `gfx/sdram_gfx.v`, la fenêtre avant le balayage).
 Avec le seul CPU comme concurrent la fenêtre prend au plus ≈ 18 % de la SDRAM : aucune ligne n'arrive en retard, aucun banc ne voit la différence
 (la latence de la fenêtre est seulement plus courte). Il faudra un banc avec le moteur (étape 5) pour la voir.
+
+
+---
+
+# Étape 5 : FIFO de commandes et moteur 2D (`tb_g2d`, `tb_g2dfifo`, `tb_g2dswap`, `tb_g2d720`, `tb_g2d54`)
+
+Écrits par le vérificateur **à partir du rapport 16** (§4.3 resets, §6.2 registres et valeurs de reset, §7 formats, §8.4 double
+tampon, §9 arbitre, §10.1 contrôle de flux, §10.2 commandes 2D, §10.3 longueurs 3D, §12.2 ports, §14 étape 5) et des bancs de l'étape 4
+(`tb_gimg.v` : pont + cœur + modèle de puce + `gvid_chk` ; `tb_g2d.v` en reprend tout le début), **sans lire** `gfx/moteur_gfx.v` ni la
+logique de `gfx/gfx_ref.v` avant d'avoir fini de les écrire. Le résultat attendu vient de `outils/gfx_model.py` (classe `Moteur`) ;
+`gen_2d.py` contient un **2e modèle indépendant** (`Mini`, 90 lignes, d'après le rapport seul) qui tourne sur les mêmes listes : les
+deux modèles donnent la même SDRAM, le même `GFX_CERR` et le même `GFX_PIX` sur les 50 cas. Les mutants D01-D25 ont été placés après
+coup, sur le texte du RTL.
+
+| Fichier | Rôle |
+|---|---|
+| `gfx/verif/gen_2d.py` | génère (graines fixes) les listes de commandes, les zones de SDRAM initiales et attendues : `build/verif/g2d_*.hex` |
+| `tb_g2d.v` (racine) | les 5 bancs ; à compiler avec `tb_gvid.v` (`gvid_chk`) et `gfx/verif/sdram_rafale_model.v` |
+
+## Lignes de commande
+
+```sh
+mkdir -p build/verif
+python3 gfx/verif/gen_2d.py                        # 8 s ; --liste : les noms des cas ; --mini : sans gfx_model.Moteur
+GFX="gfx/gfx_ref.v gfx/moteur_gfx.v gfx/video_gfx.v gfx/tmds_gfx.v gfx/sdram_gfx.v"      # sh / bash ; en zsh, écrire les fichiers en clair
+for TB in tb_g2d tb_g2dfifo tb_g2dswap tb_g2d720 tb_g2d54; do
+  iverilog -g2005 -DIM1_SIM -s $TB -o build/verif/$TB tb_g2d.v tb_gvid.v gfx/verif/sdram_rafale_model.v im1_ref.v $GFX && vvp -n build/verif/$TB
+done
+vvp -n build/verif/tb_g2d +cas=8                   # mise au point : un seul cas de tb_g2d (numéro de g2d_cases.txt)
+
+# pour gfx/run_gfx_tests.sh (non modifié ici) :
+#   python3 gfx/verif/gen_2d.py > build/gen_2d.log 2>&1 || { echo "gen_2d ECHEC"; status=1; }
+#   for tb in tb_g2d tb_g2dfifo tb_g2dswap tb_g2d720 tb_g2d54; do grun $tb "" tb_g2d.v tb_gvid.v gfx/verif/sdram_rafale_model.v im1_ref.v $GFX; done
+
+# mutants D01-D25 seulement (lance gen_2d.py tout seul ; -k : un mutant tué n'est plus essayé sur les bancs suivants)
+python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v D01 D02 D03 D04 D05 D06 D07 D08 D09 D10 D11 D12 D13 D14 D15 D16 D17 D18 D19 D20 D21 D22 D23 D24 D25 -j 6 -k
+```
+
+Options : `-DG2D_CONT=1` (ne pas s'arrêter au premier cas faux), `-DG2D_NPOLL=n` (nombre de lectures de `GFX_STAT` avant de déclarer le moteur
+bloqué, 8 000 par défaut ≈ 13 ms de simulation). Durées sur le PC de Téo (une simulation seule, Icarus 13) : `tb_g2dfifo` ≈ 25 s,
+`tb_g2dswap` ≈ 40 s, `tb_g2d` ≈ 45 s, `tb_g2d720` ≈ 9 min, `tb_g2d54` ≈ 13 min (jusqu'à 2 fois plus avec la machine chargée).
+
+## Les fichiers de `gen_2d.py` (`build/verif/`)
+
+`g2d_meta.hex` (nombre de cas, puis 8 mots par cas : base de la zone, longueur, nombre de mots de commande, `GFX_CERR`, `GFX_PIX`, SWAP présent,
+dernière base de SWAP), `g2d_<k>.cmd.hex` (mots de commande ; le bit 16 = « attendre que le moteur soit au repos avant ce mot »),
+`g2d_<k>.ini.hex` et `g2d_<k>.exp.hex` (la zone de SDRAM avant et après : **seulement la zone utile**, 1 000 à 7 000 mots ; 605 000 pour le
+cas 720), `g2d_cases.txt` (les noms). Les 50 cas :
+- **H01-H22, à la main** : un cas par commande et par cas limite : `CLEAR` couleur / Z / les deux / aucun (plan Z avec W et H bidon : ignorés) ;
+  `FILL_RECT` à l'intérieur, 1×1, plein, découpé à gauche / en haut / à droite / en bas / aux quatre côtés, entièrement dehors, `w` ou `h` ≤ 0
+  (zéro, négatif, −32768), coordonnées extrêmes ; `LINE` : 8 octants, axes, diagonales, point, sens inverse, 1 pixel d'écart, départ ou
+  arrivée dehors, traversée, tout dehors, 65 535 pas ; `BLIT` entre deux surfaces (décalages, découpage de la source et de la cible), transparent
+  (`KEY` = 0 au reset, `SET_KEY`, `p[0]` = 0 copie aussi la couleur clé), **recouvrement dans la même surface dans les 4 sens et les 4 diagonales** (+ 1 pixel) ;
+  codes inconnus (en-tête seul sauté, `GFX_CERR`) suivis de commandes valides ; les 5 codes 3D avec leurs longueurs (13, 13, 6, 5, 2) remplis de mots
+  qui ressemblent à des en-têtes (un saut trop court exécuterait quelque chose ou compterait un `GFX_CERR`) ; `NOP` avec paramètre, `SET_STATE`,
+  `SWAP p0 = 0` (base impaire) ; `SET_TARGET` avec les bits 15-6 de `base_h` à 1 ; zone à la toute fin de la SDRAM (jusqu'à 0x3FFFFF), lignes qui
+  traversent les pages de 512 pixels et les banques, surfaces de 2 pixels de large, `CLEAR` plein d'une surface de 160×90 ;
+- **R00-R13, aléatoires** (2 à 4 surfaces de 2-64 × 1-40, mémoire initiale mi-aléatoire mi-palette pour que la transparence se produise,
+  coordonnées dans la surface / juste dehors / très loin / ±32 768, mots de drain au hasard, codes inconnus, 3D, SWAP p0 = 0, au plus un WAIT_VBL) ;
+- **L00-L03** : listes tirées par `gfx_model.liste_aleatoire` (autre générateur, avec SWAP p0 = 1 pour deux d'entre elles).
+Les zones des cas sont disjointes : à la fin de `tb_g2d`, **tout le reste de la SDRAM** (4 M mots moins les zones) doit valoir le contenu initial du
+modèle de puce (écriture hors cible, rafale qui déborde, masque d'écriture oublié).
+
+## Ce que vérifie chaque banc
+
+Tous les bancs : balayage exact à chaque pixel (`gvid_chk`), modèle de puce sans violation de délai ni perte de données.
+
+**tb_g2d** (SIM_PETIT, ≈ 45 s ; 12 ms simulées). Pour chaque cas : reset du bus (compteurs et moteur remis à zéro ; la SDRAM n'est pas touchée) ;
+préchargement de la zone **directement dans le tableau `mem` du modèle de puce** ; `GFX_FREE` = 1 024, `GFX_STAT[1]` = 0, `[2]` = 1, `[10]` = 0 au repos ;
+poussée des mots **par le bus dans `GFX_CMD` avec le contrôle de flux du §10.1** (lire `GFX_FREE`, écrire au plus ce nombre de mots, relire) ;
+attente de `GFX_STAT[1]` = 0 et `[2]` = 1 deux fois de suite ; zone de SDRAM = attendu **mot pour mot** ; `GFX_CERR` puis relu = 0 (« remis à 0 à
+la lecture ») ; `GFX_PIX` puis relu = 0 ; `GFX_LOST` = 0 ; `GFX_ERR` = 0 ; `GFX_FREE` = 1 024 ; `GFX_STAT[10]` = 0 ; si la liste contient un SWAP,
+`DISP_BASE_H/L` = sa dernière base. À chaque lecture de `GFX_STAT` : jamais `[1]` = 0 et `[2]` = 0 ensemble (FIFO non vide donc moteur occupé).
+
+**tb_g2dfifo** (≈ 25 s).
+- F0-F1 : valeurs au repos (`GFX_ID`, `GFX_FREE` = 1 024, `GFX_STAT` [0] [1] [2] [10], compteurs à 0) ; 2 000 `NOP` d'affilée sans perte (le moteur vide la FIFO plus vite que le bus ne la remplit).
+- F2 : le moteur est retenu (`SET_TARGET` + `CLEAR` de 512 × 512 + 3 `WAIT_VBL`) et 1 154 `NOP` suivent, **sans** contrôle de flux : `GFX_STAT[10]` = 1,
+  `[1]` = 1, `[2]` = 0, `GFX_FREE` = 0, `[10]` **collant** (relu = 1), `GFX_LOST` entre (mots envoyés − 1 024 − 11) et (mots envoyés − 1 024) (mesuré : 133 pour 1 165 envoyés, les 11 mots de
+  la retenue pouvant être déjà sortis), puis `[10]` = 0 et `GFX_LOST` relu = 0 ; ensuite la FIFO se vide, `GFX_CERR` = 0 (la FIFO ne contenait que des commandes entières), le `CLEAR` est exact, `GFX_PIX` = 1 024.
+- F3 : `GFX_FREE` **exact** pendant un `CLEAR` de 512 × 512 (moteur occupé, FIFO vide : `GFX_STAT[1]` = 1 et `[2]` = 1) : `GFX_FREE` lu **tout de suite** après chaque paquet de 97 mots = valeur précédente − 97,
+  jusqu'à 0 sans aucun mot perdu ; puis 3 mots de trop : `GFX_LOST` = 3, `[10]` collant puis remis à 0.
+- F4 : reset du bus 16 µs après le début d'un `CLEAR` de 512 × 512 (avec `SET_KEY` 0x1234, un `FILL_RECT` sur les dernières lignes, un `SWAP` p0 = 1 et 300 `NOP` derrière) : plus aucune écriture de la puce (100 µs),
+  `GFX_STAT[1]` = 0, `[2]` = 1, `[3]` = 0, `[10]` = 0 ; `GFX_FREE` = 1 024 ; `GFX_LOST`, `GFX_CERR`, `GFX_PIX` = 0 ; valeurs de reset du §6.2 (`GFX_DISP` = 0, `DISP_BASE` = 0 (le SWAP est annulé), `DISP_W` = 640, `DISP_H` = 360, `GWIN_BANK` = 0) ;
+  la SDRAM n'est **pas** effacée (le début du `CLEAR` est resté), la commande qui suivait n'a pas été exécutée ; `KEY` = 0 (un `BLIT` transparent saute les pixels 0x0000 de la source et copie les 0x1234).
+
+**tb_g2dswap** (SIM_PETIT, ≈ 40 s). Deux images F16 A et B affichées (comme `tb_gdbuf`).
+- S1 `SWAP p0 = 1` puis `FILL_RECT` : `DISP_BASE_H/L` relus tout de suite, `GFX_STAT[3]` = 1 et `[1]` = 1 pendant l'attente ; la **première écriture de la puce après la commande** a lieu **après le début d'un blanking
+  commencé après l'envoi** (mesurée à 1,25 µs du début du blanking, ≤ 100 µs exigés), `GFX_STAT[3]` = 0 ensuite. S2 `SWAP p0 = 0` : première écriture 4 µs après l'envoi (≤ 20 µs, aucun blanking attendu),
+  `GFX_STAT[3]` = 1 jusqu'au blanking (décision E2). S3 `WAIT_VBL` au milieu d'une trame (1re écriture 1,26 µs après le blanking) et **pendant** le blanking (attend le suivant : 257 µs après l'envoi).
+- S4 la trame affichée change seulement au blanking : `SWAP` p0 = 1 puis p0 = 0 au milieu d'une trame → trame en cours = ancienne image **entière**, suivante = nouvelle **entière** (dbg_rgb et TMDS).
+- S5 **double tampon** : 6 dessins (`CLEAR` + 3 `FILL_RECT` partiellement hors de l'image, dans le tampon qui n'est pas affiché) chacun suivi d'un `SWAP p0 = 1`, tout poussé d'un coup ; ≥ 8 trames capturées : chaque trame est
+  **exactement** le dessin n° j ou n° j + 1 (jamais une image à moitié dessinée), les 6 dessins apparaissent dans l'ordre (9 trames mesurées).
+- S6 reset du bus pendant l'attente d'un `SWAP` : annulé (`GFX_STAT[3]` = 0, `DISP_BASE` = 0 après 3 trames, le `FILL_RECT` suivant n'est pas exécuté).
+
+**tb_g2d720 / tb_g2d54** (720p réel, `clk_core` 74,25 / 54 MHz ; ≈ 9 / 13 min). Image 1280 × 720 ×1 (aléatoire, 0x000A56) affichée ; le moteur exécute 413 mots (2 × [`CLEAR` 640 × 360, `FILL_RECT`, 2 `BLIT`, 8 `LINE`, 20 `FILL_RECT`], puis
+2 `BLIT` dans la même surface, transparent et recouvrant) dans une zone loin de l'image (0x280000, 605 000 mots) ; **pendant ce temps le CPU martèle la fenêtre 0xE000** (écritures et lectures aléatoires comme `tb_gimg720`, plus : des **lectures placées derrière 16 écritures
+posées** (FIFO du pont pleine), plus des **rafales de 64 écritures de suite** sans lecture (la FIFO du pont reste pleine : une fenêtre qui passerait toujours avant le balayage ferait arriver des lignes en retard)). Les mots du moteur sont poussés avec le contrôle de flux du §10.1 entre deux accès. Vérifié : chaque image capturée
+(3 à 6 images tant que le moteur travaille) est exacte pixel pour pixel (dbg et TMDS), aucune lecture de la fenêtre fausse, `rfail` = 0, `GFX_ERR` = 0, latence de **toutes** les lectures de la fenêtre < 768 cycles du bus, `GFX_STAT[11]` = 0 (aucune ligne en retard),
+`GFX_LOST` = 0, zone du moteur = attendu mot pour mot, `GFX_CERR`, `GFX_PIX`.
+**Latence maximale mesurée** (cycles du bus 25,2 MHz ; limite 767) : **332** à 74,25 MHz (lectures isolées 237, derrière 16 écritures 299) ; **417 à 483** à 54 MHz (deux exécutions ; lectures isolées 275-330, derrière 16 écritures 417-483).
+Le calcul de l'agent RTL (≈ 600-690 cycles à 54 MHz) n'est donc **pas atteint** : la mesure est une borne basse, pas une garantie.
+
+## Hypothèses (le rapport ne les écrit pas) : voir aussi l'en-tête de `tb_g2d.v` et de `gen_2d.py`
+
+E1 (décision de l'étape 5) codes 3D 0x10-0x14 sautés avec leur longueur sans `GFX_CERR`, tout autre code inconnu : en-tête seul sauté + `GFX_CERR` ;
+E2 `SWAP` écrit `DISP_BASE_H/L` comme une écriture directe (`GFX_STAT[3]` = 1 jusqu'au blanking, même avec p0 = 0), bit 0 de la base forcé à 0 ;
+E3 `WAIT_VBL` exécuté dans le blanking attend le suivant ; E4 le reset du bus annule un `SWAP` en attente ; E5 le reset du bus remet `GFX_LOST`, `GFX_CERR`, `GFX_PIX`, `GFX_STAT[10]` et `KEY` à 0
+(les surfaces ne sont pas définies au reset : chaque liste commence par `SET_TARGET`) ; E6 `GFX_PIX` = mots écrits / 256 (couleur **et** Z, un pixel transparent n'est pas écrit) depuis le reset du bus ;
+E7 `GFX_STAT[1]` = 1 si une commande est en cours ou la FIFO non vide : jamais ([1] = 0 et [2] = 0) ensemble ;
+G2 deux surfaces différentes d'un `BLIT` ne se recouvrent pas en mémoire ; G3 coordonnées de 16 bits signés, sommes sans débordement (`x + w` avec `x` = −32 768 et `w` = 32 767 donne −1) ;
+G4 `SET_TARGET` p = 1 ignore W et H ; G5 le plan Z a les dimensions de la cible couleur ; mots perdus : les 1 024 premiers mots sont gardés, les suivants jetés ;
+le banc ne vérifie pas le **contenu** des mots perdus (seulement `GFX_LOST`) : après un débordement la liste est de toute façon désynchronisée (§10.1).
+Pas de test du plan Z au-delà de `CLEAR` (le test Z du dessin est de l'étape 6).
+
+## Mutants D01-D25 (`python3 gfx/mutants.py ... -k`)
+
+Bancs essayés du plus court au plus long : `tb_g2dfifo`, `tb_g2dswap`, `tb_g2d`, `tb_g2d720`, `tb_g2d54`. Avec `-k` (option réécrite) un mutant est une unité de travail : ses bancs tournent l'un après l'autre
+et s'arrêtent au premier qui le tue ; les unités tournent en parallèle.
+
+| Banc qui tue en premier | Mutants |
+|---|---|
+| `tb_g2dfifo` | D01 (FIFO 512), D02 (FREE = 1023 - n), D03 (LOST non remis à 0), D04 (STAT[1]), D05 (KEY = 1 au reset), D06 (reset moteur local), D11 (CLEAR couleur/Z), D17 (clé transparente, mauvaise moitié) |
+| `tb_g2d` | D07 (PIX non remis à 0), D08 (CERR non remis à 0), D09 (0x14 inconnu), D10 (longueur 0x10), D12 (FILL bas), D13 (LINE x = W), D14 (LINE e2 > dy), D15 (BLIT bas), D16 (BLIT droite, cas H22 de 1 100 px), D23 (SWAP base impaire, cas H16) |
+| `tb_g2dswap` | D18 (masque d'adresse impaire), D19 (page de 256 mots), D20 (SWAP p0=1), D21 (WAIT_VBL), D22 (SWAP_PEND), D24 (moteur avant balayage), D25 (rafales de 256) |
+| `tb_g2d720`, `tb_g2d54` | D24 (image 720p détruite : 919 040 pixels faux) ; D25 ne leur échappe qu'à `tb_g2dswap` (latence encore < 768) |
+
+Les 25 mutants D sont tués. L'original passe les 5 bancs. Un essai `-k` complet a dépassé les 900 s de `RUN_TIMEOUT` pour `tb_g2d54` (machine chargée) : la limite est maintenant 2 400 s.
+**Mutant non codé** : « priorité balayage / fenêtre inversée » (`g_sel` de `sdram_gfx.v` : fenêtre avant balayage). Les deux bancs 720p passent avec la latence de la fenêtre à 202 au lieu de 332 cycles et `GFX_STAT[11]` = 0 : le CPU ne peut pas saturer la SDRAM, l'effet n'est pas observable. D24 (moteur avant balayage) le remplace.

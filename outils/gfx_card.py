@@ -19,7 +19,23 @@ d'AFFICHAGE (GFX_DISP, DISP_BASE, DISP_W, DISP_H, registres vidéo hérités, pa
 l'image suivante). GFX_STAT[3] = 1 de l'écriture de DISP_BASE_H ou DISP_BASE_L jusqu'au blanking vertical suivant (échange en
 attente) [À VÉRIFIER avec le RTL : le rapport ne dit pas si une écriture directe lève [3]]. Depuis l'étape 4 seulement : avant,
 screen(t) lit les registres tels quels (comme avant).
-Le paramètre `etape` dit jusqu'où le RTL est arrivé : ce qui n'existe pas encore sur la vraie carte lit 0 (§6.2, §12.2).
+Étape 5 (FIFO de commandes + moteur 2D, §10, étape par défaut) : les mots écrits dans GFX_CMD entrent dans une FIFO de 1 024 mots
+(FIFO pleine : mot PERDU, GFX_LOST + 1, GFX_STAT[10]) ; le MOTEUR (outils/gfx_model.py, classe Moteur) exécute les commandes une à
+une sur la SDRAM émulée, avec un TEMPS : une commande démarre quand tous ses mots sont arrivés ET que la précédente est finie, ses
+mots quittent la FIFO à ce moment (GFX_FREE), son effet sur la SDRAM est appliqué au démarrage (un programme attend GFX_STAT[1] = 0
+avant de relire, §10.1 ; on ne voit jamais une commande « à moitié faite »). GFX_STAT[1] (moteur occupé = commande en cours ou FIFO
+non vide), [2] (FIFO vide), [3] (échange en attente), GFX_FREE, GFX_LOST, GFX_CERR, GFX_PIX (÷ 256, remis à 0 à la lecture) suivent
+ce temps. SWAP p[0] = 1 et WAIT_VBL arrêtent le moteur jusqu'au PROCHAIN début de blanking vertical (strictement après le
+décodage) ; SWAP change DISP_BASE_H/L (lus par le CPU) et la nouvelle base est prise au blanking (comme une écriture directe).
+  Coût estimé d'une commande, en cycles de clk_core (74,25 MHz ; le CPU est à 25,2 MHz : 1 cycle de clk_core = 0,339 cycle CPU) :
+    3 + 1 par mot de la commande (décodage), plus 8 par rafale de SDRAM (128 pixels au plus, sans sortir de sa page) et 0,5 par
+    mot de pixel transféré en rafale (CLEAR, FILL_RECT : écriture ; BLIT : 1 lecture + 1 écriture) ; LINE : 4,39 par pas de
+    Bresenham (tous les pas, même hors de la cible) + 1,68 par pixel écrit. Cela redonne les débits mesurés sur le RTL : CLEAR et
+    FILL_RECT grands 0,54 cycle par pixel, FILL_RECT 8×8 1,5, BLIT 1,10, LINE 6,07 (4,39 hors cible). Seuls GFX_STAT[1], GFX_FREE
+    et le moment des SWAP en dépendent.
+  Reset du bus : FIFO vidée, moteur remis à l'état du §6.2, compteurs à 0 (la SDRAM reste). Option `moteur=False` : la FIFO se
+  remplit sans que personne ne la vide (pour tester GFX_LOST).
+Le paramètre `etape` dit jusqu'où le RTL est arrivé : ce qui n'existe pas encore sur la vraie carte lit 0 (§6.2, §12.2). Défaut : 5.
 
 Trois parties, comme le matériel :
   1. le PONT de la carte CPU (im1r_gbridge, §5.2, §5.5, §12.1) : quelles écritures du CPU partent vers la carte
@@ -29,7 +45,7 @@ Trois parties, comme le matériel :
      écritures postées est VIDÉE), carte absente, et le COÛT en cycles du CPU ;
   2. les FILS du bus (8 bits multiplexés, 2 octets d'adresse) : défauts injectables ;
   3. la CARTE : décodage des adresses (§5.3), registres (§6.2), VRAM et registres vidéo miroir (§6.1), balayage et écran (§8),
-     fenêtre sur sa SDRAM de 4 M mots (§7.1, étape 3), FIFO de commandes (§10 ; le moteur viendra aux étapes 5-7).
+     fenêtre sur sa SDRAM de 4 M mots (§7.1, étape 3), FIFO de commandes (§10) et moteur 2D (étape 5 ; la 3D viendra aux étapes 6-7 : ses codes sont sautés).
 
 Coût en cycles du CPU (§5.2) : une LECTURE vers la carte coûte 5 + 12 cycles (le LW de l'émulateur en compte déjà 5 :
 on ajoute `rd_wait` = 12), après la sortie de toutes les écritures déjà postées ; une lecture de la FENÊTRE attend en plus
@@ -56,7 +72,9 @@ Utilisation :
     cpu.gfx = GfxCard(etape=3, sd_dq_stuck={21: 0})  # défaut : fil DQ21 de la SDRAM collé à 0 (bit 5 des mots impairs)
     cpu.gfx = GfxCard(etape=3, sd_alias=1 << 13)     # défaut : ligne d'adresse coupée : la banque b+2 tombe sur b (b[1] perdu)
     cpu.gfx = GfxCard(etape=4)              # images F16 : DISP_*, double tampon au blanking vertical, GFX_STAT[3]
-    cpu.gfx = GfxCard(etape=5)              # FIFO de commandes (GFX_FREE, GFX_LOST, GFX_STAT[2] et [10])
+    cpu.gfx = GfxCard(etape=5)              # FIFO de commandes + moteur 2D (GFX_FREE, GFX_LOST, GFX_STAT[1], [2] et [10], GFX_PIX…), défaut
+    cpu.gfx = GfxCard(etape=2)              # comme avant l'étape 3 (pas de SDRAM, pas d'images, pas de commandes)
+    cpu.gfx.settle()                        # (tests) finit toutes les commandes en attente avant de relire la SDRAM
     img = cpu.gfx.screen(cpu.cycles)        # image active de la carte (liste de lignes de pixels RVB 24 bits)
 """
 import os
@@ -66,7 +84,7 @@ from collections import deque
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfx_model
-from gfx_model import CGA12, FRAME_CYCLES
+from gfx_model import CGA12, FRAME_CYCLES, LONGUEURS, Moteur
 
 MASK = 0xFFFF
 GFX_ID = 0x6F01                 # « 6F » ≈ GF, version 01 (§6.2)
@@ -76,6 +94,15 @@ CMD_DEPTH = 1024                # FIFO de commandes (§10.1)
 CPU_HZ = 25_200_000
 SELFTEST_MS = 58.0              # auto-test de toute la SDRAM : ≈ 4,3 M cycles de clk_core ≈ 58 ms (gfx/sdram_gfx.v)
 WIN_RD_WAIT = 7                 # attente SDRAM d'une lecture de fenêtre, en cycles du CPU (≈ 20 cycles de clk_core)
+CORE_HZ = 74_250_000            # clk_core (§4.2) : le moteur
+CORE_PER_CPU = CORE_HZ / CPU_HZ   # cycles de clk_core par cycle du CPU (≈ 2,946)
+# coût du moteur (étape 5), en cycles de clk_core, d'après les débits MESURÉS sur le RTL (gfx/moteur_gfx.v) : CLEAR et FILL_RECT
+# grands ≈ 0,54 cycle par pixel (FILL_RECT 8×8 : 1,50), BLIT ≈ 1,10, LINE ≈ 6,07 (4,39 hors de la cible)
+COST_CMD = 3                    # décodage d'une commande (+ 1 par mot lu dans la FIFO)
+COST_BURST = 8                  # mise en route d'une rafale de SDRAM (64 mots de 32 bits = 128 pixels au plus)
+COST_PIXEL = 0.5                # un mot de 16 bits en rafale (2 pixels par cycle) ; BLIT : lecture + écriture = 1 cycle par pixel
+COST_LINE_STEP = 4.39           # LINE : un pas de Bresenham (tous, même hors de la cible)
+COST_LINE_WRITE = 1.68          # LINE : en plus, un pixel écrit dans la cible (4,39 + 1,68 = 6,07)
 
 
 def motif16(a22, inv=0):
@@ -94,11 +121,41 @@ R_REJ, R_PIX, R_CERR, R_LOST = 16, 17, 18, 19
 VREG_MASK = [0x0FFF, 0x0003, 0x000F, 0x00FF, 0x0000, 0x0001, 0x000F, 0x0FFF]   # 0xF014 (VID_FRAME) : lecture seule
 
 
+class SdramVue:
+    """La SDRAM de la carte vue comme un tableau de 4 M mots (pour gfx_model.Moteur) : mem[i], mem[a:b] (lecture), mem[i] = v,
+    mem[a:b] = liste. Les écritures passent par les défauts injectés de la carte (fil DQ collé, ligne d'adresse coupée)."""
+
+    def __init__(self, card):
+        self.c = card
+
+    def __getitem__(self, k):
+        if isinstance(k, slice):
+            return self.c.sdram_read(k.start, k.stop - k.start)
+        return self.c.sdram_get(k)
+
+    def __setitem__(self, k, v):
+        c = self.c
+        if not isinstance(k, slice):
+            c.win_write(k, v)
+            return
+        a = k.start
+        if c.sd_dq_stuck or c.sd_alias:                   # chemin lent : mot par mot
+            for i, w in enumerate(v):
+                c.win_write(a + i, w)
+            return
+        i, n = 0, len(v)
+        while i < n:
+            off = (a + i) & (WIN_WORDS - 1)
+            m = min(n - i, WIN_WORDS - off)
+            c._page((a + i) >> 12)[off:off + m] = array('H', v[i:i + m])
+            i += m
+
+
 class GfxCard:
     def __init__(self, present=True, p720=True, win=None, mirror=1, ad_stuck=None, bad_every=0, mute=False,
                  rd_wait=12, bus_wr=12, fifo_d=8, gtimeout=1023, rd_absent=1, sdcal_init=0b100, sdcal_bon=0b000,
                  sdcal_larg=2, sd_dq_stuck=None, sd_alias=0, selftest_ms=SELFTEST_MS, win_rd_wait=WIN_RD_WAIT,
-                 vf_phase=0, log=False, etape=2, font=None):
+                 vf_phase=0, log=False, etape=5, font=None, moteur=True):
         # ---- paramètres ----
         self.etape = etape              # étape du plan (§14) atteinte par le RTL : ce qui n'existe pas encore lit 0
         self.present = present          # False = carte absente (RDY_N_GFX = 1, tirage vers le haut)
@@ -126,6 +183,8 @@ class GfxCard:
         self.sd_dq_stuck = dict(sd_dq_stuck or {})   # {n : 0 ou 1} : fil DQ[n] (0-31) de la SDRAM collé
         self.sd_alias = sd_alias & (SDRAM_WORDS - 1)  # bits de A16 perdus (ligne d'adresse coupée) : mots repliés
         self.mute = mute                # True : la carte reçoit tout mais ne répond jamais (pas d'ACK)
+        self.moteur_actif = moteur      # False : personne ne vide la FIFO de commandes (essai de GFX_LOST)
+        self.arrive = 0                 # cycle CPU où le paquet en cours arrive à la carte (fin du paquet sur le bus)
         # ---- pont (partie 1) ----
         self._fifo = deque()            # fins (en cycles CPU) des écritures encore dans la FIFO du pont
         self._dead_until = -1           # une écriture sans réponse : la FIFO sera vidée à ce cycle (délai dépassé)
@@ -139,7 +198,7 @@ class GfxCard:
         self.sd_pages = {}              # SDRAM : page de 4 096 mots → array ; page absente = motif de l'auto-test
         self.vram = [0] * 0x0C00        # VRAM miroir (BSRAM : non remise à zéro par le reset du bus)
         self.mire_force = False         # True = bus en reset ou bus_clk arrêtée : la carte montre sa mire (§4.3)
-        self.model = None               # moteur 2D/3D (outils/gfx_model.py, étapes 5-7) : None = commandes seulement mémorisées
+        self.model = None               # le moteur (gfx_model.Moteur, étape 5 et suivantes), refait à chaque reset du bus
         self.cmd_log = []               # mots reçus par GFX_CMD (pour les tests)
         self.selftests = 0              # auto-tests SDRAM demandés par GFX_SDCAL[15] (étape 3)
         self.st_inv = 0                 # motif de l'auto-test inversé (change à chaque relance)
@@ -168,7 +227,13 @@ class GfxCard:
         self.leds_reg = 0
         self.rej = self.pix = self.cerr = self.lost = 0
         self.lost_flag = 0              # GFX_STAT[10] : collant jusqu'à la lecture de GFX_LOST
-        self.cmds = deque()             # FIFO de commandes (§10.1)
+        self.cmds = deque()             # FIFO de commandes (§10.1) : (cycle d'arrivée, mot)
+        self._pixfrac = 0               # pixels écrits pas encore comptés dans GFX_PIX (÷ 256)
+        self.eng_t = float(cycles)      # cycle CPU où le moteur sera libre
+        self.cur_end = float(cycles)    # fin de la commande en cours
+        self.model = Moteur(SdramVue(self)) if self.etape >= 5 else None
+        self.swap_log = []              # (base, attend, cycle du décodage, cycle où le moteur repart) de chaque SWAP (pour les tests)
+        self.fifo_max = 0               # plus grand nombre de mots vus dans la FIFO de commandes (pour les tests)
         self.vreg = [0, 0, 0, 0x0F, 0, 0, 0, 0]     # 0xF010-0xF017 au reset, comme la carte CPU (VID_COLORS = 0x0F)
         self.pal = list(CGA12)          # palette programmable : 16 entrées de 12 bits ; au départ la palette CGA
         self.pal_addr = 0
@@ -176,7 +241,7 @@ class GfxCard:
         self.swap_t = None
         self._pal_t = tuple(self.pal)
         self.hist.append((-1, self._disp_state()))   # le reset du bus remet les registres d'affichage tout de suite
-        # (étape 5) moteur : état 0x0003, KEY = 0, matrice identité, cx = cy = 0, f = 256, K = 256, NEAR = 1 (§6.2)
+        # moteur : état 0x0003, KEY = 0 (Moteur.reset) ; matrice identité, cx = cy = 0, f = 256, K = 256, NEAR = 1 : étape 6-7
 
     # =================================================================================================================
     #  1. Le pont de la carte CPU : appelé par les crochets de IM1 (im1emu.py)
@@ -253,8 +318,12 @@ class GfxCard:
             self.now = self.last_act = cpu.cycles
             self.cnt = (self.cnt + 1) & MASK                      # GFX_CNT compte aussi le paquet qui le lit (§6.2)
             if wr:
+                q = self._fifo
+                self.arrive = max(t, q[-1] if q else t) + self.bus_wr   # fin du paquet sur le bus : le mot arrive à la carte
+                self._engine(self.arrive)                         # le moteur avance jusque-là (ses effets viennent avant ceux de ce paquet)
                 self._card_write(a, self._wire(v))
             else:
+                self._engine(self.now)                            # le moteur a avancé jusque-là avant qu'on lise
                 d = self._card_read(a)
             ack = not self.mute
         if wr:
@@ -340,12 +409,12 @@ class GfxCard:
     def _disp_state(self):
         return (self.disp, self.base_h, self.base_l, self.disp_w, self.disp_h, tuple(self.vreg), self._pal_t)
 
-    def _note_disp(self):
-        """Un registre d'affichage vient de changer (cycle self.now) : on le note, rangé par n° de blanking. Deux écritures
+    def _note_disp(self, t=None):
+        """Un registre d'affichage vient de changer (cycle t, défaut self.now) : on le note, rangé par n° de blanking. Deux écritures
         entre deux blankings : seule la dernière compte, la recopie ne voit que l'état au début du blanking suivant."""
         if self.etape < 4:
             return
-        n = self._vblanks(self.now)
+        n = self._vblanks(self.now if t is None else t)
         st = self._disp_state()
         if self.hist and self.hist[-1][0] == n:
             self.hist[-1] = (n, st)
@@ -372,6 +441,7 @@ class GfxCard:
         de pixels RVB 24 bits). Étape 4 : les registres d'affichage sont ceux pris au dernier blanking vertical (double tampon) ;
         avant : pris tels quels (simplification de l'étape 2)."""
         t = self.now if cycles is None else cycles
+        self._engine(t)
         if self.etape >= 4:
             disp, bh, bl, w, h, vreg, pal = self.display_state(t)
             img = (self.sdram_read, (bh << 16) | bl, w, h)
@@ -394,8 +464,10 @@ class GfxCard:
     # ---- registres de la carte (§6.2) ----
     def stat(self):
         """GFX_STAT : [0] carte prête, [5] 720p, [6] blanking vertical (étape 2), [4] SDRAM prête, [8] auto-test fini,
-        [9] erreur d'auto-test (étape 3), [2] FIFO de commandes vide et [10] mot de commande perdu (étape 5). Les autres
-        bits restent à 0 jusqu'aux étapes qui les fabriquent, comme sur la vraie carte."""
+        [9] erreur d'auto-test (étape 3), [3] échange en attente (étape 4 : écriture de DISP_BASE ; étape 5 : SWAP), [1] moteur occupé,
+        [2] FIFO de commandes vide et [10] mot de commande perdu (étape 5). Les autres bits restent à 0 jusqu'aux étapes qui les
+        fabriquent, comme sur la vraie carte."""
+        self._engine(self.now)
         v = 1 | (int(self.p720) << 5)
         if self.etape >= 2 and self.in_vblank(self.now):
             v |= 1 << 6
@@ -407,11 +479,12 @@ class GfxCard:
         if self.etape >= 4 and self.swap_t is not None and self._vblanks(self.swap_t) == self._vblanks(self.now):
             v |= 1 << 3                                           # échange (DISP_BASE écrit) pas encore pris : attend le blanking
         if self.etape >= 5:
-            v |= (int(not self.cmds) << 2) | (self.lost_flag << 10)
+            v |= (int(self.busy()) << 1) | (int(not self.cmds) << 2) | (self.lost_flag << 10)
         return v
 
     def free(self):
         """GFX_FREE : places libres dans la FIFO de commandes (0 … 1 024). La FIFO n'arrive qu'à l'étape 5 : avant, 0."""
+        self._engine(self.now)
         return CMD_DEPTH - len(self.cmds) if self.etape >= 5 else 0
 
     def vframe(self):
@@ -503,22 +576,75 @@ class GfxCard:
         st = self.etape >= 3 and t >= self.st_end and not self.st_err
         return blink | 0b10110 | (int(st) << 3) | (int(act) << 5)  # PLL vidéo, PLL du cœur, bus actif ; LED 3 = auto-test réussi
 
-    # ---- FIFO de commandes (§10 ; étapes 5-7) ----
+    # ---- FIFO de commandes et moteur (§10, étape 5) ----
     def cmd_push(self, w):
-        """Mot écrit dans GFX_CMD. Avant l'étape 5 : accepté et ignoré (gardé dans cmd_log pour les tests). À partir de
-        l'étape 5 : FIFO de 1 024 mots ; FIFO pleine → mot PERDU, GFX_LOST + 1, GFX_STAT[10] = 1 (§10.1). Sans modèle,
-        la FIFO est vidée aussitôt."""
+        """Mot écrit dans GFX_CMD (il arrive à la carte au cycle self.arrive). Avant l'étape 5 : accepté et ignoré (gardé dans
+        cmd_log pour les tests). À partir de l'étape 5 : FIFO de 1 024 mots ; FIFO pleine → mot PERDU, GFX_LOST + 1,
+        GFX_STAT[10] = 1 (§10.1) ; la FIFO ne se vide que par l'exécution des commandes (voir _engine)."""
         self.cmd_log.append(w)
         if self.etape < 5:
             return
+        self._engine(self.arrive)
         if len(self.cmds) >= CMD_DEPTH:
             self.lost = (self.lost + 1) & MASK
             self.lost_flag = 1
             return
-        self.cmds.append(w)
-        if self.model is None:
-            self.cmds.clear()
-        # (étape 5) self.model consommera self.cmds au rythme du moteur ; GFX_CERR, GFX_REJ, GFX_PIX viendront de lui
+        self.cmds.append((self.arrive, w & MASK))
+        self.fifo_max = max(self.fifo_max, len(self.cmds))
+        self._engine(self.arrive)
+
+    def busy(self):
+        """GFX_STAT[1] : une commande est en cours (ou des mots attendent dans la FIFO)."""
+        return bool(self.cmds) or self.cur_end > self.now
+
+    def _engine(self, now):
+        """Fait avancer le moteur jusqu'au cycle CPU `now` : lance, dans l'ordre, chaque commande dont tous les mots sont arrivés
+        et qui peut démarrer (moteur libre) avant `now`."""
+        if self.etape < 5 or not self.moteur_actif:
+            return
+        q = self.cmds
+        while q:
+            n = LONGUEURS.get(q[0][1] >> 8, 1)                    # code inconnu : en-tête seul (§10.1)
+            if len(q) < n:
+                break                                             # les mots suivants ne sont pas arrivés
+            start = max(self.eng_t, q[n - 1][0])
+            if start > now:
+                break
+            self._run(start, [q.popleft()[1] for _ in range(n)])
+
+    def _run(self, start, words):
+        """Exécute UNE commande complète qui démarre au cycle CPU `start` (ses mots quittent la FIFO à cet instant)."""
+        m = self.model
+        code, p = words[0] >> 8, words[0] & 0xFF
+        c0, x0 = m.compteurs['cerr'], m.compteurs['pix']
+        a0 = dict(m.acces)
+        m.execute(words)
+        self.cerr = (self.cerr + m.compteurs['cerr'] - c0) & MASK
+        tot = self._pixfrac + m.compteurs['pix'] - x0
+        self.pix = (self.pix + (tot >> 8)) & MASK                 # GFX_PIX = pixels écrits ÷ 256
+        self._pixfrac = tot & 255
+        da = {k: m.acces[k] - a0[k] for k in a0}
+        core = COST_CMD + len(words) + da['rafales'] * COST_BURST + da['mots'] * COST_PIXEL
+        if da['pas']:
+            core += da['pas'] * COST_LINE_STEP + (m.compteurs['pix'] - x0) * COST_LINE_WRITE
+        end = start + core / CORE_PER_CPU
+        if code == 0x07:                                          # SWAP : DISP_BASE_H/L (prise au blanking vertical)
+            base, attend = m.swaps[-1]
+            self.base_h, self.base_l = base >> 16, base & 0xFFFF
+            self.swap_t = end if self.swap_t is None else max(self.swap_t, end)
+            self._note_disp(end)
+            t_dec = end
+            if attend:
+                end = self.next_vblank(int(end) + 1)              # le moteur attend l'échange
+            self.swap_log.append((base, attend, t_dec, end))
+        elif code == 0x08:                                        # WAIT_VBL
+            end = self.next_vblank(int(end) + 1)
+        self.eng_t = self.cur_end = end
+
+    def settle(self):
+        """(tests) Fait finir toutes les commandes en attente, quel que soit le temps qu'elles prennent ; rend le cycle de la fin."""
+        self._engine(float('inf'))
+        return self.eng_t
 
     def selftest(self):
         """GFX_SDCAL[15] : relance l'auto-test (gfx/sdram_gfx.v) : GFX_STAT[8] retombe, le motif (inversé par rapport au

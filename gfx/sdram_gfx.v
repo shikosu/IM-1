@@ -76,8 +76,11 @@
 //  la lecture finale, derrière jusqu'à 16 écritures en attente dans la FIFO asynchrone, répond au plus 326 cycles de bus
 //  après la chute de REQ à 74,25 MHz et 573 à 54 MHz (délai de l'esclave : 768). Borne théorique de la lecture derrière
 //  16 écritures : 4 rafales du balayage (261 cycles chacune) + 17 accès de 9 cycles ≈ 1 200 cycles de clk_core, soit 410
-//  cycles de bus à 74,25 MHz et 565 à 54 MHz ; plus une rafale d'un autre client en cours (261 : le moteur, dès l'étape 5)
-//  ≈ 690 cycles de bus à 54 MHz : sous 768 mais sans grande marge à 54 MHz.
+//  cycles de bus à 74,25 MHz et 565 à 54 MHz ; plus une rafale d'un autre client en cours.
+//  ÉTAPE 5 : le moteur 2D (moteur_gfx.v) découpe ses accès en rafales d'au plus MOT_BURST = 64 mots (69 cycles de clk_core,
+//  et non 261), exprès pour ne pas allonger cette borne : ≈ 565 + 69 / 2,14 ≈ 600 cycles de bus à 54 MHz (650 visés, 768 de
+//  délai de l'esclave). Mesuré avec le moteur qui charge la SDRAM (CLEAR, BLIT, LINE en boucle), le balayage 720p ×1 et le
+//  CPU qui martèle la fenêtre : 137 cycles de bus au pire à 74,25 MHz, 145 à 54 MHz (177 avec des rafales de 128 mots).
 //  Avant la fin de l'initialisation (≈ 250 µs après le reset local) la fenêtre attend : le CPU doit lire GFX_STAT[4] ou
 //  [8] avant d'y toucher (sinon la liaison dépasse son délai : GFX_ERR, lecture 0x0000).
 //  L'auto-test écrit dans les mots 0 … WORDS − 1 : une écriture de la fenêtre dans cette zone pendant la passe fausse le

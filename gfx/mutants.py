@@ -9,6 +9,8 @@
 #   S20-S22 : étape 3, le MODÈLE de puce gfx/verif/sdram_rafale_model.v → banc tb_gmodel (le modèle seul)
 #   I01-I15 : étape 4, l'image F16 → bancs de tb_gimg.v (tb_gimg SIM_PETIT, tb_gimg480, tb_gimg720, tb_gdbuf) ; ils se compilent
 #             avec tb_gvid.v (gvid_chk) et le modèle de puce
+#   D01-D25 : étape 5, FIFO de commandes + moteur 2D → bancs de tb_g2d.v (tb_g2dfifo, tb_g2dswap, tb_g2d, tb_g2d720, tb_g2d54) ;
+#             fautes dans gfx/moteur_gfx.v et dans la partie FIFO / registres de gfx/gfx_ref.v ; gen_2d.py est lancé avant
 #
 #   python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v                             tous les mutants, chacun avec ses bancs
 #   python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v M05 V12                     ceux-là seulement
@@ -45,9 +47,11 @@ SYS = {"tb_glink_sys", "tb_glink_sys_absent"}
 TB_FILE = {"tb_gmire": "tb_gvid.v", "tb_gmire720": "tb_gvid.v", "tb_gtexte": "tb_gvid.v", "tb_gtexte720": "tb_gvid.v",
            "tb_gsdram": "tb_gsdram.v", "tb_gsdram54": "tb_gsdram.v", "tb_gmodel": "tb_gsdram.v",
            "tb_gimg": ("tb_gimg.v", "tb_gvid.v"), "tb_gimg480": ("tb_gimg.v", "tb_gvid.v"),
-           "tb_gimg720": ("tb_gimg.v", "tb_gvid.v"), "tb_gdbuf": ("tb_gimg.v", "tb_gvid.v")}
-COMPAGNONS = ["gfx/video_gfx.v", "gfx/tmds_gfx.v", "gfx/sdram_gfx.v", MODELE]
-RUN_TIMEOUT = 900                                                     # s par simulation
+           "tb_gimg720": ("tb_gimg.v", "tb_gvid.v"), "tb_gdbuf": ("tb_gimg.v", "tb_gvid.v"),
+           "tb_g2d": ("tb_g2d.v", "tb_gvid.v"), "tb_g2dfifo": ("tb_g2d.v", "tb_gvid.v"), "tb_g2dswap": ("tb_g2d.v", "tb_gvid.v"),
+           "tb_g2d720": ("tb_g2d.v", "tb_gvid.v"), "tb_g2d54": ("tb_g2d.v", "tb_gvid.v")}
+COMPAGNONS = ["gfx/video_gfx.v", "gfx/tmds_gfx.v", "gfx/sdram_gfx.v", "gfx/moteur_gfx.v", MODELE]
+RUN_TIMEOUT = 2400                                                    # s par simulation
 
 # (nom, description, rôle du fichier, module (ou None = tout le fichier), ancre (regex ou None), motif (regex),
 #  remplacement, tous (True = toutes les occurrences après l'ancre, sinon la première))
@@ -224,12 +228,74 @@ MUTANTS = [
      r"if\s*\(\s*(snap|sh\[2\])\s*\)\s*begin", "if (1'b1) begin", True),
     ("I15", "image : le bord droit est un pixel trop loin (X1 + 1)", "carte", "im1gfx_fetch", None,
      r"o_x1m\s*<=\s*x1\s*-\s*11'd1", "o_x1m <= x1", False),
+    # ================ ÉTAPE 5 : FIFO de commandes et moteur 2D (bancs de tb_g2d.v ; mutants « D ») ================
+    # ---- FIFO, registres (gfx/moteur_gfx.v : im1gfx_moteur ; gfx/gfx_ref.v : im1gfx_core) ----
+    ("D01", "FIFO de commandes : 512 places au lieu de 1 024", "carte", "im1gfx_moteur", None,
+     r"wire\s+f_full\s*=\s*fcnt\[10\]", "wire        f_full = fcnt[10] | fcnt[9]", False),
+    ("D02", "GFX_FREE : une place de moins que la realite (1023 au repos)", "carte", "im1gfx_moteur", None,
+     r"assign\s+free\s*=\s*11'd1024\s*-\s*fcnt", "assign free     = 11'd1023 - fcnt", False),
+    ("D03", "GFX_STAT[10] : la lecture de GFX_LOST ne remet pas le drapeau a 0", "carte", "im1gfx_core", None,
+     r"lost_flag\s*<=\s*cmd_lost\s*;", "lost_flag <= lost_flag | cmd_lost;", False),
+    ("D04", "GFX_STAT[1] : moteur occupe seulement si la FIFO n'est pas vide", "carte", "im1gfx_core", None,
+     r"swap_pend,\s*mot_empty,\s*mot_busy,", "swap_pend, mot_empty, mot_busy & ~mot_empty,", False),
+    ("D05", "reset du bus : KEY remise a 1 au lieu de 0", "carte", "im1gfx_moteur", None,
+     r"(st_state\s*<=\s*16'h0003\s*;\s*st_key\s*<=\s*)16'd0", r"\g<1>16'd1", False),
+    ("D06", "reset du bus : le moteur n'est remis a zero que par le reset local (FIFO et KEY gardees)", "carte", "im1gfx_core", None,
+     r"(u_moteur\s*\(\s*\.clk\s*\(\s*clk_core\s*\)\s*,\s*\.rst_n\s*\(\s*)rst_c_n", r"\1rst_loc_n", False),
+    ("D07", "GFX_PIX : la lecture ne remet pas le compteur a 0", "carte", "im1gfx_moteur", None,
+     r"if\s*\(rd_pix\)\s*pix_hi\s*<=\s*\{15'd0,\s*lo_sum\[8\]\}", "if (1'b0) pix_hi <= {15'd0, lo_sum[8]}", False),
+    ("D08", "GFX_CERR : la lecture ne remet pas le compteur a 0", "carte", "im1gfx_core", None,
+     r"if\s*\(rd_cerr\)\s*cerr_cnt\s*<=\s*\{15'd0,\s*cmd_unknown\}", "if (1'b0) cerr_cnt <= {15'd0, cmd_unknown}", False),
+    # ---- interpréteur : longueurs, codes inconnus ----
+    ("D09", "code 0x14 (TRI) compte comme commande inconnue", "carte", "im1gfx_moteur", None,
+     r"c\s*<=\s*8'h14\s*\)", "c <= 8'h13)", False),
+    ("D10", "code 0x10 (TRI_2D) saute 12 mots au lieu de 13", "carte", "im1gfx_moteur", None,
+     r"8'h10:\s*plen\s*=\s*4'd12", "8'h10: plen = 4'd11", False),
+    # ---- commandes 2D ----
+    ("D11", "CLEAR p = 2 : le plan Z recoit la couleur (champs couleur et z echanges)", "carte", "im1gfx_moteur", None,
+     r"bx_c\s*<=\s*cl_z\s*\?\s*pr1\s*:\s*pr0", "bx_c <= cl_z ? pr0 : pr1", False),
+    ("D12", "FILL_RECT : le bas n'est pas decoupe a H (une ligne de trop)", "carte", "im1gfx_moteur", None,
+     r"fy1\s*<=\s*\(ys\s*<\s*tH18\)\s*\?\s*ys\s*:\s*tH18", "fy1 <= (ys < tH18) ? ys : tH18 + 18'sd1", False),
+    ("D13", "LINE : le pixel x = W est ecrit (decoupage a droite faux)", "carte", "im1gfx_moteur", None,
+     r"\(lx18\s*<\s*tW18\)", "(lx18 <= tW18)", False),
+    ("D14", "LINE : Bresenham e2 >= dy devient e2 > dy", "carte", "im1gfx_moteur", None,
+     r"fxs\s*<=\s*\(le2\s*>=\s*ldy21\)", "fxs <= (le2 > ldy21)", False),
+    ("D15", "BLIT meme surface vers le bas : les lignes ne sont pas parcourues de bas en haut", "carte", "im1gfx_moteur", None,
+     r"rdown\s*<=\s*samesurf\s*&\s*\(s5\s*>\s*s1\)", "rdown <= 1'b0", False),
+    ("D16", "BLIT meme surface vers la droite : les segments ne sont pas parcourus de droite a gauche", "carte", "im1gfx_moteur", None,
+     r"rf\s*<=\s*samesurf\s*&\s*\(s4\s*>\s*s0\)", "rf <= 1'b0", False),
+    ("D17", "BLIT transparent : la moitie haute du mot est comparee a KEY avec la mauvaise moitie", "carte", "im1gfx_moteur", None,
+     r"o32\[31:16\]\s*==\s*st_key", "o32[15:0] == st_key", False),
+    ("D18", "ecriture en rafale : le premier pixel d'adresse impaire ecrase son voisin (masque oublie)", "carte", "im1gfx_moteur", None,
+     r"mk0\s*=\s*\(bfirst\s*&\s*bx_pd\)\s*\|\s*km0", "mk0 = km0", False),
+    ("D19", "rafale du moteur : la frontiere de page de 256 mots n'est pas respectee", "carte", "im1gfx_moteur", None,
+     r"\[8:0\]\s*room\s*=\s*9'd256\s*-", "[8:0]  room = 9'd257 -", False),
+    # ---- SWAP, WAIT_VBL, double tampon ----
+    ("D20", "SWAP p[0] = 1 : le moteur n'attend pas l'echange", "carte", "im1gfx_moteur", None,
+     r"`GO\(S_SW0,\s*hdr\[0\]\s*\?\s*S_SW1\s*:\s*S_IDLE\)", "`GO(S_SW0, S_IDLE)", False),
+    ("D21", "WAIT_VBL : n'attend pas le blanking", "carte", "im1gfx_moteur", None,
+     r"if\s*\(sh\[S_VBL\]\)\s*if\s*\(vb_new\)", "if (sh[S_VBL]) if (1'b1)", False),
+    ("D22", "SWAP : GFX_STAT[3] ne monte pas (swap_wr n'arme pas swap_pend)", "carte", "im1gfx_core", None,
+     r"\|\|\s*swap_wr\s*\)\s*swap_pend", ") swap_pend", False),
+    ("D23", "SWAP : le bit 0 de DISP_BASE_L n'est pas force a 0", "carte", "im1gfx_moteur", None,
+     r"swap_l\s*<=\s*\{pr1\[15:1\],\s*1'b0\}", "swap_l <= pr1", False),
+    # ---- arbitre SDRAM avec le moteur (bancs 720p) ----
+    ("D24", "arbitre : le moteur passe avant le balayage (les lignes d'image arrivent en retard en 720p)", "carte", "im1gfx_sdram", None,
+     r"(\?\s*2'd1\s*:\s*)(c_req\[0\]\s*\?\s*2'd0\s*:\s*c_req\[1\]\s*\?\s*2'd1\s*:\s*)c_req\[2\]\s*\?\s*2'd2", r"\1c_req[2] ? 2'd2 : \2c_req[2] ? 2'd2", False),
+    # (La priorite fenetre / balayage inversee (c_req[1] avant c_req[0] dans g_sel) n'a toujours pas de mutant : essayee avec le moteur,
+    #  tb_g2d720 passe (latence 202 cycles au lieu de 332, aucune ligne en retard, GFX_STAT[11] = 0) : le CPU ne peut pas occuper la
+    #  SDRAM assez longtemps (une ecriture de la fenetre par ~12 cycles du bus) pour affamer le balayage, qui a 13 us d'avance par ligne.
+    #  Ce n'est pas un defaut observable avec ce CPU : inversion sans effet, a ne pas ecrire dans le rapport comme verifiee.)
+    ("D25", "moteur : rafales de 256 mots (au lieu de 64) : la fenetre attend trop longtemps", "carte", "im1gfx_core", None,
+     r"(MOT_BURST\s*=\s*)64\b", r"\g<1>256", False),
 ]
+
 # famille d'un mutant → bancs lancés par défaut (option -b : ces bancs-là pour tous les mutants choisis)
 BENCHES_VIDEO = ["tb_gmire", "tb_gmire720", "tb_gtexte", "tb_gtexte720"]
 BENCHES_SDRAM = ["tb_gsdram", "tb_gsdram54"]                           # étape 3 : S01-S19
 BENCHES_MODELE = ["tb_gmodel"]                                         # étape 3 : S20-S22 (modèle de puce)
 BENCHES_IMAGE = ["tb_gdbuf", "tb_gimg", "tb_gimg480", "tb_gimg720"]    # étape 4 : I01-I15 (du plus court au plus long : voir -k)
+BENCHES_MOTEUR = ["tb_g2dfifo", "tb_g2dswap", "tb_g2d", "tb_g2d720", "tb_g2d54"]   # étape 5 : D01-D25 (du plus court au plus long)
 
 
 def famille(name):
@@ -237,6 +303,8 @@ def famille(name):
         return BENCHES_VIDEO
     if name.startswith("I"):
         return BENCHES_IMAGE
+    if name.startswith("D"):
+        return BENCHES_MOTEUR
     if name.startswith("S"):
         return BENCHES_MODELE if int(name[1:]) >= 20 else BENCHES_SDRAM
     return BENCHES
@@ -350,7 +418,7 @@ def main():
             stop_kill = True; i += 1; continue
         if a == "-b":
             only_b = args[i + 1].split(","); i += 2; continue
-        if re.fullmatch(r"[MVSI]\d+", a):
+        if re.fullmatch(r"[MVSID]\d+", a):
             wanted.add(a)
         else:
             files.append(a)
@@ -361,7 +429,7 @@ def main():
     if only_b:
         benches = list(only_b)
     else:
-        benches = [b for b in BENCHES + BENCHES_VIDEO + BENCHES_SDRAM + BENCHES_MODELE + BENCHES_IMAGE if any(b in mb(m[0]) for m in sel)]
+        benches = [b for b in BENCHES + BENCHES_VIDEO + BENCHES_SDRAM + BENCHES_MODELE + BENCHES_IMAGE + BENCHES_MOTEUR if any(b in mb(m[0]) for m in sel)]
     role, others = {}, []
     for f in files:
         p = f if os.path.isabs(f) else os.path.join(ROOT, f)
@@ -400,6 +468,11 @@ def main():
         if r.returncode != 0:
             print("ECHEC gfx/mutants.py : gfx/verif/modele_texte720.py : " + (r.stdout + r.stderr)[-200:])
             sys.exit(2)
+    if any(b.startswith("tb_g2d") for b in benches):                   # listes de commandes, zones, résultats attendus (tb_g2d.v)
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "gfx", "verif", "gen_2d.py")], capture_output=True, text=True, cwd=ROOT)
+        if r.returncode != 0:
+            print("ECHEC gfx/mutants.py : gfx/verif/gen_2d.py : " + (r.stdout + r.stderr)[-300:])
+            sys.exit(2)
     print("carte : %s ; CPU : %s ; autres : %s ; bancs : %s" % (os.path.relpath(gfx0, ROOT), os.path.relpath(cpu0, ROOT),
           " ".join(os.path.relpath(p, ROOT) for p in extra0) or "-", " ".join(benches)), flush=True)
 
@@ -435,8 +508,29 @@ def main():
         if t[0] != "ORIG" and r[0] in ("ECHEC", "TEMPS"):
             killed.add(t[0])
         return r
-    with ThreadPoolExecutor(max_workers=jobs) as ex:
-        res = dict(zip([(t[0], t[1]) for t in tasks], ex.map(work, tasks)))
+    if stop_kill:
+        # -k : un mutant = UNE unité de travail, ses bancs lancés l'un après l'autre (du plus court au plus long) et arrêtés au premier
+        # banc qui le tue ; les unités (ORIG, un banc chacune ; un mutant) tournent en parallèle. Sans cela, les bancs d'un même mutant
+        # démarreraient ensemble et les plus longs seraient lancés pour rien.
+        units = [[t] for t in tasks if t[0] == "ORIG"]
+        for (n, _, c, g, x) in muts:
+            units.append([(n, b, c, g, x) for b in mb(n)])
+        def work_unit(unit):
+            out, dead = [], False
+            for t in unit:
+                if dead:
+                    out.append(((t[0], t[1]), ("SAUT", "(non essaye : deja tue)")))
+                    continue
+                r = run_bench(*t)
+                out.append(((t[0], t[1]), r))
+                if t[0] != "ORIG" and r[0] in ("ECHEC", "TEMPS"):
+                    dead = True
+            return out
+        with ThreadPoolExecutor(max_workers=jobs) as ex:
+            res = {k: v for lst in ex.map(work_unit, units) for (k, v) in lst}
+    else:
+        with ThreadPoolExecutor(max_workers=jobs) as ex:
+            res = dict(zip([(t[0], t[1]) for t in tasks], ex.map(work, tasks)))
 
     base_bad = [b for b in benches if res[("ORIG", b)][0] != "OK"]
     print("original : " + ", ".join("%s %s" % (b, res[("ORIG", b)][0]) for b in benches))

@@ -19,9 +19,10 @@
 //    tb_glink_sys_absent  idem SANS carte graphique (RDY_N_GFX = 1) : le programme finit vite et lit 0.
 //
 //  Paramètres de l'étape (rapport 16 §12.2 : « les registres dont l'étape n'est pas faite lisent 0 ») :
-//    ETAPE      (défaut 4, -DGLINK_ETAPE=n) : GFX_FREE et GFX_STAT[2] valent 0 avant l'étape 5 ; aux étapes 1 et 2, GFX_STAT = 0x0021 / 0x0001
+//    ETAPE      (défaut 5, -DGLINK_ETAPE=n) : GFX_FREE et GFX_STAT[2] valent 0 avant l'étape 5 ; aux étapes 1 et 2, GFX_STAT = 0x0021 / 0x0001
 //               exactement, sauf le bit 6 (balayage dans le blanking vertical, étape 2) ; aux étapes 3 et 4, sauf aussi les bits 4, 8, 9
-//               (auto-test de la SDRAM : ce banc n'a pas de puce) et, à l'étape 4, le bit 3 (SWAP) ; à partir de l'étape 5, seuls les bits 0 et 5.
+//               (auto-test de la SDRAM : ce banc n'a pas de puce) et, à l'étape 4, le bit 3 (SWAP) ; à partir de l'étape 5, seuls les bits 0, 1, 2 et 5
+//               (0x0025 au reset : carte prête, moteur au repos [1] = 0, FIFO de commandes vide [2] = 1, 720p) ; GFX_FREE = 1 024.
 //    CORE_REGS  (défaut 1, -DGLINK_CORE_REGS=0) : 1 = GWIN_BANK, GFX_DISP, DISP_*, GFX_SDCAL, GFX_LEDS existent déjà (domaine du cœur, derrière la
 //               FIFO asynchrone : c'est ce qui teste l'ordre écriture → lecture) ; 0 = ils lisent 0 et les écritures sont sans effet.
 //  Convention GFX_CNT (non écrite dans le rapport) : comme im1es_link, la lecture de GFX_CNT se compte elle-même.
@@ -32,7 +33,7 @@
 `timescale 1ns/1ps
 
 `ifndef GLINK_ETAPE
-`define GLINK_ETAPE 4
+`define GLINK_ETAPE 5
 `endif
 `ifndef GLINK_CORE_REGS
 `define GLINK_CORE_REGS 1
@@ -259,10 +260,10 @@ module glink_harness #(
                       A_ERR = 16'hF0A7, A_WIN = 16'hF0A8, A_DISP = 16'hF0A9, A_BH = 16'hF0AA, A_BL = 16'hF0AB,
                       A_W = 16'hF0AC, A_H = 16'hF0AD, A_SDCAL = 16'hF0AE, A_LEDS = 16'hF0AF;
     localparam [15:0] M_CORE  = CORE_REGS ? 16'hFFFF : 16'h0000;      // registres du cœur absents à cette étape : lus 0
-    localparam [15:0] STAT_EX = VIDEO_720P ? 16'h0021 : 16'h0001;
+    localparam [15:0] STAT_EX = (VIDEO_720P ? 16'h0021 : 16'h0001) | ((ETAPE >= 5) ? 16'h0004 : 16'h0000);   // étape 5 : [2] = FIFO vide
     localparam [15:0] STAT_M  = (ETAPE == 1) ? 16'hFFFF : (ETAPE == 2) ? 16'hFFBF :     // [6] : blanking vertical (étape 2)
                                 (ETAPE == 3) ? 16'hFCAF : (ETAPE == 4) ? 16'hFCA7 :     // [4,8,9] : auto-test SDRAM (étape 3) ; [3] SWAP (4)
-                                16'h0021;
+                                16'h0027;                                               // étape 5 : bits 0, 1, 2, 5
     localparam [15:0] H_RST   = VIDEO_720P ? 16'd360 : 16'd480;
 
     reg [15:0] test_rst, leds_rst, v, v2, cnt_b;
@@ -277,6 +278,7 @@ module glink_harness #(
             rdchk(A_ID, 16'h6F01, 16'hFFFF, "GFX_ID");
             rdchk(A_STAT, STAT_EX, STAT_M, "GFX_STAT (bits 0 et 5)");
             if (ETAPE < 5) rdchk(A_FREE, 16'h0000, 16'hFFFF, "GFX_FREE (0 avant l'etape 5)");
+            else           rdchk(A_FREE, 16'd1024, 16'hFFFF, "GFX_FREE (1024 : FIFO de commandes vide)");
             rdchk(A_WIN,  16'h0000, 16'h03FF & M_CORE, "GWIN_BANK au reset");
             rdchk(A_DISP, 16'h0000, 16'h000F & M_CORE, "GFX_DISP au reset");
             rdchk(A_BH,   16'h0000, 16'h003F & M_CORE, "DISP_BASE_H au reset");
