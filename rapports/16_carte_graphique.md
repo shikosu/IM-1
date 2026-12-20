@@ -713,6 +713,15 @@ SDRAM sont communs et plus simples à mettre au point en 2D — c'est une dépen
 À chaque étape : bancs + mutants (chaque nouveau banc doit détecter au moins un défaut injecté), tests de l'émulateur,
 `run_tests.sh` complet, contrôle croisé avec l'étape 8 de la carte E/S, synthèse `gw_sh`, commit.
 
+**Lancer les tests plus vite (depuis l'étape 5).** `python3 outils/run_tests_par.py -j 8` lance les mêmes tests que
+`run_tests.sh` (le script les lit dans `run_tests.sh`, qui n'est pas modifié), sur 8 copies du dépôt dans `build/par/` :
+**14 min au lieu de 76** sur le PC de 10 cœurs. Il faut numpy dans le Python du PATH. Les règles suivies :
+- pendant la mise au point, seulement `gfx/run_gfx_tests.sh` (ou `python3 outils/run_tests_par.py gfx/run_gfx_tests.sh`) ;
+  la suite complète juste avant le commit ;
+- contrôle croisé avec l'étape 8 seulement si l'étape touche un fichier que l'étape 8 modifie aussi (`im1emu.py`,
+  `run_tests.sh`, `tb_system_ref.v`) ou `im1_ref.v`, et une fois à la fin ;
+- mutants : seulement la nouvelle série de l'étape (`-j 8 -k`) ; la série complète une seule fois à la fin.
+
 ---
 
 ## 15. Étape 9 : remplir la puce (ajouts classés)
