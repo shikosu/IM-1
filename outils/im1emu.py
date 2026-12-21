@@ -198,6 +198,29 @@ class Halt(Exception):
 SDRAM_BANKS = 512
 SDRAM_BANK_WORDS = 0x2000
 SDRAM_WORDS = SDRAM_BANKS * SDRAM_BANK_WORDS
+
+# ----------------------------------------------------------------------------------------------
+#  Le « nouveau cœur » (rapport Irchystem 03) : durées, ISA v1.2, exécution depuis la SDRAM, caches
+#  Réglé par IM1(timing=…) (ou IM1.regler_coeur) ; avec timing='actuel' (défaut) rien de tout cela n'existe : IM1.step est celui d'avant.
+# ----------------------------------------------------------------------------------------------
+#  Durées totales en cycles (rapport 03 §1). lw_pre : cycles avant la lecture (c'est là que les registres d'E/S voient `cycles`), lw_post : après. Les
+#  attentes de la SDRAM et de la carte graphique s'ajoutent comme avant (7 par LW et 5 par SW dans une fenêtre, 12 par lecture vers la carte graphique…),
+#  sauf pour la SDRAM quand les caches sont en service (voir plus bas).
+TIMINGS = {
+    'actuel': dict(alu=3, lli=3, mul=3, div=20, div0=3, br=3, br_taken=3, jal=3, jalr=3, sw=3, lw_pre=3, lw_post=2),
+    'nouveau': dict(alu=1, lli=1, mul=1, div=18, div0=1, br=1, br_taken=1, jal=1, jalr=1, sw=1, lw_pre=1, lw_post=2),
+}
+TIMINGS['nouveau_saut2'] = dict(TIMINGS['nouveau'], br_taken=2, jal=2, jalr=2)      # « 2 pour un saut pris si le timing l'impose »
+TIMING_CHAMPS = ('alu', 'lli', 'mul', 'div', 'div0', 'br', 'br_taken', 'jal', 'jalr', 'sw', 'lw_pre', 'lw_post')
+
+# Caches (rapport 03 §3) : lignes de 8 mots, une seule place par adresse (« direct »), étiquette = adresse RÉELLE en SDRAM (banque comprise : changer
+# BANK0/BANK1 ne vide rien). Instructions : 2 048 mots = 256 lignes ; données : 1 024 mots = 128 lignes. Le modèle ne garde que les étiquettes (le
+# contenu vient toujours de la SDRAM, qu'aucun autre maître n'écrit) : il ne change que les DURÉES.
+LIGNE_MOTS = 8
+IC_LIGNES = 256
+DC_LIGNES = 128
+CACHE_ABSENT = 10                  # cycles de plus quand la ligne est absente (rapport 03 §2 : « une ligne de cache absente en 10 cycles environ »)
+SANS_ETIQUETTE = -1                # ligne vide
 EXT_BASE, EXT_WORDS = 0x9000, 0x1000        # extension du moniteur (rapport 08 §3.6) : exécutable, protégée en écriture
 
 
@@ -367,7 +390,8 @@ class IM1:
     sdram_fill : valeur dont la SDRAM est remplie au départ. La vraie puce contient n'importe quoi à la mise sous tension :
     un programme qui compte sur des zéros marche ici avec 0 (défaut) mais pas sur la carte ; essaie 0xA5A5 pour le débusquer."""
 
-    def __init__(self, card=None, clk_hz=25200000, sdram_wait=None, sdram_fill=0, sd_timing=False):
+    def __init__(self, card=None, clk_hz=25200000, sdram_wait=None, sdram_fill=0, sd_timing=False, timing=None, isa12=None, cache=None, exec_sdram=None,
+                 cache_miss=None):
         self.mem = [0] * 0x8000
         self.vram = [0] * 0x0C00
         self.fb_bank0 = FB_BANK0   # image 4 bits par pixel (rapport 12) : SDRAM, image 0 = banques FB_BANK0, +1 ; image 1 = +2, +3
@@ -432,6 +456,18 @@ class IM1:
         self.touches = [0] * 8     # TOUCHES : 8 mots 0xF008-0xF00F ; la touche HID c = bit (c & 15) du mot c >> 4 ; mot 7 [7:0] = modificateurs
         self.usb_souris_fs = False   # USB_PORTS : la souris est full-speed (0x3F) au lieu de low-speed (0x3D)
         self.usb_souris_port = None  # USB_PORTS : port de la souris (1 = octet bas, 2 = octet haut) ; None = 1 sans clé USB émulée, 2 avec
+        # nouveau cœur (rapport 03) : tout est éteint tant que timing = 'actuel' (voir regler_coeur)
+        self.nv = None             # durées du nouveau cœur (dict de TIMING_CHAMPS) ; None = ancien cœur : IM1.step d'avant, bit pour bit
+        self.isa12 = False         # ISA v1.2 : LWX, SWX (0xD), SLLI, SRLI, SRAI (0xE) ; sinon HALT, comme sur l'ancien cœur
+        self.exec_sdram = False    # le PC peut être dans 0xC000-0xDFFF : l'instruction vient de la SDRAM par BANK1
+        self.cache_on = False      # modèle des deux caches ; sinon chaque accès à la SDRAM coûte l'attente de la fenêtre (7 par lecture)
+        self.cache_miss = CACHE_ABSENT
+        self.ic_tag = [SANS_ETIQUETTE] * IC_LIGNES      # étiquette de chaque ligne du cache d'instructions
+        self.dc_tag = [SANS_ETIQUETTE] * DC_LIGNES      # idem pour les données
+        self.wb_until = 0          # cycle où finit l'écriture en attente vers la SDRAM (une seule peut attendre)
+        self._timing = 'actuel'
+        if timing is not None:
+            self.regler_coeur(timing, isa12, cache, exec_sdram, cache_miss)
 
     # ---- chargement ----
     def load_hex(self, path):
@@ -466,6 +502,85 @@ class IM1:
         self.load_ext(words)
 
     # ---- SDRAM : accès direct pour les tests et les outils (adresse de mot sur 22 bits, 0 … 0x3FFFFF) ----
+    def regler_coeur(self, timing='actuel', isa12=None, cache=None, exec_sdram=None, cache_miss=None):
+        """Choisit le cœur. timing : 'actuel' (cœur d'aujourd'hui : rien d'autre n'existe), 'nouveau', 'nouveau_saut2' ou un dictionnaire de TIMING_CHAMPS
+        (durées totales en cycles, au moins 1 ; les champs absents gardent la durée d'aujourd'hui : seules les durées changent, le reste est éteint
+        sauf demande). Avec 'nouveau' ou 'nouveau_saut2', par défaut (None) tout est en service :
+          isa12      ISA v1.2 (LWX, SWX, SLLI, SRLI, SRAI : rapport 03 §1 bis) ; False : ces codes sont des HALT ;
+          exec_sdram le PC peut aller dans 0xC000-0xDFFF (la SDRAM par BANK1, rapport 03 §3) ; False : comme l'ancien cœur (mem[pc & 0x7FFF]) ;
+          cache      modèle des caches d'instructions (2 048 mots) et de données (1 024 mots), lignes de 8 mots, une place par adresse, écriture
+                     traversante avec UNE écriture en attente ; False : chaque lecture de la SDRAM coûte l'attente de la fenêtre, chaque écriture aussi ;
+          cache_miss cycles de plus pour une ligne absente (défaut CACHE_ABSENT = 10).
+        Les caches sont vidés par ce réglage. Un réglage True avec timing = 'actuel' est refusé."""
+        actuel = isinstance(timing, str) and timing == 'actuel'
+        defaut = isinstance(timing, str) and not actuel           # 'nouveau', 'nouveau_saut2' : tout le nouveau cœur ; un dictionnaire : seulement ses durées
+        for nom, v in (('isa12', isa12), ('cache', cache), ('exec_sdram', exec_sdram)):
+            if v and actuel:
+                raise ValueError(f"{nom} : seulement avec les durées du nouveau cœur (timing = 'nouveau')")
+        d = TIMINGS[timing] if isinstance(timing, str) else dict(TIMINGS['actuel'], **timing)
+        for n in TIMING_CHAMPS:
+            if d[n] < 1:
+                raise ValueError(f'durée {n} = {d[n]} : au moins 1 cycle')
+        self.nv = None if actuel else dict(d)
+        self.isa12 = defaut if isa12 is None else bool(isa12)
+        self.exec_sdram = defaut if exec_sdram is None else bool(exec_sdram)
+        self.cache_on = defaut if cache is None else bool(cache)
+        self.cache_miss = CACHE_ABSENT if cache_miss is None else int(cache_miss)
+        self.vider_caches()
+        self._timing = timing
+
+    def vider_caches(self):
+        for i in range(IC_LIGNES):
+            self.ic_tag[i] = SANS_ETIQUETTE
+        for i in range(DC_LIGNES):
+            self.dc_tag[i] = SANS_ETIQUETTE
+        self.wb_until = 0
+
+    # ---- les caches (étiquettes seulement ; `real` = adresse réelle en SDRAM sur 22 bits) ----
+    def _attend_ecriture(self):
+        """Une lecture absente (ou une 2e écriture) attend que l'écriture en attente vers la SDRAM soit finie."""
+        if self.cycles < self.wb_until:
+            self.cycles = self.wb_until
+
+    def _ic_cout(self, real):
+        """Le mot d'instruction à l'adresse réelle `real` : trouvé, 0 cycle de plus ; absent : attend l'écriture en attente, puis cache_miss cycles et la
+        ligne entre dans le cache. Sans cache : l'attente d'une lecture de la fenêtre."""
+        if not self.cache_on:
+            self.cycles += self.sdram_wait_r
+            return
+        ligne = real >> 3
+        i, t = ligne & (IC_LIGNES - 1), ligne // IC_LIGNES
+        if self.ic_tag[i] != t:
+            self._attend_ecriture()
+            self.ic_tag[i] = t
+            self.cycles += self.cache_miss
+
+    def _dc_lecture(self, real):
+        """Lecture de données dans une fenêtre SDRAM (même règle que _ic_cout, avec le cache de données)."""
+        if not self.cache_on:
+            self.cycles += self.sdram_wait_r
+            return
+        ligne = real >> 3
+        i, t = ligne & (DC_LIGNES - 1), ligne // DC_LIGNES
+        if self.dc_tag[i] != t:
+            self._attend_ecriture()
+            self.dc_tag[i] = t
+            self.cycles += self.cache_miss
+
+    def _dc_ecriture(self, real):
+        """Écriture dans une fenêtre SDRAM : toujours écrite en SDRAM, la 2e écriture de suite attend la 1re ; la ligne du cache de données, si elle est
+        là, est mise à jour (rien à changer dans les étiquettes : pas d'allocation) ; la ligne du cache d'instructions est oubliée. Sans cache : l'attente
+        d'une écriture de la fenêtre."""
+        if not self.cache_on:
+            self.cycles += self.sdram_wait_w
+            return
+        self._attend_ecriture()
+        self.wb_until = self.cycles + self.sdram_wait_w
+        ligne = real >> 3
+        i, t = ligne & (IC_LIGNES - 1), ligne // IC_LIGNES
+        if self.ic_tag[i] == t:
+            self.ic_tag[i] = SANS_ETIQUETTE
+
     def _sd(self):
         if self.sdram is None:
             self.sdram = array('H', [self.sdram_fill]) * SDRAM_WORDS
@@ -497,8 +612,9 @@ class IM1:
         if a < 0xA000:                                  # 0x9000-0x9FFF
             return self.ext[a - EXT_BASE]
         if a < 0xE000:                                  # fenêtres SDRAM
-            self.cycles += self.sdram_wait_r
-            return self.sdram_get((self.bank[(a >> 14) & 1] << 13) | (a & 0x1FFF))
+            real = (self.bank[(a >> 14) & 1] << 13) | (a & 0x1FFF)
+            self._dc_lecture(real)                      # (nouveau cœur avec caches : trouvé = 0 cycle de plus ; sinon l'attente de la fenêtre)
+            return self.sdram_get(real)
         if (a >> 8) == 0xF0:
             return self.io_read(a & 0xFF)
         if self.gfx is not None and self.gfx.win and a < 0xF000:   # 0xE000-0xEFFF : fenêtre sur la SDRAM de la carte graphique
@@ -519,8 +635,9 @@ class IM1:
         elif a < 0xA000:
             pass                                        # extension 0x9000-0x9FFF : protégée en écriture
         elif a < 0xE000:                                # fenêtres SDRAM
-            self.cycles += self.sdram_wait_w
-            self._sd()[(self.bank[(a >> 14) & 1] << 13) | (a & 0x1FFF)] = v
+            real = (self.bank[(a >> 14) & 1] << 13) | (a & 0x1FFF)
+            self._dc_ecriture(real)
+            self._sd()[real] = v
         elif (a >> 8) == 0xF0:
             self.io_write(a & 0xFF, v)
         if self.gfx is not None and a >= 0x8000:       # carte graphique : registres, miroir (EN PLUS de l'écriture locale), fenêtre
@@ -800,6 +917,8 @@ class IM1:
 
     # ---- exécution ----
     def step(self):
+        if self.nv is not None:
+            return self._step_nv()
         if self.halted:
             raise Halt(f'HALT à {self.pc:04X}')
         pc = self.pc
@@ -920,6 +1039,182 @@ class IM1:
             self.halted = True
             raise Halt(f'HALT/instruction réservée {ir:04X} à {pc:04X}')
 
+
+    def _step_nv(self):
+        """Une instruction du NOUVEAU cœur (rapport 03) : durées de self.nv, ISA v1.2 si isa12, PC dans la SDRAM si exec_sdram, caches si cache_on.
+        Mêmes résultats que step() pour les instructions d'avant ; seules les durées changent. Ordre des cycles (le C le suit à l'identique) :
+        1. lecture de l'instruction : en RAM, 0 cycle ; dans la SDRAM (PC dans 0xC000-0xDFFF, BANK1) : _ic_cout ;
+        2. la durée de l'instruction (t['alu'], …) AVANT l'accès mémoire (c'est là que les registres d'E/S voient `cycles`) ; LW : lw_pre, la lecture,
+           puis lw_post ; SW : sw, puis l'écriture ; saut pris : br_taken."""
+        if self.halted:
+            raise Halt(f'HALT à {self.pc:04X}')
+        t = self.nv
+        pc = self.pc
+        if pc < 0x8000:
+            ir = self.mem[pc]
+        elif EXT_BASE <= pc < 0xA000:
+            ir = self.ext[pc - EXT_BASE]
+        elif self.exec_sdram and 0xC000 <= pc < 0xE000:
+            real = (self.bank[1] << 13) | (pc & 0x1FFF)
+            self._ic_cout(real)
+            ir = self.sdram_get(real)
+        else:
+            ir = self.mem[pc & 0x7FFF]
+        self.history.append(pc)
+        if len(self.history) > 64:
+            self.history.pop(0)
+        npc = (pc + 1) & MASK
+        op = ir >> 12
+        rd = (ir >> 9) & 7
+        rs1 = (ir >> 6) & 7
+        rs2 = (ir >> 3) & 7
+        fn = ir & 7
+        r = self.r
+        self.instr += 1
+        if op <= 1:
+            self.cycles += t['alu']
+            a = r[rs1]
+            if op == 0:
+                b = r[rs2]
+                f = fn
+            else:
+                b = (ir & 0x3F) | (0xFFC0 if ir & 0x20 else 0)
+                f = 0
+            c = v = 0
+            if f == 0:
+                s = a + b
+                y = s & MASK
+                c = s >> 16
+                v = int((a >> 15) == (b >> 15) and (y >> 15) != (a >> 15))
+            elif f == 1:
+                d = a - b
+                y = d & MASK
+                c = 1 if d < 0 else 0
+                v = int((a >> 15) != (b >> 15) and (y >> 15) != (a >> 15))
+            elif f == 2:
+                y = a & b
+            elif f == 3:
+                y = a | b
+            elif f == 4:
+                y = a ^ b
+            elif f == 5:
+                y = (a << (b & 15)) & MASK
+            elif f == 6:
+                y = a >> (b & 15)
+            else:
+                sa = a - 0x10000 if a & 0x8000 else a
+                y = (sa >> (b & 15)) & MASK
+            if rd:
+                r[rd] = y
+            self.Z = int(y == 0)
+            self.N = y >> 15
+            self.C = c
+            self.V = v
+            self.pc = npc
+        elif op == 2:                                             # LW
+            off = (ir & 0x3F) | (0xFFC0 if ir & 0x20 else 0)
+            self.cycles += t['lw_pre']
+            val = self.read((r[rs1] + off) & MASK)
+            if rd:
+                r[rd] = val
+            self.cycles += t['lw_post']
+            self.pc = npc
+        elif op == 3:                                             # SW (la valeur est dans le champ rd)
+            off = (ir & 0x3F) | (0xFFC0 if ir & 0x20 else 0)
+            self.cycles += t['sw']
+            self.write((r[rs1] + off) & MASK, r[rd])
+            self.pc = npc
+        elif op == 4:                                             # LLI
+            self.cycles += t['lli']
+            if rd:
+                r[rd] = ir & 0xFF
+            self.pc = npc
+        elif op == 5:                                             # LUI
+            self.cycles += t['lli']
+            if rd:
+                r[rd] = ((ir & 0xFF) << 8) | (r[rd] & 0xFF)
+            self.pc = npc
+        elif op == 6:                                             # Bcc
+            if rd == 0:
+                take = True
+            elif rd == 1:
+                take = self.Z
+            elif rd == 2:
+                take = not self.Z
+            elif rd == 3:
+                take = self.N ^ self.V
+            elif rd == 4:
+                take = not (self.N ^ self.V)
+            elif rd == 5:
+                take = self.C
+            elif rd == 6:
+                take = not self.C
+            else:
+                take = (not self.Z) and not (self.N ^ self.V)
+            off = ir & 0x1FF
+            if off & 0x100:
+                off |= 0xFE00
+            self.cycles += t['br_taken'] if take else t['br']
+            self.pc = (npc + off) & MASK if take else npc
+        elif op == 7:                                             # JAL
+            self.cycles += t['jal']
+            off = ir & 0xFFF
+            if off & 0x800:
+                off |= 0xF000
+            r[7] = npc
+            self.pc = (npc + off) & MASK
+        elif op == 8:                                             # JALR
+            self.cycles += t['jalr']
+            off = (ir & 0x3F) | (0xFFC0 if ir & 0x20 else 0)
+            tgt = (r[rs1] + off) & MASK
+            if rd:
+                r[rd] = npc
+            self.pc = tgt
+        elif op == 10 and fn != 3:                                # ISA v1.1 : MUL, MULHU, MULH, DIVU, REMU, DIV, REM
+            a, b = r[rs1], r[rs2]
+            y = muldiv(fn, a, b)
+            if fn >= 4:
+                self.cycles += t['div'] if b != 0 else t['div0']
+            else:
+                self.cycles += t['mul']
+            if rd:
+                r[rd] = y                                         # les drapeaux ne changent pas
+            self.pc = npc
+        elif op == 13 and self.isa12 and fn <= 1:                 # ISA v1.2 : LWX (fn 0), SWX (fn 1) : adresse = rs1 + rs2
+            ad = (r[rs1] + r[rs2]) & MASK
+            if fn == 0:
+                self.cycles += t['lw_pre']
+                val = self.read(ad)
+                if rd:
+                    r[rd] = val
+                self.cycles += t['lw_post']
+            else:
+                self.cycles += t['sw']
+                self.write(ad, r[rd])
+            self.pc = npc
+        elif op == 14 and self.isa12 and ((ir >> 4) & 3) != 3:    # ISA v1.2 : SLLI, SRLI, SRAI (n = bits 3:0) ; Z et N, C = V = 0
+            self.cycles += t['alu']
+            a = r[rs1]
+            n = ir & 15
+            k = (ir >> 4) & 3
+            if k == 0:
+                y = (a << n) & MASK
+            elif k == 1:
+                y = a >> n
+            else:
+                y = ((a - 0x10000 if a & 0x8000 else a) >> n) & MASK
+            if rd:
+                r[rd] = y
+            self.Z = int(y == 0)
+            self.N = y >> 15
+            self.C = 0
+            self.V = 0
+            self.pc = npc
+        else:
+            self.cycles += t['alu']                                   # (comme le C et l'ancien cœur : l'instruction réservée prend sa durée)
+            self.halted = True
+            raise Halt(f'HALT/instruction réservée {ir:04X} à {pc:04X}')
+
     # ---- aides ----
     def tx_text(self):
         return self.uart_tx.decode('utf-8', errors='replace')
@@ -934,10 +1229,10 @@ class IM1:
 #  Une session : le Mac qui parle au moniteur par l'UART
 # ----------------------------------------------------------------------------------------------
 class Session:
-    def __init__(self, hexpath, card=None, symbols=None, ext=None, gfx=None):
+    def __init__(self, hexpath, card=None, symbols=None, ext=None, gfx=None, timing='actuel'):
         """ext : fichier de l'extension 0x9000 (monitor_ext.hex). Par défaut : monitor_ext.hex à côté de monitor_uart.hex ; ext=False : aucune.
         gfx : GfxCard (outils/gfx_card.py) branchée avant le démarrage du moniteur (miroir complet), None = pas de carte graphique."""
-        self.cpu = IM1(card)
+        self.cpu = IM1(card, timing=timing)
         self.cpu.gfx = gfx
         self.card = card
         self.cpu.load_hex(hexpath)

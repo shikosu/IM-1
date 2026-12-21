@@ -161,14 +161,14 @@ class Machine:
         if self.avec_moniteur:
             moniteur = moniteur or os.path.join(ROOT, 'monitor_uart.hex')
             if reference:
-                self.cpu = Session(moniteur, carte, gfx=self.gfx).cpu      # démarre le moniteur jusqu'à son invite
+                self.cpu = Session(moniteur, carte, gfx=self.gfx, timing=timing).cpu      # démarre le moniteur jusqu'à son invite
             else:
                 self.cpu = im1rapide.SessionRapide(moniteur, carte, gfx=self.gfx, timing=timing).cpu
             for a, w in mem.items():
                 self.cpu.mem[a] = w & 0xFFFF
             self.cpu.uart_rx.extend(f'g {debut:X}\r'.encode())
         else:
-            self.cpu = IM1(carte) if reference else im1rapide.IM1Rapide(carte, timing=timing)
+            self.cpu = IM1(carte, timing=timing) if reference else im1rapide.IM1Rapide(carte, timing=timing)
             self.cpu.gfx = self.gfx
             for a, w in mem.items():
                 self.cpu.mem[a] = w & 0xFFFF

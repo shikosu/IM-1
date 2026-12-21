@@ -13,6 +13,8 @@ SDRAM, texte envoyé à l'UART, état de la carte graphique (paquets, moteur, SD
   5. les listes de commandes 2D (liste_aleatoire) : SDRAM, GFX_PIX, compteurs, temps estimé du moteur identiques à gfx_model.Moteur
   6. des programmes réels : le moniteur (ls, run), cube.asm, gfx_2d.asm, souris.asm (souris et touches jouées image par image)
   7. l'interface : history, watch, halted, Halt, timing, limites de run(), step() contre run(1)
+  9. ISA v1.2 (LWX, SWX, SLLI, SRLI, SRAI), modèle des deux caches, code exécuté depuis la SDRAM : durées calculées à la main, puis im1emu.IM1(timing='nouveau')
+     contre IM1Rapide sur des programmes aléatoires (réglages isa12, cache, exec_sdram, cache_miss, sdram_wait quelconques) : étiquettes des caches comprises
 Lancer : python3 outils/test_rapide_emu.py      (dernière ligne : « ECHECS : 0 »)   ; avec un argument entier : le nombre de programmes par série
 """
 import os, random, sys, time
@@ -329,7 +331,8 @@ def paire(timing, **kw):
         ref = IM1(**kw)
     else:
         ref = RefDurees(timing, **kw)
-    return ref, IM1Rapide(timing=timing, **kw)
+    # un dict = les durées seules (ni ISA v1.2, ni caches, ni code en SDRAM) : c'est ce que modélise RefDurees
+    return ref, IM1Rapide(timing=dict(TIMINGS[timing]) if timing != 'actuel' else timing, **kw)
 
 
 def serie_calcul(timing, n_prog, graine0):
@@ -923,7 +926,7 @@ for tm in ('actuel', 'nouveau'):
         sa.cpu.load_hex('monitor_uart.hex')
         sa.cpu.load_ext_hex('monitor_ext.hex')
         sa.wait_prompt()
-    sb = SessionRapide('monitor_uart.hex', cp, timing=tm)
+    sb = SessionRapide('monitor_uart.hex', cp, timing=dict(TIMINGS[tm]) if tm != 'actuel' else tm)
     d = comparer(sa.cpu, sb.cpu, 'démarrage')
     oa = [sa.line('ls'), sa.line('run MULDIV.IMX')]
     ob = [sb.line('ls'), sb.line('run MULDIV.IMX')]
@@ -943,7 +946,7 @@ for tm in ('actuel', 'nouveau'):
         sa.cpu.load_hex('monitor_uart.hex')
         sa.cpu.load_ext_hex('monitor_ext.hex')
         sa.wait_prompt()
-    sb = SessionRapide('monitor_uart.hex', None, timing=tm)
+    sb = SessionRapide('monitor_uart.hex', None, timing=dict(TIMINGS[tm]) if tm != 'actuel' else tm)
     for s_ in (sa, sb):
         c = s_.cpu
         c.uart_byte_cycles = 2190
@@ -1180,6 +1183,317 @@ for k in range(6):
     pal24 = np.array([((c >> 16) & 255, (c >> 8) & 255, c & 255) for c in gm.palette24((vreg[2] >> 3) & 1, pal)], dtype=np.uint8)
     ok = ok and np.array_equal(attendu, R.compose(out, vram, g.font, pal24, cur, vreg[0]))
 check('8. R.compose (texte par-dessus en C) = texte_par_dessus + lut565 (numpy), 6 tirages avec curseur et palettes', ok)
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+#  9. ISA v1.2 (LWX, SWX, SLLI, SRLI, SRAI), caches, code dans la SDRAM : im1emu.IM1(timing='nouveau') contre IM1Rapide(timing='nouveau')
+# ---------------------------------------------------------------------------------------------------------------------------------
+def lwx(rd, a, b):
+    return (0xD << 12) | (rd << 9) | (a << 6) | (b << 3) | 0
+
+
+def swx(rs, a, b):
+    return (0xD << 12) | (rs << 9) | (a << 6) | (b << 3) | 1
+
+
+def decal(rd, a, fn, n):
+    return (0xE << 12) | (rd << 9) | (a << 6) | (fn << 4) | (n & 15)
+
+
+def slli(rd, a, n):
+    return decal(rd, a, 0, n)
+
+
+def srli(rd, a, n):
+    return decal(rd, a, 1, n)
+
+
+def srai(rd, a, n):
+    return decal(rd, a, 2, n)
+
+
+def etat9(c):
+    return etat(c) + (tuple(c.ic_tag), tuple(c.dc_tag), c.wb_until)
+
+
+def adresse9(rng):
+    r = rng.random()
+    if r < 0.30:
+        return 0xA000 + rng.randrange(80)                      # peu de lignes : les lectures reviennent sur les mêmes
+    if r < 0.45:
+        return 0xC000 + rng.randrange(80)
+    if r < 0.60:
+        return rng.choice((0xA000, 0xC000)) + rng.randrange(0, 0x2000, 8) + rng.randrange(3)   # des lignes qui se disputent la même place
+    if r < 0.68:
+        return 0xA000 + rng.randrange(0x4000)
+    if r < 0.88:
+        return rng.randrange(0x1800, 0x7000)
+    if r < 0.93:
+        return 0xF060 + rng.randrange(2)                       # BANK0, BANK1 : le programme change de banque
+    if r < 0.96:
+        return rng.choice((0xFFFF, 0xFFF0, 0x9FF0, 0xDFFF, 0xDFF8, 0xBFFF))
+    return 0xE000 + rng.randrange(0x1000)                       # fenêtre de la carte graphique : pas de cache
+
+
+def programme9(rng, n, org_sdram):
+    w = []
+    for r in (1, 2, 3, 4):
+        w += li(r, adresse9(rng))
+    for r in (5, 6):
+        w += li(r, rng.randrange(65536))
+    while len(w) < n:
+        k = rng.random()
+        rd, a, b = rng.randrange(8), rng.randrange(8), rng.randrange(8)
+        p = rng.randrange(1, 5)
+        if k < 0.12:
+            w.append(alu(rd, a, b, rng.randrange(8)))
+        elif k < 0.19:
+            w.append(addi(rd, a, rng.choice((rng.randrange(64), rng.randrange(-3, 4)))))
+        elif k < 0.30:
+            w.append(lw(rd, p, rng.choice((0, 0, 1, rng.randrange(-32, 32)))))
+        elif k < 0.39:
+            w.append(sw(rng.randrange(8), p, rng.choice((0, 0, 1, rng.randrange(-32, 32)))))
+        elif k < 0.50:
+            w.append(lwx(rd, rng.choice((p, a)), rng.choice((5, 6, rng.randrange(8)))))
+        elif k < 0.58:
+            w.append(swx(rng.randrange(8), rng.choice((p, a)), rng.choice((5, 6, rng.randrange(8)))))
+        elif k < 0.69:
+            w.append(decal(rd, a, rng.randrange(3) if rng.random() < 0.99 else 3, rng.randrange(16)))
+        elif k < 0.74:
+            w.append(lli(rd, rng.randrange(256)))
+        elif k < 0.76:
+            w.append(lui(rd, rng.randrange(256)))
+        elif k < 0.80:
+            w.append(muldiv(rd, a, b, rng.choice((0, 1, 2, 4, 5, 6, 7))))
+        elif k < 0.89:
+            w.append(bcc(rng.randrange(8), rng.randrange(-8, 9)))
+        elif k < 0.91:
+            w.append(jal(rng.randrange(-10, 11)))
+        elif k < 0.93:
+            w.append(jalr(rd, a, rng.randrange(-6, 7)))
+        elif k < 0.96:
+            w += li(rng.randrange(1, 5), adresse9(rng))
+        elif k < 0.965:
+            w.append(rng.choice((rng.randrange(65536), (0xD << 12) | rng.randrange(2, 8), (0xE << 12) | (3 << 4) | rng.randrange(16))))
+        else:
+            w.append(alu(rd, a, b, rng.randrange(8)))
+    return w
+
+
+def serie_isa_cache(n_prog, graine0):
+    mauvais = []
+    compte = dict(halt=0, exc=0, sdram_code=0, ic=0, dc=0, instr=0, v12=0, attente=0)
+    for s in range(n_prog):
+        rng = random.Random(graine0 + s)
+        tm = rng.choice(('nouveau', 'nouveau', 'nouveau_saut2'))
+        kw = dict(sdram_wait=rng.choice((None, None, 0, 3, 12)), sdram_fill=rng.choice((0, 0, 0xA5A5)),
+                  cache=rng.choice((None, None, None, False)), isa12=rng.choice((None, None, None, False)),
+                  exec_sdram=rng.choice((None, None, None, False)), cache_miss=rng.choice((None, None, 1, 4, 25)))
+        ref, rap = IM1(timing=tm, **kw), IM1Rapide(timing=tm, **kw)
+        b = [rng.choice((0, 1, 2, 3)), rng.choice((1, 1, 2, 3, 4))]
+        code_sdram = rng.random() < 0.45
+        w = programme9(rng, rng.randrange(30, 150), code_sdram)
+        w = termine(rng, w)
+        for c in (ref, rap):
+            c.bank[0], c.bank[1] = b
+            for i in range(0x2000, 0x2400):
+                c.mem[i] = (i * 2654435761) & 0xFFFF
+            if code_sdram:
+                for i, x in enumerate(w):
+                    c.sdram_set((b[1] << 13) + i, x)
+                c.pc = 0xC000
+            else:
+                charge(c, w)
+            for i in range(0, 0x4000, 7):                       # des données dans la SDRAM, sous les deux fenêtres
+                c.sdram_set(i, (i * 40503 + 7) & 0xFFFF)
+                c.sdram_set((b[0] << 13) + i // 2, (i * 31 + 5) & 0xFFFF)
+            registres(c, random.Random(graine0 * 5 + s))
+        blocs = rng.choice(([400], [1, 1, 1, 400], [37, 100, 250], [2000], [5000]))
+        err = None
+        for k, bl in enumerate(blocs):
+            ea = pas(ref, ref_run, ref, bl)
+            eb = pas(rap, rap.run, bl)
+            if ea != eb or etat9(ref) != etat9(rap) or memoire(ref, rap):
+                err = (s, tm, kw, code_sdram, k, ea, eb, [x for x in zip(etat9(ref), etat9(rap)) if x[0] != x[1]][:4], memoire(ref, rap))
+                break
+            if ea:
+                compte['exc' if ea[0] != 'Halt' else 'halt'] += 1
+                break
+        if err is None and memoire(ref, rap, sdram=True):
+            err = (s, tm, kw, 'sdram', memoire(ref, rap, sdram=True))
+        if err:
+            mauvais.append(err)
+        compte['instr'] += ref.instr
+        compte['sdram_code'] += code_sdram and kw['exec_sdram'] is not False
+        compte['ic'] += any(t != -1 for t in ref.ic_tag)
+        compte['dc'] += any(t != -1 for t in ref.dc_tag)
+        compte['attente'] += ref.wb_until > 0
+    return mauvais, compte
+
+
+def mesure(cls, mots, regs=None, org=0x1000, n=None, sdram=None, **kw):
+    """Cœur `cls` (nouveau, tout en service sauf réglage) : lance `mots` à `org`, rend (cycles après chaque instruction, c)."""
+    c = cls(timing=kw.pop('timing', 'nouveau'), **kw)
+    for i, x in enumerate(mots):
+        if org < 0xC000:
+            c.mem[org + i] = x
+    c.pc = org
+    for r, v in (regs or {}).items():
+        c.r[r] = v
+    if sdram:
+        for a, v in sdram.items():
+            c.sdram_set(a, v)
+    out = []
+    for _ in range(n or len(mots)):
+        c.step()
+        out.append(c.cycles)
+    return out, c
+
+
+def mes2(nom, attendu, mots, **kw):
+    """Même mesure sur les deux cœurs, comparée à un nombre de cycles calculé À LA MAIN (dernier cycle ou liste complète)."""
+    res = []
+    for cls in (IM1, IM1Rapide):
+        out, c = mesure(cls, mots, **kw)
+        res.append(out)
+    ok = res[0] == res[1] and (res[0][-1] == attendu if isinstance(attendu, int) else res[0] == attendu)
+    check(f'9. à la main : {nom}', ok, f'attendu {attendu}, référence {res[0]}, C {res[1]}')
+
+
+if veut(9):
+    # -- durées calculées à la main (sdram_wait 7 en lecture, 5 en écriture par défaut ; ligne absente : 10 ; LW = 1 + 2, SW = 1) --
+    R2 = {2: 0xA000}
+    mes2('LW : ligne absente 3 + 10, même mot 3, même ligne 3, ligne suivante 3 + 10 (13 + 3 + 3 + 13 = 32)', [13, 16, 19, 32],
+         [lw(1, 2, 0), lw(1, 2, 0), lw(1, 2, 7), lw(1, 2, 8)], regs=R2)
+    mes2('LW sans cache : 3 + 7 (attente de la fenêtre) à chaque fois', [10, 20], [lw(1, 2, 0), lw(1, 2, 0)], regs=R2, cache=False)
+    mes2('LW avec cache_miss = 4 : 3 + 4', 7, [lw(1, 2, 0)], regs=R2, cache_miss=4)
+    mes2('SW dans la SDRAM : 1 cycle (écriture en attente) ; 2 SW de suite : la 2e attend la fin de la 1re (5) : 1 puis 6', [1, 6],
+         [sw(1, 2, 0), sw(1, 2, 1)], regs=R2)
+    mes2('SW sans cache : 1 + 5 attente de la fenêtre, deux fois : 6 puis 12', [6, 12], [sw(1, 2, 0), sw(1, 2, 1)], regs=R2, cache=False)
+    mes2('SW puis LW d\'une ligne absente : le LW attend l\'écriture (1 + 1 → 6, + 10 + 2 = 18)', [1, 18], [sw(1, 2, 0), lw(3, 2, 16)], regs=R2)
+    mes2('SW puis 5 instructions puis LW d\'une ligne absente : plus d\'attente (1 + 5 + 13 = 19)', 19,
+         [sw(1, 2, 0)] + [alu(0, 0, 0, 0)] * 5 + [lw(3, 2, 16)], regs=R2)
+    mes2('LW (ligne chargée) puis SW puis LW du même mot : le LW trouvé ne coûte rien de plus (13 + 1 + 3 = 17)', [13, 14, 17],
+         [lw(1, 2, 0), sw(1, 2, 0), lw(3, 2, 0)], regs=R2)
+    mes2('LWX (A000 + 8) ligne absente : 13, SWX : 14', [13, 14], [lwx(1, 2, 3), swx(1, 2, 3)], regs={2: 0xA000, 3: 8})
+    mes2('instructions de décalage : 1 cycle chacune', [1, 2, 3], [slli(1, 2, 4), srli(1, 2, 4), srai(1, 2, 4)])
+    # BANK1 = BANK0 : la même ligne réelle ; puis BANK1 changée
+    for cls in (IM1, IM1Rapide):
+        c = cls(timing='nouveau')
+        c.bank[1] = 0
+        for i, x in enumerate([lw(1, 2, 0), lw(1, 3, 0)]):
+            c.mem[0x1000 + i] = x
+        c.pc = 0x1000
+        c.r[2], c.r[3] = 0xA000, 0xC000
+        c.step(); c.step()
+        c1 = c.cycles
+        c.bank[1] = 16
+        c.mem[0x1002] = lw(1, 3, 0)
+        c.mem[0x1003] = lw(1, 2, 0)
+        c.step(); c.step()
+        check(f'9. à la main : {cls.__name__} : BANK1 = BANK0 → le 2e LW trouvé (13 + 3), puis BANK1 = 16 : ligne absente, qui chasse celle de A000 (+ 13 + 13)',
+              (c1, c.cycles) == (16, 42), str((c1, c.cycles)))
+    # -- code dans la SDRAM : 7 NOP + un saut en arrière dans une seule ligne --
+    for cls in (IM1, IM1Rapide):
+        c = cls(timing='nouveau')
+        c.bank[1] = 2
+        for i in range(7):
+            c.sdram_set((2 << 13) + i, 0)
+        c.sdram_set((2 << 13) + 7, bcc(0, -8))
+        c.pc = 0xC000
+        res = []
+        for tour in range(3):
+            for _ in range(8):
+                c.step()
+            res.append(c.cycles)
+        check(f'9. à la main : {cls.__name__} : boucle de 8 instructions dans la SDRAM (une ligne) : 18 cycles au premier tour (10 pour la ligne), puis 8',
+              res == [18, 26, 34] and c.pc == 0xC000, str((res, hex(c.pc))))
+        # la même sans cache : chaque instruction attend la fenêtre (1 + 7)
+        c = cls(timing='nouveau', cache=False)
+        c.bank[1] = 2
+        c.pc = 0xC000
+        c.step()
+        check(f'9. à la main : {cls.__name__} : code dans la SDRAM sans cache : 1 + 7 par instruction', c.cycles == 8, str(c.cycles))
+        # exec_sdram=False : comme l'ancien cœur, mem[pc & 0x7FFF]
+        c = cls(timing='nouveau', exec_sdram=False)
+        c.mem[0x4000] = li(1, 0x1234)[0]
+        c.pc = 0xC000
+        c.step()
+        check(f'9. à la main : {cls.__name__} : exec_sdram=False : 0xC000 lit mem[0x4000] (comportement d\'avant), 1 cycle', c.r[1] == 0x34 and c.cycles == 1,
+              str((c.r[1], c.cycles)))
+        # SW dans la ligne de code que le programme exécute : la ligne d'instructions est oubliée
+        c = cls(timing='nouveau')
+        c.bank[1] = 2
+        c.sdram_set(2 << 13, sw(0, 2, 6))
+        c.sdram_set((2 << 13) + 7, bcc(0, -8))
+        c.r[2] = 0xC000
+        c.pc = 0xC000
+        res = []
+        for tour in range(2):
+            for _ in range(8):
+                c.step()
+            res.append(c.cycles)
+        check(f'9. à la main : {cls.__name__} : un SW dans la ligne de code qui s\'exécute la fait oublier : 33 puis 56 cycles',
+              res == [33, 56], str(res))
+    # -- sémantique --
+    for cls in (IM1, IM1Rapide):
+        c = cls(timing='nouveau')
+        c.r[1] = 0xFFFF; c.r[2] = 2; c.r[5] = 0x8001; c.r[6] = 0x8000
+        c.mem[0x0001 + 0x2000] = 0x7777
+        c.mem[1] = 0x4321                       # LWX R3, R1 + R2 = 0x0001 : mem[1] (zone protégée en lecture seule : lecture seule)
+        mots = [lwx(3, 1, 2), slli(4, 5, 4), srli(7, 6, 15), srai(2, 6, 3), srai(1, 6, 15), slli(4, 5, 0), srai(3, 0, 5)]
+        for i, x in enumerate(mots):
+            c.mem[0x1000 + i] = x
+        c.pc = 0x1000
+        c.C = c.V = 1
+        res = []
+        for _ in mots:
+            c.step()
+            res.append((list(c.r), c.Z, c.N, c.C, c.V))
+        ok = (res[0][0][3] == 0x4321 and res[1][0][4] == 0x0010 and res[2][0][7] == 1 and res[3][0][2] == 0xF000 and res[4][0][1] == 0xFFFF
+              and res[5][0][4] == 0x8001 and res[3][2] == 1 and res[2][2] == 0 and res[2][1] == 0 and res[3][4] == 0 and res[6][1] == 1)
+        check(f'9. {cls.__name__} : LWX mod 65536, SLLI/SRLI/SRAI (valeurs, Z et N, C = V = 0)', ok, str(res))
+        c = cls(timing='nouveau')
+        c.r[1], c.r[2], c.r[3] = 0xFFF0, 0x1020, 0xBEEF
+        c.mem[0x1000] = swx(3, 1, 2)            # adresse 0xFFF0 + 0x1020 = 0x1010 (mod 65536)
+        c.pc = 0x1000
+        c.step()
+        check(f'9. {cls.__name__} : SWX écrit à (rs1 + rs2) mod 65536', c.mem[0x1010] == 0xBEEF, hex(c.mem[0x1010]))
+        # codes réservés : HALT (1 cycle) ; ISA v1.2 éteinte ou ancien cœur : 0xD et 0xE sont des HALT
+        for mot, kwc, nom in ((0xD002, {}, 'LWX fn=2'), (0xD007, {}, 'LWX fn=7'), (0xE030, {}, 'décalage fn=3'), (0xE03F, {}, 'décalage fn=3, n=15'),
+                              (0xD000, dict(isa12=False), 'LWX avec isa12=False'), (0xE000, dict(isa12=False), 'SLLI avec isa12=False'),
+                              (0xD000, dict(timing=dict(alu=1)), 'LWX avec timing en dictionnaire (durées seules)'),
+                              (0xE000, dict(timing='actuel'), 'SLLI avec l\'ancien cœur')):
+            c = cls(**kwc) if 'timing' in kwc else cls(timing='nouveau', **kwc)
+            c.mem[0x1000] = mot
+            c.pc = 0x1000
+            e = pas(c, c.step)
+            attendu = 3 if kwc.get('timing') == 'actuel' else 1
+            check(f'9. {cls.__name__} : {nom} → Halt « instruction réservée », {attendu} cycle(s), halted', e is not None and e[0] == 'Halt' and 'réservée' in e[1]
+                  and c.halted and c.cycles == attendu and c.pc == 0x1000, str((e, c.cycles, c.halted)))
+        try:
+            cls(timing='actuel', cache=True)
+            check(f'9. {cls.__name__} : cache=True avec l\'ancien cœur refusé', False)
+        except ValueError:
+            check(f'9. {cls.__name__} : cache=True avec l\'ancien cœur refusé', True)
+        c = cls(timing='nouveau')
+        check(f'9. {cls.__name__} : réglages par défaut du nouveau cœur : isa12, cache, exec_sdram en service, 10 cycles par ligne absente ; ancien cœur : rien',
+              c.isa12 and c.cache_on and c.exec_sdram and c.cache_miss == 10 and not cls().isa12 and not cls().cache_on and not cls().exec_sdram
+              and not cls(timing=dict(alu=1)).isa12)
+        c = cls(timing='nouveau')
+        c.r[2] = 0xA000
+        c.mem[0x1000], c.mem[0x1001] = lw(1, 2, 0), lw(1, 2, 0)
+        c.pc = 0x1000
+        c.step()
+        c.vider_caches()
+        c.step()
+        check(f'9. {cls.__name__} : vider_caches : la 2e lecture est de nouveau absente (13 + 13)', c.cycles == 26, str(c.cycles))
+    n = n_(300)
+    mauvais, compte = serie_isa_cache(n, 9000)
+    check(f'9. ISA v1.2, caches, code dans la SDRAM, réglages quelconques : {n} programmes, {compte["instr"]} instructions (Halt : {compte["halt"]}, exception : {compte["exc"]}, '
+          f'code exécuté depuis la SDRAM : {compte["sdram_code"]}, cache d\'instructions utilisé : {compte["ic"]}, de données : {compte["dc"]}, écriture en attente : {compte["attente"]}), '
+          f'états, cycles, étiquettes des caches et mémoire identiques', not mauvais, str(mauvais[:2])[:900])
+    check('9. la série exerce bien les caches (code en SDRAM, les deux caches, des écritures en attente)',
+          compte['sdram_code'] >= n // 10 and compte['ic'] >= n // 10 and compte['dc'] >= n // 4 and compte['attente'] >= n // 5, str(compte))
 
 print(f'durée : {time.time() - T0:.0f} s')
 print(f'ECHECS : {fails}')

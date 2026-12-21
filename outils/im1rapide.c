@@ -62,6 +62,10 @@ typedef struct Cpu {
     int32_t pad_;
     struct Gfx *gfx;                     /* pont et FIFO de commandes de la carte graphique (NULL : tout passe par Python) */
     int32_t sd_touched, pad2_;           /* la SDRAM a reçu une écriture (IM1.sdram vaut None tant que non) */
+    /* nouveau cœur (rapport 03) : ISA v1.2, exécution depuis la SDRAM, caches (étiquettes seulement : le contenu vient toujours de la SDRAM) */
+    int64_t wb_until;                    /* cycle où finit l'écriture en attente vers la SDRAM */
+    int32_t isa12, cache_on, exec_sdram, cache_miss;
+    int32_t ic_tag[256], dc_tag[128];    /* -1 = ligne vide */
 } Cpu;
 
 /* ============================================================================================================================
@@ -220,6 +224,32 @@ static inline int muldiv(int fn, int a, int b)
     return (sa - q * sb) & MASK;
 }
 
+/* Les caches du nouveau cœur (IM1._ic_cout, _dc_lecture, _dc_ecriture, _attend_ecriture : même règle). `real` = adresse réelle en SDRAM (22 bits). */
+static inline void wb_wait(Cpu *c, int64_t *cy) { if (*cy < c->wb_until) *cy = c->wb_until; }
+
+static inline void ic_cost(Cpu *c, int64_t *cy, int real)            /* instruction lue dans la SDRAM */
+{
+    if (!c->cache_on) { *cy += c->wait_r; return; }
+    int line = real >> 3, i = line & 255, t = line >> 8;
+    if (c->ic_tag[i] != t) { wb_wait(c, cy); c->ic_tag[i] = t; *cy += c->cache_miss; }
+}
+
+static inline void dc_read_cost(Cpu *c, int64_t *cy, int real)       /* donnée lue dans une fenêtre SDRAM */
+{
+    if (!c->cache_on) { *cy += c->wait_r; return; }
+    int line = real >> 3, i = line & 127, t = line >> 7;
+    if (c->dc_tag[i] != t) { wb_wait(c, cy); c->dc_tag[i] = t; *cy += c->cache_miss; }
+}
+
+static inline void dc_write_cost(Cpu *c, int64_t *cy, int real)      /* donnée écrite dans une fenêtre SDRAM */
+{
+    if (!c->cache_on) { *cy += c->wait_w; return; }
+    wb_wait(c, cy);
+    c->wb_until = *cy + c->wait_w;
+    int line = real >> 3, i = line & 255, t = line >> 8;
+    if (c->ic_tag[i] == t) c->ic_tag[i] = -1;
+}
+
 /* Exécute jusqu'à lim_i instructions au total (c->instr) ou lim_c cycles (c->cycles), ou jusqu'à un évènement. */
 int im1r_run(Cpu *c, int64_t lim_i, int64_t lim_c)
 {
@@ -236,11 +266,20 @@ int im1r_run(Cpu *c, int64_t lim_i, int64_t lim_c)
 
     if (c->halted) return EV_HALT;
     while (instr < lim_i && cycles < lim_c) {
-        int ir = pc < 0x8000 ? mem[pc] : ((pc >= 0x9000 && pc < 0xA000) ? ext[pc - 0x9000] : mem[pc & 0x7FFF]);
+        int ir;
+        if (pc < 0x8000) ir = mem[pc];
+        else if (pc >= 0x9000 && pc < 0xA000) ir = ext[pc - 0x9000];
+        else if (c->exec_sdram && pc >= 0xC000 && pc < 0xE000) {       /* nouveau cœur : le PC dans la fenêtre 1 de la SDRAM */
+            int real = ((int)c->bank[1] << 13) | (pc & 0x1FFF);
+            ic_cost(c, &cycles, real);
+            ir = sdram[real];
+        } else ir = mem[pc & 0x7FFF];
         c->hist[hc & 63] = (uint16_t)pc;
         hc++;
         int npc = (pc + 1) & MASK;
         int op = ir >> 12, rd = (ir >> 9) & 7, rs1 = (ir >> 6) & 7, rs2 = (ir >> 3) & 7, fn = ir & 7;
+        int x_ad = -1;
+        if (op == 13 && c->isa12 && fn <= 1) { x_ad = (r[rs1] + r[rs2]) & MASK; op = fn ? 3 : 2; }   /* ISA v1.2 : LWX (fn 0) = LW, SWX (fn 1) = SW, adresse rs1 + rs2 */
         instr++;
         switch (op) {
         case 0: case 1: {
@@ -267,7 +306,7 @@ int im1r_run(Cpu *c, int64_t lim_i, int64_t lim_c)
         }
         case 2: {                                            /* LW */
             int off = (ir & 0x3F) | ((ir & 0x20) ? 0xFFC0 : 0);
-            int ad = (r[rs1] + off) & MASK;
+            int ad = x_ad >= 0 ? x_ad : (r[rs1] + off) & MASK;
             int val;
             cycles += c->t_lw_pre;
             if (ad < 0x8000) val = mem[ad];
@@ -277,8 +316,9 @@ int im1r_run(Cpu *c, int64_t lim_i, int64_t lim_c)
                 else val = o < 0x0C00 ? vram[o] : 0;
             } else if (ad < 0xA000) val = ext[ad - 0x9000];
             else if (ad < 0xE000) {
-                cycles += c->wait_r;
-                val = sdram[((int)c->bank[(ad >> 14) & 1] << 13) | (ad & 0x1FFF)];
+                int real = ((int)c->bank[(ad >> 14) & 1] << 13) | (ad & 0x1FFF);
+                dc_read_cost(c, &cycles, real);
+                val = sdram[real];
             } else if ((ad >> 8) == 0xF0) {
                 int rr = ad & 0xFF;
                 if (rr == 0x20) {                            /* TIMER_MS */
@@ -321,7 +361,7 @@ int im1r_run(Cpu *c, int64_t lim_i, int64_t lim_c)
         }
         case 3: {                                            /* SW */
             int off = (ir & 0x3F) | ((ir & 0x20) ? 0xFFC0 : 0);
-            int ad = (r[rs1] + off) & MASK;
+            int ad = x_ad >= 0 ? x_ad : (r[rs1] + off) & MASK;
             int v = r[rd];
             cycles += c->t_sw;
             pc = npc;
@@ -344,7 +384,7 @@ int im1r_run(Cpu *c, int64_t lim_i, int64_t lim_c)
                 else if (ad < 0xE000) {
                     int bk = c->bank[(ad >> 14) & 1];
                     if (c->g_mwin && (((bk - c->g_fb0) & 0x1FF) < 4)) py = 1;
-                    else { cycles += c->wait_w; sdram[(bk << 13) | (ad & 0x1FFF)] = (uint16_t)v; c->sd_touched = 1; }
+                    else { int real = (bk << 13) | (ad & 0x1FFF); dc_write_cost(c, &cycles, real); sdram[real] = (uint16_t)v; c->sd_touched = 1; }
                 } else if ((ad >> 8) == 0xF0) {
                     py = 1;
                     if (ad == 0xF0A3 && c->gfx) {
@@ -460,9 +500,22 @@ int im1r_run(Cpu *c, int64_t lim_i, int64_t lim_c)
                 pc = npc;
                 break;
             }
-            /* instruction réservée : on continue dans default */
-            /* fallthrough */
+            goto reserved;                                   /* instruction réservée */
+        case 14:                                             /* ISA v1.2 : SLLI (00), SRLI (01), SRAI (10) ; n = bits 3:0 ; Z et N, C = V = 0 */
+            if (c->isa12 && ((ir >> 4) & 3) != 3) {
+                int a = r[rs1], n = ir & 15, k = (ir >> 4) & 3, y;
+                if (k == 0) y = (a << n) & MASK;
+                else if (k == 1) y = a >> n;
+                else y = (((a & 0x8000) ? a - 0x10000 : a) >> n) & MASK;
+                if (rd) r[rd] = (uint16_t)y;
+                Z = (y == 0); N = y >> 15; C = 0; V = 0;
+                pc = npc;
+                cycles += c->t_alu;
+                break;
+            }
+            goto reserved;
         default:
+        reserved:
             c->halted = 1;
             c->halt_ir = ir;
             cycles += c->t_alu;

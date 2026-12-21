@@ -42,22 +42,13 @@ import gfx_model
 from gfx_model import Moteur
 import gfx_card
 from gfx_card import GfxCard, SDRAM_WORDS, WIN_WORDS
-from im1emu import IM1, Session, Halt, MASK, SDRAM_WORDS as CPU_SDRAM_WORDS, EXT_WORDS, FRAME_CYCLES, VFRAME_FIRST, FB_LINE0
+from im1emu import (IM1, Session, Halt, MASK, SDRAM_WORDS as CPU_SDRAM_WORDS, EXT_WORDS, FRAME_CYCLES, VFRAME_FIRST, FB_LINE0, TIMINGS, TIMING_CHAMPS,
+                    IC_LIGNES, DC_LIGNES, SANS_ETIQUETTE)
 
 C_SRC = os.environ.get('IM1RAPIDE_SRC') or os.path.join(HERE, 'im1rapide.c')               # (les deux variables servent aux essais de mutants du C)
 LIB = os.environ.get('IM1RAPIDE_LIB') or os.path.join(ROOT, 'build', 'emu', 'im1rapide.dylib')
 
-# ----------------------------------------------------------------------------------------------
-#  Durées des instructions (cycles). « actuel » = im1emu.py ; « nouveau » = rapport Irchystem 03 §1 (nouveau cœur H4).
-#  lw_pre : cycles avant la lecture (c'est là que les registres d'E/S voient `cycles`), lw_post : après. Les attentes de la SDRAM et de la carte
-#  graphique s'ajoutent comme avant (7 par LW et 5 par SW dans une fenêtre, 12 par lecture vers la carte graphique…).
-# ----------------------------------------------------------------------------------------------
-TIMINGS = {
-    'actuel': dict(alu=3, lli=3, mul=3, div=20, div0=3, br=3, br_taken=3, jal=3, jalr=3, sw=3, lw_pre=3, lw_post=2),
-    'nouveau': dict(alu=1, lli=1, mul=1, div=18, div0=1, br=1, br_taken=1, jal=1, jalr=1, sw=1, lw_pre=1, lw_post=2),
-}
-TIMINGS['nouveau_saut2'] = dict(TIMINGS['nouveau'], br_taken=2, jal=2, jalr=2)      # « 2 pour un saut pris si le timing l'impose »
-TIMING_CHAMPS = ('alu', 'lli', 'mul', 'div', 'div0', 'br', 'br_taken', 'jal', 'jalr', 'sw', 'lw_pre', 'lw_post')
+# Durées des instructions (TIMINGS, TIMING_CHAMPS), ISA v1.2 et caches : définis dans im1emu.py (IM1.regler_coeur), que le C suit à l'identique.
 
 # Registres d'E/S dont la lecture peut figurer dans une boucle d'attente (sans effet de bord qui change la valeur d'un tour à l'autre)
 IO_SUIVIS = ([0x00] + list(range(0x03, 0x18)) + [0x20, 0x30, 0x40, 0x50, 0x51, 0x52, 0x55, 0x60, 0x61, 0x62, 0x70]
@@ -119,6 +110,8 @@ class CpuC(ctypes.Structure):
         ('idle_pcs', ctypes.c_uint16 * 32), ('n_skipped_instr', ctypes.c_int64),
         ('uart_busy', ctypes.c_int64), ('sd_busy', ctypes.c_int64), ('uart_rx_n', ctypes.c_int32), ('pad_', ctypes.c_int32),
         ('gfx', ctypes.c_void_p), ('sd_touched', ctypes.c_int32), ('pad2_', ctypes.c_int32),
+        ('wb_until', ctypes.c_int64), ('isa12', ctypes.c_int32), ('cache_on', ctypes.c_int32), ('exec_sdram', ctypes.c_int32), ('cache_miss', ctypes.c_int32),
+        ('ic_tag', ctypes.c_int32 * IC_LIGNES), ('dc_tag', ctypes.c_int32 * DC_LIGNES),
     ]
 
 
@@ -232,7 +225,8 @@ class IM1Rapide(IM1):
     halted, bank, history, watch, gfx, key, card, uart_rx, uart_tx, kbd… ; mêmes méthodes : step, read, write, io_read, io_write, souris, touche…
     En plus : run(max_instr, until_cycle), timing, idle_actif, instr_sautees."""
 
-    def __init__(self, card=None, clk_hz=25200000, sdram_wait=None, sdram_fill=0, sd_timing=False, timing='actuel'):
+    def __init__(self, card=None, clk_hz=25200000, sdram_wait=None, sdram_fill=0, sd_timing=False, timing='actuel', isa12=None, cache=None, exec_sdram=None,
+                 cache_miss=None):
         L = lib()
         self._cs = CpuC()
         self._cp = ctypes.pointer(self._cs)
@@ -253,7 +247,7 @@ class IM1Rapide(IM1):
             cs.io_track[r] = 1
         cs.idle_on = 1
         cs.idle_back = 1
-        self.timing = timing
+        self.regler_coeur(timing, isa12, cache, exec_sdram, cache_miss)
 
     # ---- état : les propriétés lisent et écrivent la structure C ----
     pc = _champ('pc')
@@ -264,6 +258,51 @@ class IM1Rapide(IM1):
     cycles = _champ('cycles')
     instr = _champ('instr')
     clk_hz = _champ('clk_hz')
+    wb_until = _champ('wb_until')
+    cache_miss = _champ('cache_miss')
+
+    # nouveau cœur : les drapeaux et les étiquettes des caches vivent dans la structure C (IM1._dc_lecture & co. les lisent et les écrivent comme des attributs)
+    @property
+    def isa12(self):
+        return bool(self._cs.isa12)
+
+    @isa12.setter
+    def isa12(self, v):
+        self._cs.isa12 = int(bool(v))
+
+    @property
+    def cache_on(self):
+        return bool(self._cs.cache_on)
+
+    @cache_on.setter
+    def cache_on(self, v):
+        self._cs.cache_on = int(bool(v))
+
+    @property
+    def exec_sdram(self):
+        return bool(self._cs.exec_sdram)
+
+    @exec_sdram.setter
+    def exec_sdram(self, v):
+        self._cs.exec_sdram = int(bool(v))
+
+    @property
+    def ic_tag(self):
+        return self._cs.ic_tag
+
+    @ic_tag.setter
+    def ic_tag(self, v):
+        for i, x in enumerate(v):
+            self._cs.ic_tag[i] = x
+
+    @property
+    def dc_tag(self):
+        return self._cs.dc_tag
+
+    @dc_tag.setter
+    def dc_tag(self, v):
+        for i, x in enumerate(v):
+            self._cs.dc_tag[i] = x
 
     @property
     def sdram(self):
@@ -359,13 +398,16 @@ class IM1Rapide(IM1):
 
     @timing.setter
     def timing(self, t):
-        """'actuel', 'nouveau', 'nouveau_saut2' ou un dictionnaire de TIMING_CHAMPS (durées totales en cycles, au moins 1)."""
-        d = TIMINGS[t] if isinstance(t, str) else dict(TIMINGS['actuel'], **t)
+        """'actuel', 'nouveau', 'nouveau_saut2' ou un dictionnaire de TIMING_CHAMPS (durées totales en cycles, au moins 1). Remet les autres réglages du
+        cœur à leur défaut (voir regler_coeur) et vide les caches."""
+        self.regler_coeur(t)
+
+    def regler_coeur(self, timing='actuel', isa12=None, cache=None, exec_sdram=None, cache_miss=None):
+        """Comme IM1.regler_coeur, et donne les durées au C."""
+        super().regler_coeur(timing, isa12, cache, exec_sdram, cache_miss)
+        d = self.nv if self.nv is not None else TIMINGS['actuel']
         for n in TIMING_CHAMPS:
-            if d[n] < 1:
-                raise ValueError(f'durée {n} = {d[n]} : au moins 1 cycle')
             setattr(self._cs, 't_' + n, d[n])
-        self._timing = t
 
     @property
     def idle_actif(self):
