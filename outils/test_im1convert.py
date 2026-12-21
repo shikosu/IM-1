@@ -29,7 +29,7 @@ class Appli:
     """Lance le moteur et range ses réponses par id."""
 
     def __init__(self):
-        env = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': os.environ.get('HOME', '/')}      # celui d'une appli du Dock
+        env = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': os.environ.get('HOME', '/'), 'TMPDIR': tempfile.gettempdir()}      # celui d'une appli du Dock
         self.p = subprocess.Popen([sys.executable, os.path.join(ICI, 'im1convert.py')], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
         self.lignes, self.tout, self.n = queue.Queue(), [], 0
         threading.Thread(target=self._lire, daemon=True).start()
@@ -100,7 +100,12 @@ with tempfile.TemporaryDirectory() as tmp:
     open(S('notes.txt'), 'w').write('bonjour, ceci est un texte\n' * 50)
     open(S('faux.asm'), 'w').write('.org 0x1100\nBIDULE R1, R2\n')
 
+    mort = subprocess.Popen(['true'])
+    mort.wait()
+    reste = tempfile.mkdtemp(prefix=f'im1convert-{mort.pid}-')           # laissé par un moteur tué de force
+    avant_tmp = os.listdir(tempfile.gettempdir())
     a = Appli()
+    ok(not os.path.exists(reste), "restes d'un moteur tué : effacés au démarrage")
     ok(a.pret['type'] == 'pret' and a.pret['ffmpeg'], 'démarrage, ffmpeg trouvé avec le PATH du Dock', a.pret['ffmpeg'])
 
     # --- analyse
@@ -126,6 +131,10 @@ with tempfile.TemporaryDirectory() as tmp:
     p = a.de(i, 'progres')
     ok({x['etape'] for x in p} == {'palette', 'conversion'} and (p[-1]['fait'], p[-1]['total']) == (120, 120), 'progression : palette puis images')
     ok(r['commande'] == 'run play.imx a.imv', 'commande à taper', r['commande'])
+    for k, o in enumerate((dict(contraste=1.3, saturation=1.2), dict(debut=1.3, duree=2.2), dict(gamma=0.8, debut=2))):
+        a.faire('convertir', fichier=film, sortie=S(f'P{k}.IMV'), options=o)
+        mkimv.build(film, S('REF.IMV'), quiet=True, couleur_pixel=True, palette_auto=True, double_tampon=True, **o)
+        ok(octets(S(f'P{k}.IMV')) == octets(S('REF.IMV')), f'vidéo {o} = mkimv.py')
     opt = dict(mode='case', simplicite=1, fps=15, debut=1, duree=2, son=False)
     a.faire('convertir', fichier=film, sortie=S('B.IMV'), options=opt)
     mkimv.build(film, S('REF.IMV'), quiet=True, couleur_case=True, simplicite=1.0, fps=15, debut=1, duree=2, son=False)
@@ -183,6 +192,15 @@ with tempfile.TemporaryDirectory() as tmp:
     ok(not restes() and not os.path.exists(S('L.IMV')), 'annulation : aucun fichier laissé')
     ok(a.faire('annuler', cible=i)['trouve'] is False, 'annuler un ordre déjà fini : sans effet')
 
+    # --- un ordre annulé pendant qu'il attend son tour répond tout de suite, sans attendre l'ordre en cours
+    i = a.envoyer('convertir', fichier=long, sortie=S('L.IMV'))
+    a.recevoir(lambda r: r.get('id') == i and r.get('etape') == 'conversion')
+    j = a.envoyer('convertir', fichier=film, sortie=S('L2.IMV'))
+    a.faire('annuler', cible=j)
+    ok(a.finale(j)['type'] == 'annule' and not a.de(i, 'fini'), "annulation d'un ordre en attente : immédiate")
+    a.faire('annuler', cible=i)
+    ok(a.finale(i)['type'] == 'annule' and not restes(), "puis annulation de l'ordre en cours")
+
     # --- aperçus en rafale
     ids = [a.envoyer('apercu', fichier=film, temps=k / 10) for k in range(30)]
     t0 = time.monotonic()
@@ -214,10 +232,13 @@ with tempfile.TemporaryDirectory() as tmp:
     # --- appli fermée en pleine conversion
     i = a.envoyer('convertir', fichier=long, sortie=S('Z.IMV'))
     a.recevoir(lambda r: r.get('id') == i and r.get('etape') == 'conversion')
+    ok([n for n in os.listdir(tempfile.gettempdir()) if n.startswith(f'im1convert-{a.p.pid}-')], 'dossier temporaire présent pendant le travail')
     fils = subprocess.run(['pgrep', '-P', str(a.p.pid)], capture_output=True, text=True).stdout.split()
     t0 = time.monotonic()
     a.p.stdin.close()
     a.p.wait(timeout=20)
+    mises = [n for n in os.listdir(tempfile.gettempdir()) if n.startswith('im1convert-') and n not in avant_tmp]
+    ok(not mises, 'dossier temporaire du moteur effacé', mises or '')
     vivants = [f for f in fils if subprocess.run(['ps', '-p', f], capture_output=True).returncode == 0]
     ok(fils and not vivants and not restes() and not os.path.exists(S('Z.IMV')), 'appli fermée en pleine conversion : ffmpeg arrêté, rien ne traîne',
        f'{time.monotonic() - t0:.2f} s')

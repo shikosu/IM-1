@@ -17,7 +17,7 @@ struct Appli: App {
             FenetrePrincipale(modele: modele)
                 .onOpenURL { modele.ouvrir($0) }         // « Ouvrir avec », ou fichier déposé sur l'icône du Dock
         }
-        .defaultSize(width: 580, height: 460)
+        .defaultSize(width: 760, height: 620)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Ouvrir…") { NotificationCenter.default.post(name: .ouvrirFichier, object: nil) }.keyboardShortcut("o")

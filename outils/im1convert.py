@@ -27,7 +27,7 @@ Chaque ordre reçoit exactement une réponse finale : fini, annule ou erreur. Le
 Essai à la main (--attendre : finir le travail demandé avant de s'arrêter) :
   echo '{"id": 1, "cmd": "analyser", "fichier": "exemples/cube.asm"}' | python3 outils/im1convert.py --attendre
 """
-import base64, collections, io, json, os, queue, re, shutil, subprocess, sys, threading, time, traceback, unicodedata
+import base64, collections, hashlib, io, json, os, queue, re, shutil, subprocess, sys, tempfile, threading, time, traceback, unicodedata
 
 VERSION = 1
 # une appli lancée depuis le Dock n'a pas le PATH du terminal : on ajoute les dossiers de Homebrew
@@ -38,7 +38,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 import mkgfximg, mkgif, mkimv, mkimx
 from im1asm import AsmError
 
-COTE_MAX = 1280                     # l'image d'origine est réduite à cette taille pour l'aperçu
+COTE_MAX = 960                      # l'image d'origine est réduite à cette taille pour l'aperçu
 GENRES = {                          # genre -> (extension, nom par défaut, commande sur l'IM-1)
     'video': ('IMV', 'VIDEO', 'run play.imx {}'),
     'gif': ('IMA', 'ANIM', 'run gif.imx {}'),
@@ -97,6 +97,7 @@ class Cache:
 
 
 infos, palettes, originaux, gifs = Cache(8), Cache(16), Cache(4), Cache(2)
+dossier_tmp = tempfile.mkdtemp(prefix=f'im1convert-{os.getpid()}-')      # les échantillons de vidéo ; effacé à la fin
 
 
 def cle_fichier(f):
@@ -235,9 +236,44 @@ def original_video(f, t):
     return base64.b64encode(r.stdout).decode() if r.stdout else None
 
 
-def options_palette(o):
-    """Ce dont dépend la palette automatique d'une vidéo."""
-    return dict(debut=o['debut'] or None, duree=o['duree'] or None, contraste=o['contraste'], gamma=o['gamma'], saturation=o['saturation'])
+def echantillon(f, o, suivi):
+    """Lire tout un film pour choisir ses couleurs prend plusieurs secondes : on garde les images utiles (une par seconde,
+    déjà réduites, sans perte) dans un petit fichier. Changer le contraste, le gamma ou la saturation ne relit plus que lui.
+    Deux pistes, faites en une seule lecture du film : ffmpeg réduit l'image directement en RVB quand il n'y a rien à corriger,
+    et dans le format de la vidéo quand il y a une correction. Il faut les deux pour avoir exactement la palette de mkimv.py.
+    -> (fichier RVB, fichier au format de la vidéo)"""
+    cle = hashlib.blake2b(repr((cle_fichier(f), o['debut'], o['duree'])).encode(), digest_size=12).hexdigest()
+    p = tuple(os.path.join(dossier_tmp, f'{cle}.{t}.mkv') for t in ('rvb', 'brut'))
+    if all(map(os.path.exists, p)):
+        return p
+    vieux = sorted((e.stat().st_mtime, e.path) for e in os.scandir(dossier_tmp))
+    for _, e in vieux[:-6]:                                 # 4 films gardés au plus
+        os.remove(e)
+    coupe = (['-ss', str(o['debut'])] if o['debut'] else []) + (['-t', str(o['duree'])] if o['duree'] else [])
+    rvb = mkimv.filtre_image_couleur4(1).removeprefix('fps=1,')                    # le filtre de choose_palette
+    graphe = f'[0:v:0]fps=1,split[a][b];[a]{rvb},format=gbrp[rvb];[b]{rvb.removesuffix(",format=rgb24")}[brut]'
+    ffv1 = ['-frames:v', '600', '-c:v', 'ffv1', '-f', 'matroska']
+    part = [q + '.part' for q in p]
+    pr = subprocess.Popen([mkimv.ffmpeg_path(), '-v', 'error', '-y', '-progress', 'pipe:1', '-stats_period', '0.1', *coupe, '-i', f,
+                           '-filter_complex', graphe, '-map', '[rvb]', *ffv1, part[0], '-map', '[brut]', *ffv1, part[1]],
+                          stdout=subprocess.PIPE, text=True)
+    try:
+        for ligne in pr.stdout:
+            if ligne.startswith('frame='):
+                suivi(int(ligne[6:]))
+        if pr.wait():
+            raise SystemExit('ffmpeg a échoué (choix des couleurs)')
+        for q, r in zip(part, p):
+            os.replace(q, r)
+    finally:
+        if pr.poll() is None:
+            pr.kill()
+        pr.stdout.close()
+        pr.wait()
+        for q in part:
+            if os.path.exists(q):
+                os.remove(q)
+    return p
 
 
 def palette_video(f, o, tache):
@@ -245,7 +281,7 @@ def palette_video(f, o, tache):
     l'aperçu et le fichier final ont les mêmes couleurs."""
     if o['mode'] != 'pixel' or not o['palette_auto']:
         return None
-    p = options_palette(o)
+    couleur = dict(contraste=o['contraste'], gamma=o['gamma'], saturation=o['saturation'])
     d = analyse(f)['duree']
     if d is not None:
         d = max(0.0, d - o['debut'])
@@ -254,7 +290,9 @@ def palette_video(f, o, tache):
 
     def suivi(n):
         tache.progres('palette', n, max(n, total) if total else None)
-    return palettes((cle_fichier(f), *p.values()), lambda: mkimv.choose_palette(f, o['fps'], progres=suivi, **p))
+    return palettes((cle_fichier(f), o['debut'], o['duree'], *couleur.values()),
+                    lambda: mkimv.choose_palette(echantillon(f, o, suivi)[any(v != 1.0 for v in couleur.values())], o['fps'], None, None,
+                                                 progres=lambda n: tache.verifier(), **couleur))
 
 
 def premiere(gen):
@@ -428,6 +466,7 @@ class Tache:
     def __init__(self, moteur, d):
         self.moteur, self.d, self.id, self.cmd = moteur, d, d['id'], d['cmd']
         self.arret = threading.Event()
+        self.commencee = False
         self.dernier = (None, 0.0)
 
     def envoyer(self, type_, **k):
@@ -488,9 +527,20 @@ class Moteur:
 
     def travail(self):
         while (t := self.file.get()) is not None:
+            with self.garde:
+                if self.vivantes.get(t.id) is not t:        # annulé pendant qu'il attendait : déjà répondu
+                    continue
+                t.commencee = True
             t.executer()
             with self.garde:
                 self.vivantes.pop(t.id, None)
+
+    def arreter(self, t):
+        """Annule un ordre (verrou « garde » tenu) : tout de suite s'il attend son tour, sinon à la prochaine image."""
+        t.arret.set()
+        if not t.commencee:
+            del self.vivantes[t.id]
+            t.envoyer('annule')
 
     def recevoir(self, ligne):
         id_ = None
@@ -506,7 +556,7 @@ class Moteur:
                 with self.garde:
                     t = self.vivantes.get(d.get('cible')) if type(d.get('cible')) is int else None
                     if t:
-                        t.arret.set()
+                        self.arreter(t)
                 self.ecrire({'id': id_, 'type': 'fini', 'trouve': t is not None})
                 return
             if not isinstance(cmd, str) or cmd not in COMMANDES:
@@ -516,9 +566,9 @@ class Moteur:
                 if id_ in self.vivantes:
                     raise Erreur('demande', f'id {id_} déjà utilisé')
                 if cmd == 'apercu':
-                    for autre in self.vivantes.values():
+                    for autre in list(self.vivantes.values()):
                         if autre.cmd == 'apercu':
-                            autre.arret.set()
+                            self.arreter(autre)
                 self.vivantes[id_] = t
             self.file.put(t)
         except Erreur as e:
@@ -533,6 +583,19 @@ class Moteur:
                 self.recevoir(ligne)
 
 
+def nettoyer_restes():
+    """Efface les dossiers temporaires des moteurs tués de force (leur numéro de processus n'existe plus)."""
+    for e in os.scandir(tempfile.gettempdir()):
+        m = re.fullmatch(r'im1convert-(\d+)-\w+', e.name)
+        if m and e.is_dir(follow_symlinks=False):
+            try:
+                os.kill(int(m[1]), 0)                       # signal 0 : ne fait que vérifier que le processus existe
+            except ProcessLookupError:
+                shutil.rmtree(e.path, ignore_errors=True)
+            except (PermissionError, OverflowError):
+                pass
+
+
 def main():
     # Les outils et ffmpeg ne doivent toucher ni aux ordres ni aux réponses : le dialogue passe sur des copies privées
     # (non transmises aux programmes lancés), l'entrée standard devient vide et la sortie standard va vers la sortie d'erreur.
@@ -543,6 +606,7 @@ def main():
     os.dup2(2, 1)
     attendre = '--attendre' in sys.argv[1:]                 # essais à la main : finir le travail demandé avant de quitter
     m = Moteur(entree, sortie)
+    nettoyer_restes()
     m.boucle()
     # fin de l'entrée = l'appli est fermée : on annule tout, ce qui arrête ffmpeg et efface les fichiers incomplets
     with m.garde:
@@ -554,6 +618,7 @@ def main():
     fin = time.monotonic() + 10
     while m.vivantes and (attendre or time.monotonic() < fin):
         time.sleep(0.02)
+    shutil.rmtree(dossier_tmp, ignore_errors=True)
     sys.stderr.flush()
     os._exit(0)
 

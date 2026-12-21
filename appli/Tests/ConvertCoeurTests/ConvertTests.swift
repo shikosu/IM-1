@@ -83,6 +83,55 @@ final class ConvertTests {
         #expect(contenu() == ["A.IMA", "CUBE.IMX", "PHOTO.F16"])
     }
 
+    @Test func apercuVideo() async throws {
+        m.ouvrir(try film(6))
+        await m.attendre()
+        #expect(m.temps == 2)
+        await m.attendreApercu()
+        let a = m.apercu
+        #expect(a.erreur == nil && !a.enCours && a.attente == nil && a.info == "2 s")
+        #expect(a.original?.size == NSSize(width: 640, height: 360) && a.rendu?.size == NSSize(width: 256, height: 144))
+        for k in 0...50 { m.temps = Double(k) / 10 }                    // curseur déplacé d'un coup
+        await m.attendreApercu()
+        #expect(m.apercu.info == "5 s")
+        #expect(m.apercu.rendu?.tiffRepresentation != a.rendu?.tiffRepresentation)
+    }
+
+    @Test func apercuSuitLeProfil() async throws {
+        m.ouvrir(try ffmpeg("a.gif", "-f", "lavfi", "-i", "testsrc2=size=240x240:rate=10", "-t", "1"))
+        await m.attendre()
+        await m.attendreApercu()
+        #expect(m.apercu.info == "Image 1 sur 10" && m.analyse?.duree == 1)
+        m.temps = 0.55
+        await m.attendreApercu()
+        #expect(m.apercu.info == "Image 6 sur 10")
+        let zoom = m.apercu.rendu?.tiffRepresentation
+        m.convertir()
+        await m.attendre()
+        _ = try resultat()
+        m.profil = Genre.gif.profils.last
+        #expect(m.etat == .pret)                                        // l'ancien résultat ne correspond plus
+        await m.attendreApercu()
+        #expect(zoom != nil && m.apercu.rendu?.tiffRepresentation != zoom)
+    }
+
+    @Test func convertirPendantLeChoixDesCouleurs() async throws {
+        m.ouvrir(try film(10))
+        await m.attendre()
+        m.convertir()                                                   // l'aperçu calcule encore la palette
+        await m.attendre()
+        await m.attendreApercu()
+        #expect(try resultat().fichier.lastPathComponent == "ETEALAME.IMV")
+        #expect(m.apercu.rendu != nil && m.apercu.erreur == nil)
+    }
+
+    @Test func apercuProgramme() async throws {
+        m.ouvrir(Self.projet.appending(path: "exemples/cube.asm"))
+        await m.attendre()
+        await m.attendreApercu()
+        #expect(m.apercu.info?.hasSuffix("mots à partir de l'adresse 0x1000") == true && m.apercu.rendu == nil)
+    }
+
     @Test func leProfilChangeLeFichier() async throws {
         m.ouvrir(try ffmpeg("p.png", "-f", "lavfi", "-i", "testsrc2=size=1600x900", "-frames:v", "1"))
         await m.attendre()
@@ -140,7 +189,8 @@ final class ConvertTests {
         try Data(".org 0x1100\nBIDULE R1\n".utf8).write(to: faux)
         m.ouvrir(faux)
         await m.attendre()
-        #expect(m.erreur == nil)
+        await m.attendreApercu()
+        #expect(m.erreur == nil && m.apercu.erreur?.contains("BIDULE") == true)
         m.convertir()
         await m.attendre()
         #expect(m.etat == .pret && m.erreur?.contains("BIDULE") == true)
@@ -152,6 +202,7 @@ final class ConvertTests {
         await m.attendre()
         try await Task.sleep(for: .milliseconds(300))
         #expect(m.analyse?.genre == .asm && m.nom == "CUBE" && m.erreur == nil)
+        #expect(m.apercu.original == nil && m.apercu.info != nil)       // l'aperçu est celui du 2e fichier
     }
 
     @Test func moteurTueEnPleineConversion() async throws {
@@ -202,7 +253,7 @@ final class ConvertTests {
         func photo(_ nom: String) throws {
             for (suffixe, apparence) in [("clair", NSAppearance.Name.aqua), ("sombre", .darkAqua)] {
                 let v = NSHostingView(rootView: FenetrePrincipale(modele: m).background(Color(nsColor: .windowBackgroundColor)))
-                let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 460), styleMask: [.titled], backing: .buffered, defer: false)
+                let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 620), styleMask: [.titled], backing: .buffered, defer: false)
                 w.isReleasedWhenClosed = false
                 w.appearance = NSAppearance(named: apparence)
                 w.contentView = v
@@ -216,18 +267,26 @@ final class ConvertTests {
         try photo("1_vide")
         m.ouvrir(try ffmpeg("anim.gif", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=10", "-t", "1"))
         await m.attendre()
+        m.temps = 0.5
+        await m.attendreApercu()
         try photo("2_gif")
         m.convertir()
         await m.attendre()
         try photo("3_fini")
         m.ouvrir(try film(40))
         await m.attendre()
+        try photo("4_couleurs")
+        await m.attendreApercu()
         m.convertir()
         try await attendreConversion()
-        try photo("4_conversion")
+        try photo("5_conversion")
         m.annuler()
         await m.attendre()
-        m.erreur = "ligne 2 (BIDULE R1, R2) : mnémonique inconnu : BIDULE"
-        try photo("5_erreur")
+        m.ouvrir(Self.projet.appending(path: "exemples/cube.asm"))
+        await m.attendre()
+        await m.attendreApercu()
+        try photo("6_programme")
+        m.erreur = "CUBE.IMX : dossier introuvable"
+        try photo("7_erreur")
     }
 }

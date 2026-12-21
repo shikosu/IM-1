@@ -23,6 +23,7 @@ struct Ordre: Encodable, Sendable {
     var sortie: String?
     var ecraser: Bool?
     var options: [String: Valeur]?
+    var temps: Double?
     var cible: Int?
 }
 
@@ -34,9 +35,10 @@ struct Reponse: Decodable, Sendable {
     var etape: String?, fait, total: Int?                   // progression
     var genre, nom: String?                                 // analyse
     var largeur, hauteur, images: Int?
-    var duree, fps: Double?
+    var duree, fps, temps: Double?
     var son: Bool?
     var sortie, commande: String?, octets, mots: Int?       // conversion
+    var png: Data?, image, adresse: Int?                    // aperçu (le JSON donne le PNG en base64, le décodeur le lit tel quel)
 }
 
 public struct ErreurMoteur: LocalizedError, Equatable {

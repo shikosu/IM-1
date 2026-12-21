@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 
 public enum Genre: String, Sendable {
@@ -58,12 +58,22 @@ public struct Analyse: Equatable, Sendable {
     let genre: Genre
     let details: String
     let resultat: String
+    let duree: Double                                       // 0 : rien à parcourir (image, programme, GIF d'une image)
 }
 
 public struct Resultat: Equatable, Sendable {
     let fichier: URL
     let commande: String
     let details: String
+}
+
+/// L'original et le rendu IM-1, côte à côte.
+struct Apercu {
+    var original, rendu: NSImage?
+    var info: String?                                       // « Image 4 sur 24 », « 1 260 mots à partir de 0x1000 »
+    var attente: String?                                    // « Choix des 16 couleurs, 40 % »
+    var enCours = false
+    var erreur: String?
 }
 
 public enum Etat: Equatable, Sendable {
@@ -80,21 +90,31 @@ public final class Modele {
     public private(set) var analyse: Analyse?
     public var erreur: String?
     public var confirmerEcrasement = false
-    var profil: Profil?
+    var profil: Profil? {
+        didSet { if profil != oldValue { reglageChange() } }
+    }
+    private(set) var apercu = Apercu()
+    /// Instant montré par l'aperçu, en secondes.
+    var temps = 0.0 {
+        didSet { if temps != oldValue { demanderApercu() } }
+    }
     /// Nom sans extension : 1 à 8 lettres, chiffres, _ ou - (la carte SD de l'IM-1 ne connaît que les noms 8.3).
     public var nom = "" {
         didSet {
             let propre = String(nom.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }.prefix(8))
             if propre != nom { nom = propre }
+            if nom != oldValue { resultatPerime() }
         }
     }
-    public var dossier: URL { didSet { reglages.set(dossier.path, forKey: Self.cleDossier) } }
+    public var dossier: URL { didSet { reglages.set(dossier.path, forKey: Self.cleDossier); resultatPerime() } }
     public let dossierParDefaut: URL
 
     private static let cleDossier = "dossier"
     private let reglages: UserDefaults
     let moteur: Moteur
     private var travail: Task<Void, Never>?
+    private var travailApercu: Task<Void, Never>?
+    private var apercuARefaire = false
 
     public init(projet: URL, reglages: UserDefaults = .standard) {
         self.reglages = reglages
@@ -114,15 +134,20 @@ public final class Modele {
     public func ouvrir(_ url: URL) {
         guard !enConversion else { return }
         travail?.cancel()
-        (fichier, analyse, profil, erreur, etat) = (url, nil, nil, nil, .analyse)
+        travailApercu?.cancel()
+        travailApercu = nil
+        (fichier, analyse, profil, erreur, etat, apercu) = (url, nil, nil, nil, .analyse, Apercu())
         travail = Task {
             do {
                 let r = try await moteur.executer(Ordre(cmd: "analyser", fichier: url.path))
                 guard !Task.isCancelled, let g = r.genre.flatMap(Genre.init) else { return }
-                analyse = Analyse(genre: g, details: Self.decrire(r, g), resultat: g.resultat(son: r.son ?? false))
+                analyse = Analyse(genre: g, details: Self.decrire(r, g), resultat: g.resultat(son: r.son ?? false),
+                                  duree: g == .gif && r.images == 1 ? 0 : r.duree ?? 0)
                 profil = g.profils.first
                 nom = (r.nom as NSString?)?.deletingPathExtension ?? ""
                 etat = .pret
+                temps = g == .video ? (r.duree ?? 0) / 3 : 0         // le début d'une vidéo est souvent noir
+                demanderApercu()
             } catch {
                 guard !Task.isCancelled else { return }     // un autre fichier a été ouvert entre-temps
                 (fichier, etat, erreur) = (nil, .vide, error.localizedDescription)
@@ -140,8 +165,7 @@ public final class Modele {
                 let ordre = Ordre(cmd: "convertir", fichier: fichier.path, sortie: sortie.path, ecraser: ecraser, options: profil?.options ?? [:])
                 let r = try await moteur.executer(ordre) { [self] r in
                     guard enConversion, let fait = r.fait else { return }
-                    etat = .conversion(etape: r.etape == "palette" ? "Choix des 16 couleurs" : "Conversion",
-                                       part: r.total.map { min(1, Double(fait) / Double(max(1, $0))) })
+                    etat = .conversion(etape: Self.etape(r), part: Self.part(r, fait))
                 }
                 etat = .fini(Resultat(fichier: sortie, commande: r.commande ?? "", details: Self.decrireResultat(r)))
             } catch let e as ErreurMoteur where e.genre == .annule {
@@ -159,14 +183,71 @@ public final class Modele {
     }
 
     /// Le résultat affiché ne correspond plus aux réglages : on revient à « prêt ».
-    func reglageChange() {
+    private func resultatPerime() {
         if case .fini = etat { etat = .pret }
     }
 
-    /// Attend la fin de l'opération en cours (tests).
+    private func reglageChange() {
+        resultatPerime()
+        demanderApercu()
+    }
+
+    /// Refait l'aperçu. Un seul à la fois : les demandes qui arrivent pendant un calcul (curseur déplacé) n'en donnent
+    /// qu'un de plus, avec les derniers réglages. L'image suit donc le curseur sans prendre de retard.
+    private func demanderApercu() {
+        guard analyse != nil else { return }
+        apercuARefaire = true
+        guard travailApercu == nil else { return }
+        travailApercu = Task {
+            while apercuARefaire, !Task.isCancelled {
+                apercuARefaire = false
+                await calculerApercu()
+            }
+            if !Task.isCancelled { travailApercu = nil }      // sinon un autre fichier a déjà pris la place
+        }
+    }
+
+    private func calculerApercu() async {
+        guard let fichier, let analyse else { return }
+        apercu.enCours = true
+        let ordre = Ordre(cmd: "apercu", fichier: fichier.path, options: profil?.options ?? [:], temps: temps)
+        do {
+            let r = try await moteur.executer(ordre) { [self] r in
+                guard self.fichier == fichier else { return }
+                if r.type == "original" {
+                    apercu.original = r.png.flatMap(NSImage.init(data:))
+                } else if let fait = r.fait {
+                    let p = Self.part(r, fait)
+                    apercu.attente = Self.etape(r) + (p.map { ", \(Int($0 * 100)) %" } ?? "")
+                    if enConversion { etat = .conversion(etape: Self.etape(r), part: p) }     // la conversion attend ce même calcul
+                }
+            }
+            guard !Task.isCancelled else { return }
+            var info: String?
+            if let k = r.image, let n = r.images, n > 1 { info = "Image \(k + 1) sur \(n)" }
+            if let m = r.mots, let a = r.adresse {
+                info = "\(m.formatted(.number.locale(Self.fr))) mots à partir de l'adresse 0x" + String(format: "%04X", a)
+            }
+            if analyse.genre == .video { info = Self.duree(r.temps ?? temps) }
+            apercu = Apercu(original: apercu.original, rendu: r.png.flatMap(NSImage.init(data:)), info: info)
+        } catch {
+            guard !Task.isCancelled else { return }
+            apercu.enCours = false
+            apercu.attente = nil
+            if (error as? ErreurMoteur)?.genre != .annule {
+                apercu = Apercu(original: apercu.original, erreur: error.localizedDescription)
+            }
+        }
+    }
+
+    /// Attend la fin de l'opération en cours, puis de l'aperçu (tests).
     func attendre() async { await travail?.value }
+    func attendreApercu() async { await travailApercu?.value }
 
     // MARK: textes
+
+    private static func etape(_ r: Reponse) -> String { r.etape == "palette" ? "Choix des 16 couleurs" : "Conversion" }
+    private static func part(_ r: Reponse, _ fait: Int) -> Double? { r.total.map { min(1, Double(fait) / Double(max(1, $0))) } }
 
     static func duree(_ s: Double) -> String {
         if s < 10 { return s.formatted(.number.precision(.fractionLength(0...1)).locale(fr)) + " s" }

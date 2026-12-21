@@ -17,7 +17,7 @@ public struct FenetrePrincipale: View {
             }
             if let e = modele.erreur { BandeauErreur(texte: e) { modele.erreur = nil } }
         }
-        .frame(minWidth: 480, minHeight: 400)
+        .frame(minWidth: 560, minHeight: 540)
         .overlay {
             if survol, modele.fichier != nil {
                 RoundedRectangle(cornerRadius: 10).strokeBorder(.tint, lineWidth: 3).padding(4).allowsHitTesting(false)
@@ -78,8 +78,8 @@ struct Fiche: View {
         VStack(alignment: .leading, spacing: 20) {
             entete
             if let a = modele.analyse {
+                VueApercu(modele: modele, analyse: a).frame(maxHeight: .infinity)
                 reglages(a)
-                Spacer(minLength: 0)
                 bas
             } else {
                 ProgressView("Lecture du fichier").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -135,9 +135,6 @@ struct Fiche: View {
             }
         }
         .disabled(modele.enConversion)
-        .onChange(of: modele.profil) { modele.reglageChange() }
-        .onChange(of: modele.nom) { modele.reglageChange() }
-        .onChange(of: modele.dossier) { modele.reglageChange() }
     }
 
     @ViewBuilder private var bas: some View {
@@ -162,6 +159,80 @@ struct Fiche: View {
                     .keyboardShortcut(.defaultAction).disabled(!modele.peutConvertir)
             }
         }
+    }
+}
+
+/// L'original et ce que l'IM-1 affichera. Un curseur choisit l'instant d'une vidéo ou d'un GIF.
+struct VueApercu: View {
+    @Bindable var modele: Modele
+    let analyse: Analyse
+
+    var body: some View {
+        let a = modele.apercu
+        VStack(spacing: 10) {
+            if analyse.genre == .asm {
+                programme(a)
+            } else {
+                HStack(alignment: .top, spacing: 12) {
+                    cadre("Original", a.original, a)
+                    cadre("Sur l'IM-1", a.rendu, a, rendu: true)
+                }
+                if analyse.duree > 0 {
+                    HStack(spacing: 10) {
+                        Slider(value: $modele.temps, in: 0...analyse.duree) { Text("Instant") }.labelsHidden()
+                        Text(a.info ?? " ").monospacedDigit().foregroundStyle(.secondary).frame(width: 110, alignment: .trailing)
+                    }
+                    .disabled(modele.enConversion)
+                }
+            }
+        }
+    }
+
+    private func cadre(_ titre: String, _ image: NSImage?, _ a: Apercu, rendu: Bool = false) -> some View {
+        VStack(spacing: 6) {
+            ZStack {
+                Rectangle().fill(.black)
+                if let image {
+                    // Les pixels de l'IM-1 restent nets quand on les agrandit ; une image plus grande que le cadre est lissée.
+                    Image(nsImage: image).resizable().interpolation(rendu && image.size.width <= 256 ? .none : .high).scaledToFit()
+                        .opacity(rendu && a.attente != nil ? 0.35 : 1)
+                }
+                if rendu {
+                    if let e = a.erreur {
+                        Text(e).font(.callout).foregroundStyle(.white).multilineTextAlignment(.center).padding()
+                    } else if image == nil || a.attente != nil {
+                        VStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            if let t = a.attente { Text(t).font(.callout).monospacedDigit() }
+                        }
+                        .foregroundStyle(.white)
+                    }
+                }
+            }
+            .environment(\.colorScheme, .dark)
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(rendu ? "Aperçu du rendu sur l'IM-1" : "Image d'origine")
+            Text(titre).font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    private func programme(_ a: Apercu) -> some View {
+        VStack(spacing: 8) {
+            if let e = a.erreur {
+                Label { Text("L'assemblage échoue") } icon: { Image(systemName: "xmark.octagon.fill").foregroundStyle(.red) }.font(.headline)
+                Text(e).monospaced().textSelection(.enabled).multilineTextAlignment(.center)
+            } else if let i = a.info {
+                Label { Text("L'assemblage réussit") } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }.font(.headline)
+                Text(i).foregroundStyle(.secondary)
+            } else {
+                ProgressView()
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.quinary, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
