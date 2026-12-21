@@ -472,11 +472,12 @@ def header_palette(hdr):
     return pal12_to_rgb([hdr[16 + i] & 0xFFF for i in range(16)])
 
 
-def choose_palette(src, fps, debut, duree, contraste=1.0, gamma=1.0, saturation=1.0, echantillons=300_000, graine=1):
+def choose_palette(src, fps, debut, duree, contraste=1.0, gamma=1.0, saturation=1.0, echantillons=300_000, graine=1, progres=None):
     """Choisit les 16 couleurs de la palette : on lit une image par seconde de la vidéo (au plus 600), on tire au hasard
     `echantillons` pixels, puis on cherche 16 « centres » par k-moyennes (chaque centre = moyenne des pixels qui lui sont
     les plus proches ; on recommence jusqu'à ce que ça ne bouge plus). Les centres sont enfin arrondis à 4 bits par
-    couleur (ce que le matériel sait afficher). Renvoie la liste de 16 mots de 12 bits {R, V, B}."""
+    couleur (ce que le matériel sait afficher). Renvoie la liste de 16 mots de 12 bits {R, V, B}.
+    progres : fonction appelée avec le nombre d'images lues ; une exception levée par elle arrête tout."""
     rng = np.random.default_rng(graine)
     pix = []
     for k, rgb in enumerate(video_frames_rgb4(src, 1, debut, duree, contraste, gamma, saturation)):
@@ -484,6 +485,8 @@ def choose_palette(src, fps, debut, duree, contraste=1.0, gamma=1.0, saturation=
             break
         flat = rgb.reshape(-1, 3)
         pix.append(flat[rng.integers(0, len(flat), 2000)])
+        if progres:
+            progres(k + 1)
     if not pix:
         raise SystemExit('aucune image lue (palette)')
     X = np.concatenate(pix).astype(np.float32)

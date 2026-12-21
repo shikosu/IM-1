@@ -90,6 +90,9 @@ case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_mkimv
 out=$(python3 outils/test_mkimv.py 2>&1 | tail -1); echo "$out"   # mkimv.py : memoire independante de la duree, progression, annulation, palette imposee (ffmpeg)
 case "$out" in "echecs : 0") ;; *) status=1 ;; esac
+printf '%-21s ' test_im1convert
+out=$(python3 outils/test_im1convert.py 2>/dev/null | tail -1); echo "$out"   # moteur de l'appli IM-1 Convert : memes fichiers que les outils, apercu = fichier, annulation, erreurs (ffmpeg, Pillow)
+case "$out" in "echecs : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_tone_emu
 out=$(python3 outils/test_tone_emu.py 2>&1 | tail -1); echo "$out"   # tone.asm : note pure 492 Hz sans trou, une touche = arret
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac

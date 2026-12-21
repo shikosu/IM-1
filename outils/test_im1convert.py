@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""test_im1convert.py : joue le rôle de l'appli face au moteur outils/im1convert.py (étape 2 d'IM-1 Convert).
+
+  - les fichiers produits sont identiques à ceux des outils en ligne de commande ;
+  - l'aperçu est l'image que l'on retrouve dans le fichier converti ;
+  - ffmpeg n'avale pas les ordres, et il est trouvé même avec le PATH réduit d'une appli lancée depuis le Dock ;
+  - annulation, aperçus en rafale, erreurs, appli fermée en pleine conversion : une seule réponse finale par ordre, rien ne traîne.
+Usage : python3 outils/test_im1convert.py      (dernière ligne : « echecs : 0 »)
+"""
+import base64, io, json, os, queue, subprocess, sys, tempfile, threading, time
+ICI = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ICI)
+import numpy as np
+from PIL import Image
+import mkgfximg, mkgif, mkimv, mkimx
+
+CUBE = os.path.join(os.path.dirname(ICI), 'exemples', 'cube.asm')
+FINALES = ('fini', 'erreur', 'annule')
+echecs = 0
+
+
+def ok(cond, nom, detail=''):
+    global echecs
+    echecs += not cond
+    print(('ok    ' if cond else 'ECHEC ') + nom + (f' : {detail}' if detail != '' else ''), flush=True)
+
+
+class Appli:
+    """Lance le moteur et range ses réponses par id."""
+
+    def __init__(self):
+        env = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': os.environ.get('HOME', '/')}      # celui d'une appli du Dock
+        self.p = subprocess.Popen([sys.executable, os.path.join(ICI, 'im1convert.py')], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+        self.lignes, self.tout, self.n = queue.Queue(), [], 0
+        threading.Thread(target=self._lire, daemon=True).start()
+        self.pret = self.lignes.get(timeout=30)
+
+    def _lire(self):
+        for l in self.p.stdout:
+            self.lignes.put(json.loads(l))
+
+    def brut(self, texte):
+        self.p.stdin.write(texte.encode() + b'\n')
+        self.p.stdin.flush()
+
+    def envoyer(self, cmd, **k):
+        self.n += 1
+        self.brut(json.dumps({'id': self.n, 'cmd': cmd, **k}))
+        return self.n
+
+    def recevoir(self, test, delai=60):
+        fin = time.monotonic() + delai
+        while True:
+            for r in self.tout:
+                if test(r):
+                    return r
+            self.tout.append(self.lignes.get(timeout=max(0.01, fin - time.monotonic())))
+
+    def finale(self, id_):
+        return self.recevoir(lambda r: r.get('id') == id_ and r['type'] in FINALES)
+
+    def faire(self, cmd, **k):
+        return self.finale(self.envoyer(cmd, **k))
+
+    def de(self, id_, type_):
+        return [r for r in self.tout if r.get('id') == id_ and r['type'] == type_]
+
+
+def image(r):
+    return np.asarray(Image.open(io.BytesIO(base64.b64decode(r['png']))).convert('RGB'))
+
+
+def ff(nom, *args):
+    p = os.path.join(tmp, nom)
+    subprocess.run([mkimv.ffmpeg_path(), '-v', 'error', '-y', *args, p], check=True)
+    return p
+
+
+def octets(p):
+    return open(p, 'rb').read()
+
+
+def restes():
+    return [n for n in os.listdir(tmp) if n.endswith(('.tmp', '.part'))]
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = os.path.realpath(tmp)
+    S = lambda n: os.path.join(tmp, n)
+    film = ff('Été à la mer.mp4', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-f', 'lavfi', '-i', 'sine=440', '-t', '4', '-pix_fmt', 'yuv420p')
+    long = ff('long.mp4', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-t', '60', '-pix_fmt', 'yuv420p')
+    fixe = ff('fixe.mp4', '-f', 'lavfi', '-i', 'smptebars=size=256x144:rate=30', '-t', '1', '-pix_fmt', 'yuv420p')
+    gif = ff('anim.gif', '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=10', '-t', '2')
+    son = ff('son.mp3', '-f', 'lavfi', '-i', 'sine=440', '-t', '1')
+    rng = np.random.default_rng(1)
+    Image.fromarray(rng.integers(0, 256, (90, 160, 3), np.uint8)).resize((1600, 900)).save(S('テイカー.png'))
+    ex = Image.Exif(); ex[0x0112] = 6                                    # « tourner de 90° » : photo prise debout
+    couchee = np.zeros((300, 400, 3), np.uint8); couchee[:, :200] = 255   # moitié gauche blanche
+    Image.fromarray(couchee).save(S('photo.jpg'), exif=ex, quality=95)
+    open(S('notes.txt'), 'w').write('bonjour, ceci est un texte\n' * 50)
+    open(S('faux.asm'), 'w').write('.org 0x1100\nBIDULE R1, R2\n')
+
+    a = Appli()
+    ok(a.pret['type'] == 'pret' and a.pret['ffmpeg'], 'démarrage, ffmpeg trouvé avec le PATH du Dock', a.pret['ffmpeg'])
+
+    # --- analyse
+    r = a.faire('analyser', fichier=film)
+    ok((r['genre'], r['largeur'], r['hauteur'], r['fps'], r['son'], r['nom']) == ('video', 640, 360, 30, True, 'ETEALAME.IMV')
+       and abs(r['duree'] - 4) < 0.1, 'analyse : vidéo', r['nom'])
+    r = a.faire('analyser', fichier=gif)
+    ok((r['genre'], r['images'], r['duree'], r['nom']) == ('gif', 20, 2.0, 'ANIM.IMA'), 'analyse : GIF')
+    r = a.faire('analyser', fichier=S('テイカー.png'))
+    ok((r['genre'], r['nom']) == ('image', 'IMAGE.F16'), 'analyse : image, nom sans lettre latine', r['nom'])
+    r = a.faire('analyser', fichier=S('photo.jpg'))
+    ok((r['largeur'], r['hauteur']) == (300, 400), 'analyse : photo prise debout')
+    ok(a.faire('analyser', fichier=CUBE)['nom'] == 'CUBE.IMX', 'analyse : programme')
+    for n, mot in (('son.mp3', 'son seul'), ('notes.txt', 'ni une vidéo'), ('absent.mp4', 'introuvable')):
+        r = a.faire('analyser', fichier=S(n))
+        ok(r['type'] == 'erreur' and r['code'] == 'fichier' and mot in r['message'], f'analyse : {n} refusé')
+
+    # --- conversion : mêmes octets que les outils
+    i = a.envoyer('convertir', fichier=film, sortie=S('A.IMV'))
+    r = a.finale(i)
+    mkimv.build(film, S('REF.IMV'), quiet=True, couleur_pixel=True, palette_auto=True, double_tampon=True)
+    ok(r['type'] == 'fini' and octets(S('A.IMV')) == octets(S('REF.IMV')), 'vidéo = mkimv.py', r)
+    p = a.de(i, 'progres')
+    ok({x['etape'] for x in p} == {'palette', 'conversion'} and (p[-1]['fait'], p[-1]['total']) == (120, 120), 'progression : palette puis images')
+    ok(r['commande'] == 'run play.imx a.imv', 'commande à taper', r['commande'])
+    opt = dict(mode='case', simplicite=1, fps=15, debut=1, duree=2, son=False)
+    a.faire('convertir', fichier=film, sortie=S('B.IMV'), options=opt)
+    mkimv.build(film, S('REF.IMV'), quiet=True, couleur_case=True, simplicite=1.0, fps=15, debut=1, duree=2, son=False)
+    ok(octets(S('B.IMV')) == octets(S('REF.IMV')), 'vidéo par case avec réglages = mkimv.py')
+    a.faire('convertir', fichier=film, sortie=S('C.IMV'), options=dict(mode='nb', melange='0.5,0.4,0.1', couleurs='1:e', clair=True))
+    subprocess.run([sys.executable, os.path.join(ICI, 'mkimv.py'), film, S('REF.IMV'), '--trame', 'bayer', '--melange', '0.5,0.4,0.1', '--couleurs', '1:e', '--clair'], check=True, capture_output=True)
+    ok(octets(S('C.IMV')) == octets(S('REF.IMV')), 'vidéo noir et blanc, son clair = mkimv.py')
+    a.faire('convertir', fichier=gif, sortie=S('A.IMA'), options=dict(cadrage='entier'))
+    mkgif.convertir(gif, S('REF.IMA'), cadrage='entier', quiet=True)
+    ok(octets(S('A.IMA')) == octets(S('REF.IMA')), 'GIF = mkgif.py')
+    a.faire('convertir', fichier=S('テイカー.png'), sortie=S('A.F16'), options=dict(tramage='floyd'))
+    ok(octets(S('A.F16')) == mkgfximg.pack(mkgfximg.convert(S('テイカー.png'), tramage='floyd')), 'image = mkgfximg.py')
+    r = a.faire('convertir', fichier=CUBE, sortie=S('CUBE.IMX'))
+    ok(octets(S('CUBE.IMX')) == mkimx.build(CUBE)[0] and r['commande'] == 'run cube.imx', 'programme = mkimx.py')
+
+    # --- aperçu = ce que contient le fichier converti
+    i = a.envoyer('apercu', fichier=film, temps=2, options=dict(mode='nb'))
+    r = a.finale(i)
+    a.faire('convertir', fichier=film, sortie=S('N.IMV'), options=dict(mode='nb'))
+    ecran = [e for e, _ in mkimv.read_imv(S('N.IMV'))[1]][60]
+    ok((image(r) == mkimv.render_rgb(ecran, [0x0F0F] * 384)).all(), 'aperçu noir et blanc à 2 s = image 60 du .IMV')
+    ok(image(a.de(i, 'original')[0]).shape == (360, 640, 3), "aperçu : l'original est envoyé d'abord")
+    for mode in ('pixel', 'case'):
+        o = dict(mode=mode, stabilite_pixel=0, stabilite=0)
+        r = a.faire('apercu', fichier=fixe, temps=0.5, options=o)
+        a.faire('convertir', fichier=fixe, sortie=S('F.IMV'), options=o, ecraser=True)
+        hdr, it = mkimv.read_imv(S('F.IMV'), with_attr=True)
+        e, _, at = list(it)[15]
+        vu = mkimv.render_rgb4(e, mkimv.header_palette(hdr)) if mode == 'pixel' else mkimv.render_rgb(e, at)
+        ok((image(r) == vu).all(), f'aperçu (mode {mode}) = image du .IMV')
+    r = a.faire('apercu', fichier=film, temps=999)
+    ok(r['type'] == 'fini' and 3.4 < r['temps'] <= 4.1, 'aperçu après la fin : dernière image', r.get('temps'))
+    r = a.faire('apercu', fichier=gif, temps=1.05, options=dict(cadrage='entier'))
+    d = mkgif.lire_ima(S('A.IMA'))
+    ok(r['image'] == 10 and (image(r) == mkgif.rendre_rgb(d['frames'][10], d['palette'])).all(), 'aperçu du GIF = image du .IMA')
+    r = a.faire('apercu', fichier=S('テイカー.png'), options=dict(tramage='floyd'))
+    ok((image(r) == mkgfximg.expand565(mkgfximg.unpack(octets(S('A.F16'))))).all(), 'aperçu de la photo = .F16')
+    r = a.faire('apercu', fichier=S('photo.jpg'), options=dict(cadrage='entier'))
+    v = image(r)
+    ok(v[60, 320].min() > 240 and v[300, 320].max() < 15, 'photo prise debout : remise dans le bon sens')
+    r = a.faire('apercu', fichier=CUBE)
+    ok(r['adresse'] == 0x1000 and r['mots'] > 1000, 'aperçu du programme : adresse et taille', r['mots'])
+
+    # la palette calculée pour l'aperçu sert à la conversion
+    a.faire('apercu', fichier=long, temps=1)
+    i = a.envoyer('convertir', fichier=long, sortie=S('L.IMV'))
+    a.recevoir(lambda r: r.get('id') == i and r.get('etape') == 'conversion' and r['fait'] > 20)
+    ok(not [x for x in a.de(i, 'progres') if x['etape'] == 'palette'], 'palette calculée une seule fois')
+    # --- ordres reçus pendant que ffmpeg tourne, puis annulation
+    j = a.envoyer('analyser', fichier=gif)
+    t0 = time.monotonic()
+    c = a.faire('annuler', cible=i)
+    ok(c['trouve'] and a.finale(i)['type'] == 'annule', 'annulation', f'{time.monotonic() - t0:.2f} s')
+    ok(a.finale(j)['type'] == 'fini', 'ordre envoyé pendant une conversion : pas perdu')
+    ok(not restes() and not os.path.exists(S('L.IMV')), 'annulation : aucun fichier laissé')
+    ok(a.faire('annuler', cible=i)['trouve'] is False, 'annuler un ordre déjà fini : sans effet')
+
+    # --- aperçus en rafale
+    ids = [a.envoyer('apercu', fichier=film, temps=k / 10) for k in range(30)]
+    t0 = time.monotonic()
+    fins = [a.finale(k)['type'] for k in ids]
+    ok(fins[-1] == 'fini' and fins.count('annule') >= 20 and set(fins) <= {'fini', 'annule'}, "30 aperçus d'un coup : le dernier gagne",
+       f'{fins.count("annule")} annulés, {time.monotonic() - t0:.2f} s')
+
+    # --- erreurs
+    r = a.faire('convertir', fichier=film, sortie=S('A.IMV'))
+    ok(r.get('code') == 'existe', 'fichier déjà là : demande confirmation')
+    for n in ('TROPLONGUE.IMV', 'A B.IMV', 'A.MP4', 'É.IMV'):
+        ok(a.faire('convertir', fichier=film, sortie=S(n)).get('code') == 'nom', f'nom refusé : {n}')
+    ok(a.faire('convertir', fichier=film, sortie=S('absent/A.IMV')).get('code') == 'fichier', 'dossier de sortie absent')
+    r = a.faire('convertir', fichier=S('faux.asm'), sortie=S('X.IMX'))
+    ok(r.get('code') == 'conversion' and 'BIDULE' in r['message'], "erreur d'assemblage", r.get('message'))
+    avant = octets(S('A.IMV'))
+    r = a.faire('convertir', fichier=film, sortie=S('A.IMV'), ecraser=True, options=dict(debut=100))
+    ok(r.get('code') == 'conversion' and octets(S('A.IMV')) == avant, "conversion ratée : l'ancien fichier reste", r.get('message'))
+    for o in (dict(truc=1), dict(fps='30'), dict(fps=0), dict(mode='zz'), dict(son=1), dict(gain=float('nan')), dict(melange='1,2', mode='nb'), 3):
+        r = a.faire('apercu', fichier=film, options=o)
+        ok(r.get('code') == 'demande', f'option refusée : {o}')
+    for l in ('n’importe quoi', '[1]', '{"id": "x"}', '{"id": 900, "cmd": "danser"}', '{"id": 901, "cmd": ["a"]}'):
+        a.tout.clear()
+        a.brut(l)
+        ok(a.recevoir(lambda r: r['type'] == 'erreur')['code'] == 'demande', f'ligne refusée : {l}')
+    ok(a.faire('analyser', fichier=film)['type'] == 'fini', 'toujours vivant après les erreurs')
+    ok(not [r for r in a.tout if r.get('code') == 'interne'] and not restes(), 'aucune erreur interne, aucun fichier temporaire')
+
+    # --- appli fermée en pleine conversion
+    i = a.envoyer('convertir', fichier=long, sortie=S('Z.IMV'))
+    a.recevoir(lambda r: r.get('id') == i and r.get('etape') == 'conversion')
+    fils = subprocess.run(['pgrep', '-P', str(a.p.pid)], capture_output=True, text=True).stdout.split()
+    t0 = time.monotonic()
+    a.p.stdin.close()
+    a.p.wait(timeout=20)
+    vivants = [f for f in fils if subprocess.run(['ps', '-p', f], capture_output=True).returncode == 0]
+    ok(fils and not vivants and not restes() and not os.path.exists(S('Z.IMV')), 'appli fermée en pleine conversion : ffmpeg arrêté, rien ne traîne',
+       f'{time.monotonic() - t0:.2f} s')
+
+    r = subprocess.run([sys.executable, os.path.join(ICI, 'im1convert.py'), '--attendre'], capture_output=True, text=True,
+                       input=json.dumps(dict(id=1, cmd='convertir', fichier=CUBE, sortie=S('W.IMX'))) + '\n')
+    ok(json.loads(r.stdout.splitlines()[-1])['type'] == 'fini', '--attendre : finit le travail avant de quitter')
+
+print(f'echecs : {echecs}')
+sys.exit(echecs != 0)

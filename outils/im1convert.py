@@ -1,0 +1,562 @@
+#!/usr/bin/env python3
+"""im1convert.py : le moteur de l'appli « IM-1 Convert ». Il reste ouvert et exécute les ordres de l'appli avec les
+convertisseurs du projet (mkimv, mkgif, mkgfximg, mkimx), sans refaire leur travail.
+
+Dialogue : une ligne = un objet JSON, dans les deux sens (ordres sur l'entrée standard, réponses sur la sortie standard,
+messages de mise au point sur la sortie d'erreur). Fermer l'entrée standard arrête le moteur et ce qu'il est en train de faire.
+
+Au démarrage :  {"type": "pret", "version": 1, "ffmpeg": "/opt/homebrew/bin/ffmpeg" ou null}
+
+Ordres (« id » est choisi par l'appli, il est recopié dans chaque réponse) :
+  {"id": 1, "cmd": "analyser", "fichier": "/chemin/film.mp4"}
+        -> genre (video, gif, image, asm), nom proposé (8.3), options par défaut du genre, dimensions, durée…
+  {"id": 2, "cmd": "apercu", "fichier": …, "options": {…}, "temps": 12.5}        temps en secondes (vidéo, GIF)
+        -> d'abord {"type": "original", "png": …}, puis fini avec « png » = l'image telle que l'IM-1 l'affichera (base64).
+           Un nouvel aperçu annule les aperçus plus anciens (un curseur qu'on déplace en demande beaucoup).
+  {"id": 3, "cmd": "convertir", "fichier": …, "options": {…}, "sortie": "/chemin/FILM.IMV", "ecraser": false}
+        -> fini avec le nombre d'octets et la commande à taper sur l'IM-1
+  {"id": 4, "cmd": "annuler", "cible": 3}
+
+Réponses :
+  {"id": 3, "type": "progres", "etape": "palette" ou "conversion", "fait": 120, "total": 5400 ou null}
+  {"id": 3, "type": "fini", …}   {"id": 3, "type": "annule"}   {"id": 3, "type": "erreur", "code": …, "message": …}
+        codes : demande (ordre mal formé), fichier (illisible ou pas pris en charge), nom (pas un nom 8.3),
+                existe (sortie déjà là et ecraser = false), conversion (le convertisseur a refusé), interne (bogue)
+Chaque ordre reçoit exactement une réponse finale : fini, annule ou erreur. Les ordres s'exécutent un par un.
+
+Essai à la main (--attendre : finir le travail demandé avant de s'arrêter) :
+  echo '{"id": 1, "cmd": "analyser", "fichier": "exemples/cube.asm"}' | python3 outils/im1convert.py --attendre
+"""
+import base64, collections, io, json, os, queue, re, shutil, subprocess, sys, threading, time, traceback, unicodedata
+
+VERSION = 1
+# une appli lancée depuis le Dock n'a pas le PATH du terminal : on ajoute les dossiers de Homebrew
+os.environ['PATH'] = os.pathsep.join([os.environ.get('PATH', ''), '/opt/homebrew/bin', '/usr/local/bin'])
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import numpy as np
+from PIL import Image, ImageOps, UnidentifiedImageError
+import mkgfximg, mkgif, mkimv, mkimx
+from im1asm import AsmError
+
+COTE_MAX = 1280                     # l'image d'origine est réduite à cette taille pour l'aperçu
+GENRES = {                          # genre -> (extension, nom par défaut, commande sur l'IM-1)
+    'video': ('IMV', 'VIDEO', 'run play.imx {}'),
+    'gif': ('IMA', 'ANIM', 'run gif.imx {}'),
+    'image': ('F16', 'IMAGE', 'run gfx_img.imx {}'),
+    'asm': ('IMX', 'PROG', 'run {}'),
+}
+OPTIONS = {                         # valeurs par défaut = le profil normal de l'appli
+    'video': dict(mode='pixel', fps=30, debut=0.0, duree=0.0, contraste=1.0, gamma=1.0, saturation=1.0,        # duree 0 = jusqu'à la fin
+                  palette_auto=True, double_tampon=True, budget=0, tramage_pixel=0.0, stabilite_pixel=0.3,      # mode pixel (budget 0 = automatique)
+                  simplicite=0.3, stabilite=1.0, trame_case='seuil',                                           # mode case
+                  trame='bayer', seuil=128, melange='', couleurs='0:F',                                        # mode nb
+                  son=True, clair=False, gain=0.0, passe_haut=0, dither=False),
+    'gif': dict(cadrage='zoom', marge=0.03, reduction='boite', fond=''),
+    'image': dict(cadrage='cadrer', tramage='aucun', largeur=mkgfximg.W0, hauteur=mkgfximg.H0),
+    'asm': {},
+}
+CHOIX = {
+    ('video', 'mode'): ('pixel', 'case', 'nb'), ('video', 'trame'): ('seuil', 'bayer', 'ed'),
+    ('video', 'trame_case'): ('seuil', 'bayer'),
+    ('gif', 'cadrage'): ('zoom', 'entier'), ('gif', 'reduction'): ('boite', 'lanczos', 'bilineaire'),
+    ('image', 'cadrage'): ('cadrer', 'entier', 'etirer'), ('image', 'tramage'): ('aucun', 'bayer', 'floyd'),
+}
+BORNES = {                          # (minimum, maximum) des nombres
+    ('video', 'fps'): (1, 60), ('video', 'debut'): (0, 1e6), ('video', 'duree'): (0, 1e6),
+    ('video', 'contraste'): (0, 10), ('video', 'gamma'): (0.1, 10), ('video', 'saturation'): (0, 3),
+    ('video', 'budget'): (0, 20000), ('video', 'tramage_pixel'): (0, 255), ('video', 'stabilite_pixel'): (0, 10),
+    ('video', 'simplicite'): (0, 64), ('video', 'stabilite'): (0, 64), ('video', 'seuil'): (0, 255),
+    ('video', 'gain'): (-60, 60), ('video', 'passe_haut'): (0, 7000),
+    ('gif', 'marge'): (0, 2), ('image', 'largeur'): (2, 1280), ('image', 'hauteur'): (1, 720),
+}
+
+
+class Erreur(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+class Annule(Exception):
+    pass
+
+
+class Cache:
+    """Garde les derniers résultats (clé -> valeur), les plus anciens sont oubliés."""
+
+    def __init__(self, n):
+        self.n, self.d = n, collections.OrderedDict()
+
+    def __call__(self, cle, calcul):
+        if cle not in self.d:
+            self.d[cle] = calcul()
+            if len(self.d) > self.n:
+                self.d.popitem(last=False)
+        self.d.move_to_end(cle)
+        return self.d[cle]
+
+
+infos, palettes, originaux, gifs = Cache(8), Cache(16), Cache(4), Cache(2)
+
+
+def cle_fichier(f):
+    """Change si le fichier est modifié : le cache n'est alors plus utilisé."""
+    st = os.stat(f)
+    return f, st.st_mtime_ns, st.st_size
+
+
+# ------------------------------------------------------------------------------------------------ noms et options
+def nom83(fichier, genre):
+    """« Été à la mer.mp4 » -> « ETEALAME.IMV » : majuscules sans accents, 8 caractères au plus."""
+    ext, defaut, _ = GENRES[genre]
+    base = os.path.splitext(os.path.basename(fichier))[0]
+    base = unicodedata.normalize('NFKD', base).encode('ascii', 'ignore').decode().upper()
+    base = re.sub(r'[^A-Z0-9_-]', '', base)[:8]
+    return (base if re.search('[A-Z0-9]', base) else defaut) + '.' + ext
+
+
+def lire_options(genre, donnees):
+    """Options par défaut + celles de l'appli, vérifiées (nom, type, choix, bornes)."""
+    opt = dict(OPTIONS[genre])
+    if not isinstance(donnees, dict):
+        raise Erreur('demande', 'options : un objet est attendu')
+    for nom, v in donnees.items():
+        if nom not in opt:
+            raise Erreur('demande', f'option inconnue pour ce genre de fichier : {nom}')
+        t = type(opt[nom])
+        if t is float and type(v) is int:
+            v = float(v)
+        elif t is int and type(v) is float and v == int(v):
+            v = int(v)
+        if type(v) is not t:
+            raise Erreur('demande', f'option {nom} : valeur invalide ({v!r})')
+        if (genre, nom) in CHOIX and v not in CHOIX[genre, nom]:
+            raise Erreur('demande', f'option {nom} : choix possibles : {", ".join(CHOIX[genre, nom])}')
+        if (genre, nom) in BORNES:
+            a, b = BORNES[genre, nom]
+            if not a <= v <= b:                             # faux aussi pour NaN
+                raise Erreur('demande', f'option {nom} : entre {a:g} et {b:g}')
+        opt[nom] = v
+    if genre == 'image' and opt['largeur'] % 2:
+        raise Erreur('demande', 'option largeur : un nombre pair est attendu')
+    return opt
+
+
+def triplet(texte, nom, conv):
+    if not texte:
+        return None
+    try:
+        t = tuple(conv(x) for x in texte.split(','))
+    except ValueError:
+        t = ()
+    if len(t) != 3:
+        raise Erreur('demande', f'option {nom} : trois nombres R,V,B')
+    return t
+
+
+def couleurs_nb(texte):
+    m = re.fullmatch(r'([0-9A-Fa-f]):([0-9A-Fa-f])', texte)
+    if not m:
+        raise Erreur('demande', 'option couleurs : FOND:ENCRE, un chiffre hexa chacun (ex. 0:F)')
+    return int(m[1], 16) << 4 | int(m[2], 16)
+
+
+# ------------------------------------------------------------------------------------------------ analyse
+def ffprobe(f):
+    fp = shutil.which('ffprobe')
+    if not fp:
+        raise Erreur('fichier', 'ffmpeg introuvable : installe-le avec « brew install ffmpeg »')
+    r = subprocess.run([fp, '-v', 'error', '-show_streams', '-show_format', '-of', 'json', f], capture_output=True, text=True)
+    try:
+        return json.loads(r.stdout) if r.returncode == 0 else {}
+    except ValueError:
+        return {}
+
+
+def _analyse(f):
+    if os.path.splitext(f)[1].lower() == '.asm':
+        return dict(genre='asm')
+    if os.path.splitext(f)[1].lower() in ('.heic', '.heif'):
+        raise Erreur('fichier', 'image HEIC : exporte-la en JPG ou PNG (Aperçu > Fichier > Exporter)')
+    try:
+        with Image.open(f) as im:
+            n = getattr(im, 'n_frames', 1)
+            if im.format == 'GIF' or (n > 1 and im.format in ('WEBP', 'PNG')):       # n > 1 aussi pour certaines photos (MPO) : ce sont des images
+                ms = 0
+                for k in range(n):
+                    im.seek(k)
+                    d = im.info.get('duration', 0)
+                    ms += d if d > 10 else 100                                       # même règle que mkgif.read_gif
+                return dict(genre='gif', largeur=im.width, hauteur=im.height, images=n, duree=ms / 1000)
+            w, h = ImageOps.exif_transpose(im).size
+            return dict(genre='image', largeur=w, hauteur=h)
+    except UnidentifiedImageError:
+        pass
+    p = ffprobe(f)
+    if p.get('format', {}).get('format_name') == 'tty':       # ffmpeg « joue » n'importe quel texte comme de l'art ANSI
+        p = {}
+    flux = p.get('streams', [])
+    son = any(s.get('codec_type') == 'audio' for s in flux)
+    v = [s for s in flux if s.get('codec_type') == 'video' and not s.get('disposition', {}).get('attached_pic')]
+    if not v:
+        raise Erreur('fichier', 'fichier de son seul : pas pris en charge' if son else "ce n'est ni une vidéo, ni une image, ni un programme .asm")
+    v = v[0]
+    w, h = v.get('width', 0), v.get('height', 0)
+    if any(abs(int(d.get('rotation', 0))) % 180 == 90 for d in v.get('side_data_list', [])):       # vidéo de téléphone
+        w, h = h, w
+    try:
+        a, b = v.get('avg_frame_rate', '0/0').split('/')
+        fps = int(a) / int(b)
+    except (ValueError, ZeroDivisionError):
+        fps = None
+    try:
+        duree = float(p['format']['duration'])
+    except (KeyError, ValueError):
+        duree = None
+    return dict(genre='video', largeur=w, hauteur=h, fps=fps, duree=duree, son=son)
+
+
+def analyse(f):
+    return infos(cle_fichier(f), lambda: _analyse(f))
+
+
+# ------------------------------------------------------------------------------------------------ aperçu
+def png(rgb):
+    im = rgb if isinstance(rgb, Image.Image) else Image.fromarray(rgb)
+    b = io.BytesIO()
+    im.save(b, 'PNG', compress_level=1)
+    return base64.b64encode(b.getvalue()).decode()
+
+
+def original_video(f, t):
+    vf = f"scale='min({COTE_MAX},iw)':'min({COTE_MAX},ih)':force_original_aspect_ratio=decrease"
+    r = subprocess.run([mkimv.ffmpeg_path(), '-v', 'error', '-ss', str(t), '-i', f, '-an', '-frames:v', '1', '-vf', vf,
+                        '-f', 'image2pipe', '-c:v', 'png', '-compression_level', '1', '-'], capture_output=True)
+    return base64.b64encode(r.stdout).decode() if r.stdout else None
+
+
+def options_palette(o):
+    """Ce dont dépend la palette automatique d'une vidéo."""
+    return dict(debut=o['debut'] or None, duree=o['duree'] or None, contraste=o['contraste'], gamma=o['gamma'], saturation=o['saturation'])
+
+
+def palette_video(f, o, tache):
+    """Palette de 16 couleurs (mode pixel), ou None = palette CGA. Calculée sur TOUTE la partie à convertir, une seule fois :
+    l'aperçu et le fichier final ont les mêmes couleurs."""
+    if o['mode'] != 'pixel' or not o['palette_auto']:
+        return None
+    p = options_palette(o)
+    d = analyse(f)['duree']
+    if d is not None:
+        d = max(0.0, d - o['debut'])
+    d = min(d, o['duree']) if d is not None and o['duree'] else d or o['duree']
+    total = min(600, max(1, round(d))) if d else None
+
+    def suivi(n):
+        tache.progres('palette', n, max(n, total) if total else None)
+    return palettes((cle_fichier(f), *p.values()), lambda: mkimv.choose_palette(f, o['fps'], progres=suivi, **p))
+
+
+def premiere(gen):
+    try:
+        return next(gen, None)
+    finally:
+        gen.close()
+
+
+def rendu_video(f, o, t, pal12):
+    """Une image telle que l'IM-1 l'affichera. Le budget de mots par image et la stabilité dépendent des images précédentes :
+    ils sont laissés de côté ici, l'image fixe montre la meilleure image que ces réglages permettent."""
+    d = 2 / o['fps']
+    cge = o['contraste'], o['gamma']
+    if o['mode'] == 'pixel':
+        rgb = premiere(mkimv.video_frames_rgb4(f, o['fps'], t, d, *cge, o['saturation']))
+        if rgb is None:
+            return None
+        pal = mkimv.pal12_to_rgb(pal12) if pal12 else None
+        q = mkimv.QuantFB4(budget=1 << 30, tramage=o['tramage_pixel'], stabilite=0.0, palette=pal)
+        return mkimv.render_rgb4(q.process(rgb), pal)
+    if o['mode'] == 'case':
+        rgb = premiere(mkimv.video_frames_rgb(f, o['fps'], t, d, *cge, o['saturation']))
+        if rgb is None:
+            return None
+        return mkimv.render_rgb(*mkimv.QuantCase(o['simplicite'], 0.0, o['trame_case']).process(rgb))
+    b = premiere(mkimv.video_frames(f, o['fps'], o['seuil'], o['trame'], t, d, triplet(o['melange'], 'melange', float), *cge))
+    if b is None:
+        return None
+    coul = couleurs_nb(o['couleurs'])
+    bits = np.unpackbits(np.frombuffer(b, np.uint8)).reshape(mkimv.H, mkimv.W)
+    return mkimv.PALETTE[np.where(bits, coul & 15, coul >> 4)].astype(np.uint8)
+
+
+def gif_calcule(f, o):
+    fond = triplet(o['fond'], 'fond', int)
+    if fond and not all(0 <= c <= 255 for c in fond):
+        raise Erreur('demande', 'option fond : trois nombres de 0 à 255')
+    return gifs((cle_fichier(f), *o.values()), lambda: mkgif.calculer(f, o['cadrage'], o['marge'], o['reduction'], fond))
+
+
+def cmd_apercu(tache, d, f, genre):
+    o = lire_options(genre, d.get('options', {}))
+    t = d.get('temps', 0)
+    if type(t) not in (int, float) or not 0 <= t < 1e6:
+        raise Erreur('demande', 'temps : un nombre de secondes est attendu')
+    if genre == 'asm':
+        data, adresse, n = mkimx.build(f)
+        return dict(adresse=adresse, mots=n, octets=len(data))
+
+    if genre == 'video':
+        duree = analyse(f)['duree']
+        # après la dernière image, ffmpeg ne rend rien : on recule un peu
+        essais = [min(t, duree) if duree else t]
+        essais += [max(0.0, essais[0] - r) for r in (0.1, 0.5, 2.0)] + [0.0]
+        for t in essais:
+            o_png = originaux((cle_fichier(f), t), lambda: original_video(f, t))
+            tache.verifier()
+            if o_png:
+                break
+        else:
+            raise Erreur('fichier', 'aucune image lue dans cette vidéo')
+        tache.envoyer('original', png=o_png)
+        pal12 = palette_video(f, o, tache)
+        for t in [t] + [e for e in essais if e < t]:
+            tache.verifier()
+            rgb = rendu_video(f, o, t, pal12)
+            if rgb is not None:
+                break
+        else:
+            raise Erreur('fichier', 'aucune image lue dans cette vidéo')
+        extra = dict(temps=t)
+    elif genre == 'gif':
+        c = gif_calcule(f, o)
+        tache.verifier()
+        balayage, k = round(t * mkgif.SCANS_PER_S) % sum(c['scans']), 0
+        while balayage >= c['scans'][k]:
+            balayage -= c['scans'][k]
+            k += 1
+
+        def original():
+            with Image.open(f) as im:
+                im.seek(k)
+                im = im.convert('RGBA')
+                im.thumbnail((COTE_MAX, COTE_MAX))
+                return png(im)
+        tache.envoyer('original', png=originaux((cle_fichier(f), k), original))
+        rgb = mkgif.rendre_rgb(c['frames'][k], c['pal'])
+        extra = dict(image=k, images=c['n'])
+    else:
+        def original():
+            with Image.open(f) as im:
+                im = ImageOps.exif_transpose(im).convert('RGBA')
+                im.thumbnail((COTE_MAX, COTE_MAX))
+                return png(im)
+        tache.envoyer('original', png=originaux((cle_fichier(f), 0), original))
+        tache.verifier()
+        rgb = mkgfximg.expand565(mkgfximg.convert(f, o['largeur'], o['hauteur'], o['cadrage'], o['tramage']))
+        extra = {}
+    return dict(png=png(rgb), largeur=rgb.shape[1], hauteur=rgb.shape[0], **extra)
+
+
+# ------------------------------------------------------------------------------------------------ conversion
+def convertir_video(tache, f, o, part):
+    pal12 = palette_video(f, o, tache)
+    n, son = mkimv.build(
+        f, part, quiet=True, verifier=True, progres=lambda fait, total: tache.progres('conversion', fait, total),
+        fps=o['fps'], debut=o['debut'] or None, duree=o['duree'] or None,
+        contraste=o['contraste'], gamma=o['gamma'], saturation=o['saturation'],
+        couleur_pixel=o['mode'] == 'pixel', palette=pal12, double_tampon=o['mode'] == 'pixel' and o['double_tampon'],
+        budget=o['budget'] or None, tramage_pixel=o['tramage_pixel'], stabilite_pixel=o['stabilite_pixel'],
+        couleur_case=o['mode'] == 'case', simplicite=o['simplicite'], stabilite=o['stabilite'], trame_case=o['trame_case'],
+        seuil=o['seuil'], tramage=o['trame'], melange=triplet(o['melange'], 'melange', float), couleurs=couleurs_nb(o['couleurs']),
+        son=o['son'], gain=o['gain'], limiter=o['clair'], dither=o['dither'] or o['clair'],
+        passe_haut=o['passe_haut'] or (200 if o['clair'] else 0))
+    return dict(images=n, son=son)
+
+
+def cmd_convertir(tache, d, f, genre):
+    o = lire_options(genre, d.get('options', {}))
+    sortie = d.get('sortie')
+    if not isinstance(sortie, str) or not sortie:
+        raise Erreur('demande', 'sortie : un chemin est attendu')
+    sortie = os.path.abspath(sortie)
+    nom, ext = os.path.basename(sortie), GENRES[genre][0]
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,8}\.' + ext, nom, re.I):
+        raise Erreur('nom', f'« {nom} » : il faut 1 à 8 lettres, chiffres, _ ou -, puis .{ext}')
+    if not os.path.isdir(os.path.dirname(sortie)):
+        raise Erreur('fichier', f'dossier introuvable : {os.path.dirname(sortie)}')
+    if os.path.isdir(sortie):
+        raise Erreur('fichier', f'{nom} est un dossier')
+    if os.path.exists(sortie) and d.get('ecraser') is not True:
+        raise Erreur('existe', f'{nom} existe déjà')
+
+    part = sortie + '.tmp'                              # le vrai nom n'apparaît qu'une fois le fichier complet
+    try:
+        if genre == 'video':
+            res = convertir_video(tache, f, o, part)
+        elif genre == 'gif':
+            c = gif_calcule(f, o)
+            mkgif.ecrire_ima(part, c['frames'], c['pal'], c['bord'], c['scans'])
+            res = dict(images=c['n'])
+        else:
+            if genre == 'image':
+                data = mkgfximg.pack(mkgfximg.convert(f, o['largeur'], o['hauteur'], o['cadrage'], o['tramage']))
+                res = dict(largeur=o['largeur'], hauteur=o['hauteur'])
+            else:
+                data, adresse, n = mkimx.build(f)
+                res = dict(adresse=adresse, mots=n)
+            with open(part, 'wb') as fh:
+                fh.write(data)
+        tache.verifier()
+        os.replace(part, sortie)
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+    return dict(sortie=sortie, octets=os.path.getsize(sortie), commande=GENRES[genre][2].format(nom.lower()), **res)
+
+
+def cmd_analyser(tache, d, f, genre):
+    return dict(analyse(f), nom=nom83(f, genre), options=OPTIONS[genre])
+
+
+COMMANDES = {'analyser': cmd_analyser, 'apercu': cmd_apercu, 'convertir': cmd_convertir}
+
+
+# ------------------------------------------------------------------------------------------------ dialogue
+class Tache:
+    """Un ordre reçu : ses données, son drapeau d'annulation, ses réponses."""
+
+    def __init__(self, moteur, d):
+        self.moteur, self.d, self.id, self.cmd = moteur, d, d['id'], d['cmd']
+        self.arret = threading.Event()
+        self.dernier = (None, 0.0)
+
+    def envoyer(self, type_, **k):
+        self.moteur.ecrire({'id': self.id, 'type': type_, **k})
+
+    def verifier(self):
+        if self.arret.is_set():
+            raise Annule
+
+    def progres(self, etape, fait, total):
+        """Appelée à chaque image ; l'appli reçoit 20 messages par seconde au plus, et toujours le dernier."""
+        self.verifier()
+        t = time.monotonic()
+        if self.dernier[0] != etape or t - self.dernier[1] >= 0.05 or fait == total:
+            self.dernier = (etape, t)
+            self.envoyer('progres', etape=etape, fait=fait, total=total)
+
+    def executer(self):
+        try:
+            self.verifier()
+            f = self.d.get('fichier')
+            if not isinstance(f, str) or not f:
+                raise Erreur('demande', 'fichier : un chemin est attendu')
+            f = os.path.abspath(f)
+            if not os.path.isfile(f):
+                raise Erreur('fichier', f'fichier introuvable : {f}')
+            res = COMMANDES[self.cmd](self, self.d, f, analyse(f)['genre'])
+            self.envoyer('fini', **res)
+        except Annule:
+            self.envoyer('annule')
+        except Erreur as e:
+            self.envoyer('erreur', code=e.code, message=str(e))
+        except (SystemExit, AsmError) as e:                 # les outils signalent leurs erreurs ainsi
+            self.envoyer('erreur', code='conversion', message=str(e))
+        except (OSError, UnicodeDecodeError) as e:
+            self.envoyer('erreur', code='fichier', message=str(e))
+        except Exception as e:
+            traceback.print_exc()
+            self.envoyer('erreur', code='interne', message=f'{type(e).__name__} : {e}')
+
+
+class Moteur:
+    def __init__(self, entree, sortie):
+        self.entree, self.sortie = entree, sortie
+        self.verrou = threading.Lock()                      # deux fils écrivent : la lecture des ordres et le travail
+        self.file = queue.Queue()
+        self.vivantes = {}                                  # id -> tâche en attente ou en cours
+        self.garde = threading.Lock()
+
+    def ecrire(self, obj):
+        ligne = (json.dumps(obj) + '\n').encode()
+        with self.verrou:
+            try:
+                self.sortie.write(ligne)
+                self.sortie.flush()
+            except OSError:                                 # l'appli est partie : la fin de l'entrée arrêtera le moteur
+                pass
+
+    def travail(self):
+        while (t := self.file.get()) is not None:
+            t.executer()
+            with self.garde:
+                self.vivantes.pop(t.id, None)
+
+    def recevoir(self, ligne):
+        id_ = None
+        try:
+            try:
+                d = json.loads(ligne)
+            except ValueError:
+                raise Erreur('demande', 'ligne JSON invalide')
+            if not isinstance(d, dict) or type(d.get('id')) is not int:
+                raise Erreur('demande', 'il faut un objet avec un « id » entier')
+            id_, cmd = d['id'], d.get('cmd')
+            if cmd == 'annuler':
+                with self.garde:
+                    t = self.vivantes.get(d.get('cible')) if type(d.get('cible')) is int else None
+                    if t:
+                        t.arret.set()
+                self.ecrire({'id': id_, 'type': 'fini', 'trouve': t is not None})
+                return
+            if not isinstance(cmd, str) or cmd not in COMMANDES:
+                raise Erreur('demande', f'ordre inconnu : {cmd}')
+            t = Tache(self, d)
+            with self.garde:
+                if id_ in self.vivantes:
+                    raise Erreur('demande', f'id {id_} déjà utilisé')
+                if cmd == 'apercu':
+                    for autre in self.vivantes.values():
+                        if autre.cmd == 'apercu':
+                            autre.arret.set()
+                self.vivantes[id_] = t
+            self.file.put(t)
+        except Erreur as e:
+            self.ecrire({'id': id_, 'type': 'erreur', 'code': e.code, 'message': str(e)})
+
+    def boucle(self):
+        fil = threading.Thread(target=self.travail, daemon=True)
+        fil.start()
+        self.ecrire({'type': 'pret', 'version': VERSION, 'ffmpeg': shutil.which('ffmpeg')})
+        for ligne in self.entree:
+            if ligne.strip():
+                self.recevoir(ligne)
+
+
+def main():
+    # Les outils et ffmpeg ne doivent toucher ni aux ordres ni aux réponses : le dialogue passe sur des copies privées
+    # (non transmises aux programmes lancés), l'entrée standard devient vide et la sortie standard va vers la sortie d'erreur.
+    entree, sortie = os.fdopen(os.dup(0), 'rb'), os.fdopen(os.dup(1), 'wb')
+    vide = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(vide, 0)
+    os.close(vide)
+    os.dup2(2, 1)
+    attendre = '--attendre' in sys.argv[1:]                 # essais à la main : finir le travail demandé avant de quitter
+    m = Moteur(entree, sortie)
+    m.boucle()
+    # fin de l'entrée = l'appli est fermée : on annule tout, ce qui arrête ffmpeg et efface les fichiers incomplets
+    with m.garde:
+        restantes = list(m.vivantes.values())
+    if not attendre:
+        for t in restantes:
+            t.arret.set()
+    m.file.put(None)
+    fin = time.monotonic() + 10
+    while m.vivantes and (attendre or time.monotonic() < fin):
+        time.sleep(0.02)
+    sys.stderr.flush()
+    os._exit(0)
+
+
+if __name__ == '__main__':
+    main()
