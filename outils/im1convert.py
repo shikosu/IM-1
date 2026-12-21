@@ -15,19 +15,27 @@ Ordres (« id » est choisi par l'appli, il est recopié dans chaque réponse) :
            Un nouvel aperçu annule les aperçus plus anciens (un curseur qu'on déplace en demande beaucoup).
   {"id": 3, "cmd": "convertir", "fichier": …, "options": {…}, "sortie": "/chemin/FILM.IMV", "ecraser": false}
         -> fini avec le nombre d'octets et la commande à taper sur l'IM-1
-  {"id": 4, "cmd": "annuler", "cible": 3}
+  {"id": 4, "cmd": "copier", "fichier": "/chemin/FILM.IMV", "dossier": "/Volumes/IM1", "ecraser": false}
+        -> copie sur la carte SD puis relit la copie ; ajoute le lecteur (PLAY.IMX…) s'il manque sur la carte.
+           « lecteur_etat » : copie, deja, different (celui de la carte n'est pas celui du projet : laissé tel quel)
+  {"id": 5, "cmd": "envoyer", "fichier": "/chemin/cube.asm", "sd": "CUBE.IMX" ou null, "port": null}
+        -> par le câble : charge le programme en RAM, l'enregistre sur la SD de l'IM-1 si « sd » est donné, puis le lance.
+           « rendu_main » : le programme s'est terminé tout de suite (faux pour un programme qui tourne en boucle)
+  {"id": 6, "cmd": "annuler", "cible": 3}
 
 Réponses :
-  {"id": 3, "type": "progres", "etape": "palette" ou "conversion", "fait": 120, "total": 5400 ou null}
+  {"id": 3, "type": "progres", "etape": "palette", "conversion", "copie", "relecture", "port", "envoi", "sd" ou "lancement",
+   "fait": 120, "total": 5400 ou null}
   {"id": 3, "type": "fini", …}   {"id": 3, "type": "annule"}   {"id": 3, "type": "erreur", "code": …, "message": …}
         codes : demande (ordre mal formé), fichier (illisible ou pas pris en charge), nom (pas un nom 8.3),
-                existe (sortie déjà là et ecraser = false), conversion (le convertisseur a refusé), interne (bogue)
+                existe (sortie déjà là et ecraser = false), conversion (le convertisseur a refusé), place (carte pleine),
+                cable (pas de moniteur, octet perdu, erreur SD de l'IM-1), interne (bogue)
 Chaque ordre reçoit exactement une réponse finale : fini, annule ou erreur. Les ordres s'exécutent un par un.
 
 Essai à la main (--attendre : finir le travail demandé avant de s'arrêter) :
   echo '{"id": 1, "cmd": "analyser", "fichier": "exemples/cube.asm"}' | python3 outils/im1convert.py --attendre
 """
-import base64, collections, hashlib, io, json, os, queue, re, shutil, subprocess, sys, tempfile, threading, time, traceback, unicodedata
+import base64, collections, errno, fcntl, hashlib, io, json, os, queue, re, shutil, subprocess, sys, tempfile, threading, time, traceback, unicodedata
 
 VERSION = 1
 # une appli lancée depuis le Dock n'a pas le PATH du terminal : on ajoute les dossiers de Homebrew
@@ -35,7 +43,7 @@ os.environ['PATH'] = os.pathsep.join([os.environ.get('PATH', ''), '/opt/homebrew
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
-import mkgfximg, mkgif, mkimv, mkimx
+import im1send, mkgfximg, mkgif, mkimv, mkimx
 from im1asm import AsmError
 
 COTE_MAX = 960                      # l'image d'origine est réduite à cette taille pour l'aperçu
@@ -456,7 +464,154 @@ def cmd_analyser(tache, d, f, genre):
     return dict(analyse(f), nom=nom83(f, genre), options=OPTIONS[genre])
 
 
+# ------------------------------------------------------------------------------------------------ carte SD
+EXEMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'exemples')
+LECTEURS = {'.imv': 'PLAY.IMX', '.ima': 'GIF.IMX', '.f16': 'GFX_IMG.IMX'}
+BLOC = 1 << 20
+
+
+def sans_cache(f):
+    """macOS ne garde pas les données de ce fichier en mémoire : la relecture lit vraiment la carte."""
+    fcntl.fcntl(f.fileno(), fcntl.F_NOCACHE, 1)
+
+
+def copie_verifiee(tache, src, dst):
+    """Copie sous un nom provisoire, relit, puis donne le vrai nom : une copie ratée n'abîme pas l'ancien fichier. Seul le
+    contenu est copié, pas les attributs macOS."""
+    total, tmp = os.path.getsize(src), os.path.join(os.path.dirname(dst), 'IM1COPIE.TMP')
+    try:
+        for etape, mode in (('copie', 'wb'), ('relecture', 'rb')):
+            fait = 0
+            with open(src, 'rb') as a, open(tmp, mode, buffering=0) as b:
+                sans_cache(b)
+                while bloc := a.read(BLOC):
+                    if mode == 'wb':
+                        reste = memoryview(bloc)
+                        while reste:
+                            reste = reste[b.write(reste):]
+                    else:
+                        lu = bytearray()
+                        while len(lu) < len(bloc) and (m := b.read(len(bloc) - len(lu))):
+                            lu += m
+                        if lu != bloc:
+                            raise Erreur('fichier', 'la relecture ne redonne pas le fichier : carte SD abîmée ?')
+                    fait += len(bloc)
+                    tache.progres(etape, fait, total)
+                if mode == 'wb':
+                    os.fsync(b.fileno())
+        os.replace(tmp, dst)
+    finally:
+        # Le provisoire (déjà renommé si tout va bien), et les « ._NOM » : macOS y range ses attributs sur une carte FAT,
+        # ils encombreraient le « ls » de l'IM-1.
+        for p in (tmp, *(os.path.join(os.path.dirname(dst), '._' + os.path.basename(q)) for q in (tmp, dst))):
+            try:
+                os.remove(p)
+            except OSError:                                 # absent, ou carte retirée
+                pass
+
+
+def cmd_copier(tache, d, f):
+    dossier = d.get('dossier')
+    if not isinstance(dossier, str) or not os.path.isdir(dossier):
+        raise Erreur('fichier', "la carte SD n'est plus là")
+    nom, ext = os.path.basename(f), os.path.splitext(f)[1].lower()
+    dst, lecteur, etat = os.path.join(dossier, nom), LECTEURS.get(ext), None
+    if os.path.exists(dst) and d.get('ecraser') is not True:
+        raise Erreur('existe', f'{nom} existe déjà sur la carte')
+    besoin = os.path.getsize(f)
+    if lecteur:
+        l_src, l_dst = os.path.join(EXEMPLES, lecteur), os.path.join(dossier, lecteur)
+        if os.path.exists(l_dst):
+            with open(l_src, 'rb') as a, open(l_dst, 'rb') as b:
+                etat = 'deja' if a.read() == b.read() else 'different'
+        else:
+            etat = 'copie'
+            besoin += os.path.getsize(l_src)
+    libre = shutil.disk_usage(dossier).free
+    if besoin + 65536 > libre:                              # 65 536 : arrondi aux blocs de la carte
+        raise Erreur('place', f'pas assez de place sur la carte : il faut {besoin / 1e6:.1f} Mo, il reste {libre / 1e6:.1f} Mo')
+    try:
+        copie_verifiee(tache, f, dst)
+        if etat == 'copie':
+            copie_verifiee(tache, l_src, l_dst)
+    except OSError as e:
+        raison = {errno.EROFS: 'la carte est protégée en écriture (languette LOCK)', errno.ENOSPC: 'la carte est pleine',
+                  errno.EPERM: "macOS refuse l'accès à la carte (Réglages Système > Confidentialité et sécurité > Fichiers et dossiers)",
+                  errno.EACCES: "pas le droit d'écrire sur cette carte",
+                  }.get(e.errno, f'la copie a échoué, carte retirée ? ({e.strerror})')
+        raise Erreur('fichier', raison)
+    return dict(sortie=dst, octets=os.path.getsize(dst), lecteur=lecteur, lecteur_etat=etat)
+
+
+# ------------------------------------------------------------------------------------------------ câble
+ERREURS_SD = {'1001': "la carte SD de l'IM-1 n'est pas en FAT32", '1004': 'le dossier de la carte SD est plein', '1005': 'la carte SD est pleine'}
+
+
+def port_moniteur():
+    trouves, pourquoi = im1send.find_ports()
+    if len(trouves) == 1:
+        return trouves[0]
+    if trouves:
+        raise Erreur('cable', 'plusieurs cartes répondent comme un IM-1 : débranche les autres')
+    occupes = [w.split('«')[1].split('»')[0].strip() for w in pourquoi.values() if w.startswith('OCCUPÉ')]
+    if occupes:
+        raise Erreur('cable', f"l'IM-1 ne répond pas, et un port est occupé par « {occupes[0]} » : ferme-le puis réessaie")
+    if any('des octets arrivent' in w for w in pourquoi.values()):
+        raise Erreur('cable', "l'IM-1 est occupé par un programme : appuie sur S1 puis réessaie")
+    if not pourquoi:
+        raise Erreur('cable', "aucune carte trouvée : branche le câble USB de l'IM-1")
+    raise Erreur('cable', "l'IM-1 ne répond pas : vérifie qu'il est allumé et programmé, appuie sur S1, puis réessaie "
+                          '(avec la carte E/S, le câble se branche sur elle)')
+
+
+def cmd_envoyer(tache, d, f):
+    sd, port = d.get('sd'), d.get('port')
+    if os.path.splitext(f)[1].lower() != '.asm':
+        raise Erreur('demande', 'seul un programme .asm peut être envoyé par le câble')
+    adresse, mots = im1send.load_program(f)
+    if adresse < 0x1000 or adresse + len(mots) > 0x8000:
+        raise Erreur('conversion', f'le programme doit tenir entre 0x1000 et 0x7FFF (là : {adresse:04X}-{adresse + len(mots) - 1:04X})')
+    aide = None
+    if sd is not None:
+        if not isinstance(sd, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,8}\.IMX', sd, re.I):
+            raise Erreur('nom', f'« {sd} » : il faut 1 à 8 lettres, chiffres, _ ou -, puis .IMX')
+        aide = im1send.sd_helper(adresse, mots, sd)
+    link = None
+    try:
+        tache.progres('port', 0, None)
+        port = port or port_moniteur()
+        tache.verifier()
+        link = im1send.Link(port)
+        if not im1send.sync(link):
+            raise Erreur('cable', "l'IM-1 ne répond pas : appuie sur S1 puis réessaie")
+        try:
+            im1send.upload(link, adresse, mots, 2, False, lambda n, t: tache.progres('envoi', n, t))
+            if aide:
+                tache.progres('sd', 0, None)
+                im1send.upload(link, *aide, 2, False, lambda n, t: tache.verifier())
+        except Annule:
+            link.send(b'\r')                                # ligne vide : le moniteur sort de la saisie
+            link.quiet(0.2)
+            raise
+        if aide:
+            fini = im1send.run(link, aide[0], 10.0, False)
+            rep = bytes(link.rx).decode('latin-1')
+            if not fini or f'SD : {sd.upper()} ecrit' not in rep:
+                m = re.search(r'SD ERREUR ([0-9A-Fa-f]{4})', rep)
+                raison = ERREURS_SD.get(m[1], f'erreur {m[1]} de la carte SD') if m else "l'écriture ne s'est pas terminée"
+                raise Erreur('cable', f"le programme n'a pas été enregistré sur l'IM-1 : {raison}")
+        tache.progres('lancement', 0, None)
+        rendu = im1send.run(link, adresse, 1.5, False)
+    except (im1send.LinkError, im1send.termios.error, OSError) as e:
+        raise Erreur('cable', str(e).splitlines()[0])
+    finally:
+        if link:
+            link.close()
+    return dict(adresse=adresse, mots=len(mots), port=port, rendu_main=rendu, commande=f'run {sd.lower()}' if sd else None)
+
+
 COMMANDES = {'analyser': cmd_analyser, 'apercu': cmd_apercu, 'convertir': cmd_convertir}
+TRANSFERTS = {'copier': cmd_copier, 'envoyer': cmd_envoyer}                # sans analyse du fichier
 
 
 # ------------------------------------------------------------------------------------------------ dialogue
@@ -493,7 +648,7 @@ class Tache:
             f = os.path.abspath(f)
             if not os.path.isfile(f):
                 raise Erreur('fichier', f'fichier introuvable : {f}')
-            res = COMMANDES[self.cmd](self, self.d, f, analyse(f)['genre'])
+            res = TRANSFERTS[self.cmd](self, self.d, f) if self.cmd in TRANSFERTS else COMMANDES[self.cmd](self, self.d, f, analyse(f)['genre'])
             self.envoyer('fini', **res)
         except Annule:
             self.envoyer('annule')
@@ -559,7 +714,7 @@ class Moteur:
                         self.arreter(t)
                 self.ecrire({'id': id_, 'type': 'fini', 'trouve': t is not None})
                 return
-            if not isinstance(cmd, str) or cmd not in COMMANDES:
+            if not isinstance(cmd, str) or cmd not in {**COMMANDES, **TRANSFERTS}:
                 raise Erreur('demande', f'ordre inconnu : {cmd}')
             t = Tache(self, d)
             with self.garde:

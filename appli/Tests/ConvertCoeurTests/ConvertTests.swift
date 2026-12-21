@@ -237,6 +237,78 @@ final class ConvertTests {
         #expect(perdu.erreur?.contains("module_absent") == true, "message : \(perdu.erreur ?? "aucun")")
     }
 
+    @Test func copieSurLaCarte() async throws {
+        let carte = Carte(url: tmp.appending(path: "carte"), nom: "IM1")            // un dossier joue la carte
+        try FileManager.default.createDirectory(at: carte.url, withIntermediateDirectories: true)
+        m.ouvrir(try ffmpeg("a.gif", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=10", "-t", "1"))
+        await m.attendre()
+        m.copier(vers: carte)                                                       // rien de converti : sans effet
+        #expect(m.copie == .aucun)
+        m.convertir()
+        await m.attendre()
+        m.copier(vers: carte)
+        #expect(m.occupe && !m.peutConvertir)
+        await m.attendre()
+        #expect(m.copie == .fait("Copié sur IM1, avec GIF.IMX") && !m.occupe && m.erreur == nil)
+        let autre = Carte(url: tmp.appending(path: "autre"), nom: "AUTRE")
+        m.simulerCartes([autre, carte])
+        #expect(m.carteEcrite == carte)                                             // jamais proposer d'éjecter une autre carte
+        m.simulerCartes([autre])
+        #expect(m.carteEcrite == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: carte.url.path).sorted() == ["A.IMA", "GIF.IMX"])
+        m.copier(vers: carte)
+        await m.attendre()
+        #expect(m.confirmerCopie == carte && m.copie == .aucun)
+        m.copier(vers: carte, ecraser: true)
+        await m.attendre()
+        #expect(m.copie == .fait("Copié sur IM1"))
+        m.nom = "AUTRE"
+        #expect(m.etat == .pret && m.copie == .aucun)
+        m.convertir()
+        await m.attendre()
+        m.copier(vers: Carte(url: tmp.appending(path: "retiree"), nom: "X"))
+        await m.attendre()
+        #expect(m.copie == .aucun && m.erreur?.contains("n'est plus là") == true)
+    }
+
+    /// Le faux moniteur de outils/test_im1send.py sur un pseudo-terminal : aucun vrai port n'est touché.
+    func fauxIM1() throws -> (Process, String) {
+        let p = Process(), sortie = Pipe()
+        p.executableURL = Self.projet.appending(path: ".venv/bin/python")
+        p.arguments = ["-c", "import os, pty, sys, time; sys.path.insert(0, sys.argv[1]); from test_im1send import FakeMonitor; m, s = pty.openpty(); "
+            + "FakeMonitor(m, out_delay=0.00002).start(); print(os.ttyname(s), flush=True); time.sleep(60)", Self.projet.appending(path: "outils").path]
+        p.standardOutput = sortie
+        try p.run()
+        return (p, String(decoding: sortie.fileHandleForReading.availableData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    @Test func cable() async throws {
+        let (p, port) = try fauxIM1()
+        defer { p.terminate() }
+        m.portCable = port
+        m.ouvrir(Self.projet.appending(path: "exemples/cube.asm"))
+        await m.attendre()
+        m.envoyer()
+        #expect(m.occupe)
+        await m.attendre()
+        #expect(m.cable == .fait("Envoyé, lancé et terminé") && m.erreur == nil && m.etat == .pret)
+        m.garderSurSD = true                                                        // le faux moniteur ne sait pas écrire de SD : erreur
+        #expect(m.cable == .aucun)
+        m.envoyer()
+        await m.attendre()
+        #expect(m.cable == .aucun && m.erreur?.contains("pas été enregistré") == true)
+        m.garderSurSD = false
+        m.envoyer()
+        for _ in 0..<1000 { if case .enCours(_, .some) = m.cable { break }; try await Task.sleep(for: .milliseconds(3)) }
+        m.annuler()
+        await m.attendre()
+        #expect(m.cable == .aucun && m.erreur == nil)
+        m.portCable = "/dev/cu.absent"
+        m.envoyer()
+        await m.attendre()
+        #expect(m.erreur != nil && !m.occupe)
+    }
+
     @Test func nomsEtDossier() {
         m.nom = "été à la mer"
         #expect(m.nom == "TLAMER")
@@ -273,6 +345,11 @@ final class ConvertTests {
         m.convertir()
         await m.attendre()
         try photo("3_fini")
+        let carte = Carte(url: tmp.appending(path: "carte"), nom: "IM1")
+        try FileManager.default.createDirectory(at: carte.url, withIntermediateDirectories: true)
+        m.copier(vers: carte)
+        await m.attendre()
+        try photo("3b_copie")
         m.ouvrir(try film(40))
         await m.attendre()
         try photo("4_couleurs")
@@ -285,6 +362,11 @@ final class ConvertTests {
         m.ouvrir(Self.projet.appending(path: "exemples/cube.asm"))
         await m.attendre()
         await m.attendreApercu()
+        let (p, port) = try fauxIM1()
+        defer { p.terminate() }
+        m.portCable = port
+        m.envoyer()
+        await m.attendre()
         try photo("6_programme")
         m.erreur = "CUBE.IMX : dossier introuvable"
         try photo("7_erreur")

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -8,6 +9,11 @@ public struct FenetrePrincipale: View {
 
     public init(modele: Modele) { self.modele = modele }
 
+    /// Une carte est insérée, retirée ou renommée.
+    private static let volumes = Publishers.MergeMany([NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification,
+                                                       NSWorkspace.didRenameVolumeNotification]
+        .map { NSWorkspace.shared.notificationCenter.publisher(for: $0) })
+
     public var body: some View {
         VStack(spacing: 0) {
             if modele.fichier == nil {
@@ -17,22 +23,22 @@ public struct FenetrePrincipale: View {
             }
             if let e = modele.erreur { BandeauErreur(texte: e) { modele.erreur = nil } }
         }
-        .frame(minWidth: 560, minHeight: 540)
+        .frame(minWidth: 580, minHeight: 600)
         .overlay {
             if survol, modele.fichier != nil {
                 RoundedRectangle(cornerRadius: 10).strokeBorder(.tint, lineWidth: 3).padding(4).allowsHitTesting(false)
             }
         }
         .dropDestination(for: URL.self) { urls, _ in
-            guard !modele.enConversion, let u = urls.first else { return false }
+            guard !modele.occupe, let u = urls.first else { return false }
             modele.ouvrir(u)
             return true
-        } isTargeted: { survol = $0 && !modele.enConversion }
+        } isTargeted: { survol = $0 && !modele.occupe }
         .fileImporter(isPresented: $choixFichier, allowedContentTypes: [.item]) { r in
             if case .success(let u) = r { modele.ouvrir(u) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .ouvrirFichier)) { _ in
-            if !modele.enConversion { choixFichier = true }
+            if !modele.occupe { choixFichier = true }
         }
         .confirmationDialog("\(modele.nomComplet) existe déjà", isPresented: $modele.confirmerEcrasement) {
             Button("Remplacer", role: .destructive) { modele.convertir(ecraser: true) }
@@ -40,6 +46,14 @@ public struct FenetrePrincipale: View {
         } message: {
             Text("L'ancien fichier sera perdu. Tu peux aussi annuler et changer le nom.")
         }
+        .confirmationDialog("Ce fichier existe déjà sur \(modele.confirmerCopie?.nom ?? "la carte")",
+                            isPresented: Binding { modele.confirmerCopie != nil } set: { if !$0 { modele.confirmerCopie = nil } },
+                            presenting: modele.confirmerCopie) { carte in
+            Button("Remplacer", role: .destructive) { modele.copier(vers: carte, ecraser: true) }
+            Button("Annuler", role: .cancel) {}
+        }
+        .onAppear { modele.actualiserCartes() }
+        .onReceive(Self.volumes) { _ in modele.actualiserCartes() }
     }
 }
 
@@ -98,7 +112,7 @@ struct Fiche: View {
                 Text(modele.analyse?.details ?? " ").foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Changer…", action: choisir).disabled(modele.enConversion)
+            Button("Changer…", action: choisir).disabled(modele.occupe)
         }
     }
 
@@ -114,14 +128,14 @@ struct Fiche: View {
                     Picker("Rendu", selection: $modele.profil) {
                         ForEach(a.genre.profils) { Text($0.nom).tag(Optional($0)) }
                     }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(modele.occupe)
                 }
             }
             GridRow {
                 Text("Nom").foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 4) {
-                        TextField("Nom", text: $modele.nom).labelsHidden().frame(width: 110).monospaced()
+                        TextField("Nom", text: $modele.nom).labelsHidden().frame(width: 110).monospaced().disabled(modele.occupe)
                             .onSubmit { modele.convertir() }
                         Text("." + a.genre.ext).monospaced()
                     }
@@ -133,8 +147,25 @@ struct Fiche: View {
                 Text((modele.dossier.path as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
                     .help("Modifiable dans les réglages de l'appli")
             }
+            if a.genre == .asm {
+                GridRow {
+                    Text("Câble").foregroundStyle(.secondary)
+                    cable
+                }
+            }
         }
-        .disabled(modele.enConversion)
+    }
+
+    /// Envoi direct dans l'IM-1, sans carte SD ni conversion.
+    private var cable: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 14) {
+                Button("Envoyer et lancer") { modele.envoyer() }
+                Toggle("Garder aussi sur la carte SD de l'IM-1", isOn: $modele.garderSurSD)
+            }
+            .disabled(modele.occupe || modele.apercu.erreur != nil)
+            SuiviTransfert(transfert: modele.cable, annuler: modele.annuler)
+        }
     }
 
     @ViewBuilder private var bas: some View {
@@ -151,7 +182,7 @@ struct Fiche: View {
                 }
             }
         case .fini(let r):
-            CarteResultat(resultat: r)
+            CarteResultat(modele: modele, resultat: r)
         default:
             HStack {
                 Spacer()
@@ -182,7 +213,7 @@ struct VueApercu: View {
                         Slider(value: $modele.temps, in: 0...analyse.duree) { Text("Instant") }.labelsHidden()
                         Text(a.info ?? " ").monospacedDigit().foregroundStyle(.secondary).frame(width: 110, alignment: .trailing)
                     }
-                    .disabled(modele.enConversion)
+                    .disabled(modele.occupe)
                 }
             }
         }
@@ -236,7 +267,28 @@ struct VueApercu: View {
     }
 }
 
+/// Avancement d'une copie ou d'un envoi, puis son résultat.
+struct SuiviTransfert: View {
+    let transfert: Transfert
+    let annuler: () -> Void
+
+    var body: some View {
+        switch transfert {
+        case .aucun: EmptyView()
+        case .enCours(let etape, let part):
+            HStack(spacing: 10) {
+                Text(etape)
+                if let part { ProgressView(value: part) } else { ProgressView().progressViewStyle(.linear) }
+                Button("Annuler", action: annuler).keyboardShortcut(.cancelAction)
+            }
+        case .fait(let t):
+            Label { Text(t).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+        }
+    }
+}
+
 struct CarteResultat: View {
+    let modele: Modele
     let resultat: Resultat
     @State private var copie = false
 
@@ -255,12 +307,14 @@ struct CarteResultat: View {
                 Spacer()
                 Button("Afficher dans le Finder") { NSWorkspace.shared.activateFileViewerSelecting([resultat.fichier]) }
             }
-            Text("Copie \(resultat.fichier.lastPathComponent)\(lecteur.map { " et \($0)" } ?? "") sur la carte SD, puis tape sur l'IM-1 :")
+            carteSD
+            Text(estCopie ? "Mets la carte dans l'IM-1, puis tape :"
+                 : "Copie \(resultat.fichier.lastPathComponent)\(lecteur.map { " et \($0)" } ?? "") sur la carte SD, puis tape sur l'IM-1 :")
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Text(resultat.commande).font(.system(.body, design: .monospaced)).textSelection(.enabled)
                 Spacer()
-                Button(copie ? "Copié" : "Copier") {
+                Button(copie ? "Commande copiée" : "Copier la commande") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(resultat.commande, forType: .string)
                     copie = true
@@ -271,6 +325,33 @@ struct CarteResultat: View {
         }
         .padding(14)
         .background(.quinary, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var estCopie: Bool { if case .fait = modele.copie { true } else { false } }
+
+    @ViewBuilder private var carteSD: some View {
+        if modele.copie == .aucun {
+            switch modele.cartes.count {
+            case 0:
+                Label("Pour copier d'ici, insère une carte SD en FAT32 dans le Mac", systemImage: "sdcard").foregroundStyle(.secondary)
+            case 1:
+                Button("Copier sur \(modele.cartes[0].nom)", systemImage: "sdcard") { modele.copier(vers: modele.cartes[0]) }
+                    .buttonStyle(.borderedProminent)
+            default:
+                Menu("Copier sur une carte", systemImage: "sdcard") {
+                    ForEach(modele.cartes) { c in Button(c.nom) { modele.copier(vers: c) } }
+                }
+                .fixedSize()
+            }
+        } else {
+            HStack {
+                SuiviTransfert(transfert: modele.copie, annuler: modele.annuler)
+                if estCopie, let c = modele.carteEcrite {
+                    Spacer()
+                    Button("Éjecter \(c.nom)", systemImage: "eject") { modele.ejecter(c) }
+                }
+            }
+        }
     }
 }
 
@@ -310,7 +391,7 @@ public struct VueReglages: View {
         }
         .padding(20)
         .frame(width: 520)
-        .disabled(modele.enConversion)
+        .disabled(modele.occupe)
         .fileImporter(isPresented: $choix, allowedContentTypes: [.folder]) { r in
             if case .success(let u) = r { modele.dossier = u }
         }

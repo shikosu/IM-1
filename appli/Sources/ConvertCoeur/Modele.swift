@@ -94,6 +94,19 @@ public final class Modele {
         didSet { if profil != oldValue { reglageChange() } }
     }
     private(set) var apercu = Apercu()
+    /// Les cartes SD présentes dans le Mac.
+    private(set) var cartes: [Carte] = []
+    private(set) var copie = Transfert.aucun
+    private(set) var cable = Transfert.aucun
+    /// La carte qu'on vient d'écrire, tant qu'elle est là : la seule que l'appli propose d'éjecter.
+    var carteEcrite: Carte? { cartes.first { $0 == derniereCarte } }
+    private var derniereCarte: Carte?
+    /// La carte où le fichier existe déjà : l'appli demande avant de remplacer.
+    var confirmerCopie: Carte?
+    /// Câble : enregistrer aussi le programme sur la carte SD qui est dans l'IM-1.
+    var garderSurSD = false { didSet { if garderSurSD != oldValue { cable = .aucun } } }
+    /// Port série imposé (tests) ; nil : le moteur cherche l'IM-1.
+    var portCable: String?
     /// Instant montré par l'aperçu, en secondes.
     var temps = 0.0 {
         didSet { if temps != oldValue { demanderApercu() } }
@@ -124,19 +137,22 @@ public final class Modele {
     }
 
     public var enConversion: Bool { if case .conversion = etat { true } else { false } }
+    /// Une opération longue est en cours : on ne change plus rien.
+    public var occupe: Bool { enConversion || copie.actif || cable.actif }
     public var peutConvertir: Bool {
-        guard analyse != nil, !nom.isEmpty else { return false }
+        guard analyse != nil, !nom.isEmpty, !occupe else { return false }
         return switch etat { case .pret, .fini: true; default: false }
     }
     var nomComplet: String { nom + "." + (analyse?.genre.ext ?? "") }
 
-    /// Ouvre un fichier (déposé ou choisi). Refusé pendant une conversion.
+    /// Ouvre un fichier (déposé ou choisi). Refusé pendant une conversion ou un transfert.
     public func ouvrir(_ url: URL) {
-        guard !enConversion else { return }
+        guard !occupe else { return }
         travail?.cancel()
         travailApercu?.cancel()
         travailApercu = nil
         (fichier, analyse, profil, erreur, etat, apercu) = (url, nil, nil, nil, .analyse, Apercu())
+        (copie, cable) = (.aucun, .aucun)
         travail = Task {
             do {
                 let r = try await moteur.executer(Ordre(cmd: "analyser", fichier: url.path))
@@ -158,7 +174,7 @@ public final class Modele {
     public func convertir(ecraser: Bool = false) {
         guard peutConvertir, let fichier, analyse != nil else { return }
         let sortie = dossier.appending(path: nomComplet)
-        (erreur, etat) = (nil, .conversion(etape: "Préparation", part: nil))
+        (erreur, etat, copie) = (nil, .conversion(etape: "Préparation", part: nil), .aucun)
         travail = Task {
             do {
                 try FileManager.default.createDirectory(at: dossier, withIntermediateDirectories: true)
@@ -179,12 +195,78 @@ public final class Modele {
     }
 
     public func annuler() {
-        if enConversion { travail?.cancel() }
+        if occupe { travail?.cancel() }
+    }
+
+    // MARK: transferts
+
+    func actualiserCartes() { cartes = Carte.presentes() }
+    func simulerCartes(_ c: [Carte]) { cartes = c }        // tests
+
+    func copier(vers carte: Carte, ecraser: Bool = false) {
+        guard !occupe, case .fini(let r) = etat else { return }
+        (erreur, copie, derniereCarte) = (nil, .enCours("Copie sur \(carte.nom)", nil), carte)
+        travail = Task {
+            do {
+                let ordre = Ordre(cmd: "copier", fichier: r.fichier.path, ecraser: ecraser, dossier: carte.url.path)
+                let rep = try await moteur.executer(ordre) { [self] r in
+                    guard copie.actif, let fait = r.fait else { return }
+                    copie = .enCours(r.etape == "relecture" ? "Vérification de la copie" : "Copie sur \(carte.nom)", Self.part(r, fait))
+                }
+                var t = "Copié sur \(carte.nom)"
+                if let l = rep.lecteur, rep.lecteurEtat == "copie" { t += ", avec \(l)" }
+                if let l = rep.lecteur, rep.lecteurEtat == "different" { t += ". Attention, son \(l) n'est pas celui du projet" }
+                copie = .fait(t)
+            } catch {
+                copie = .aucun
+                switch (error as? ErreurMoteur)?.genre {
+                case .annule: break
+                case .existe: confirmerCopie = carte
+                default: erreur = error.localizedDescription
+                }
+                actualiserCartes()
+            }
+        }
+    }
+
+    func ejecter(_ carte: Carte) {
+        guard !occupe else { return }
+        travail = Task {
+            do {
+                try await FileManager.default.unmountVolume(at: carte.url, options: [.allPartitionsAndEjectDisk, .withoutUI])
+                copie = .fait("Carte éjectée, tu peux la retirer")
+            } catch {
+                erreur = "\(carte.nom) ne peut pas être éjectée : \(error.localizedDescription)"
+            }
+            actualiserCartes()
+        }
+    }
+
+    /// Envoie le programme .asm dans l'IM-1 par le câble, et le lance.
+    func envoyer() {
+        guard !occupe, analyse?.genre == .asm, let fichier, !(garderSurSD && nom.isEmpty) else { return }
+        (erreur, cable) = (nil, .enCours("Recherche de l'IM-1", nil))
+        travail = Task {
+            do {
+                let ordre = Ordre(cmd: "envoyer", fichier: fichier.path, sd: garderSurSD ? nomComplet : nil, port: portCable)
+                let r = try await moteur.executer(ordre) { [self] r in
+                    guard cable.actif, let fait = r.fait else { return }
+                    let textes = ["envoi": "Envoi", "sd": "Enregistrement sur la carte SD de l'IM-1", "lancement": "Lancement"]
+                    cable = .enCours(textes[r.etape ?? ""] ?? "Recherche de l'IM-1", Self.part(r, fait))
+                }
+                cable = .fait((r.renduMain == true ? "Envoyé, lancé et terminé" : "Envoyé et lancé")
+                    + (r.commande.map { ". La prochaine fois : \($0)" } ?? ""))
+            } catch {
+                cable = .aucun
+                if (error as? ErreurMoteur)?.genre != .annule { erreur = error.localizedDescription }
+            }
+        }
     }
 
     /// Le résultat affiché ne correspond plus aux réglages : on revient à « prêt ».
     private func resultatPerime() {
-        if case .fini = etat { etat = .pret }
+        if case .fini = etat { (etat, copie) = (.pret, .aucun) }
+        if case .fait = cable { cable = .aucun }
     }
 
     private func reglageChange() {

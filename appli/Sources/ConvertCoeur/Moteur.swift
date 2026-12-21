@@ -24,6 +24,7 @@ struct Ordre: Encodable, Sendable {
     var ecraser: Bool?
     var options: [String: Valeur]?
     var temps: Double?
+    var dossier, sd, port: String?
     var cible: Int?
 }
 
@@ -38,6 +39,7 @@ struct Reponse: Decodable, Sendable {
     var duree, fps, temps: Double?
     var son: Bool?
     var sortie, commande: String?, octets, mots: Int?       // conversion
+    var lecteur, lecteurEtat: String?, renduMain: Bool?     // copie sur la carte, envoi par le câble
     var png: Data?, image, adresse: Int?                    // aperçu (le JSON donne le PNG en base64, le décodeur le lit tel quel)
 }
 
@@ -79,6 +81,12 @@ final class Moteur {
             return texte.split(separator: "\n").last.map(String.init)
         }
     }
+
+    private static let decodeur = {
+        let d = JSONDecoder()
+        d.keyDecodingStrategy = .convertFromSnakeCase
+        return d
+    }()
 
     private let python: URL, script: URL
     private var processus: Process?
@@ -172,7 +180,7 @@ final class Moteur {
     }
 
     private func recevoir(_ ligne: Data, _ g: Int) {
-        guard g == generation, let r = try? JSONDecoder().decode(Reponse.self, from: ligne) else { return }
+        guard g == generation, let r = try? Self.decodeur.decode(Reponse.self, from: ligne) else { return }
         if r.type == "pret" { pret = true }
         guard let id = r.id, let a = attentes[id] else { return }
         switch r.type {

@@ -7,12 +7,13 @@
   - annulation, aperçus en rafale, erreurs, appli fermée en pleine conversion : une seule réponse finale par ordre, rien ne traîne.
 Usage : python3 outils/test_im1convert.py      (dernière ligne : « echecs : 0 »)
 """
-import base64, io, json, os, queue, subprocess, sys, tempfile, threading, time
+import base64, io, json, os, pty, queue, subprocess, sys, tempfile, threading, time
 ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ICI)
 import numpy as np
 from PIL import Image
-import mkgfximg, mkgif, mkimv, mkimx
+import im1send, mkgfximg, mkgif, mkimv, mkimx
+from test_im1send import FakeMonitor
 
 CUBE = os.path.join(os.path.dirname(ICI), 'exemples', 'cube.asm')
 FINALES = ('fini', 'erreur', 'annule')
@@ -64,6 +65,32 @@ class Appli:
 
     def de(self, id_, type_):
         return [r for r in self.tout if r.get('id') == id_ and r['type'] == type_]
+
+
+class FauxIM1(FakeMonitor):
+    """Le faux moniteur de test_im1send.py, plus l'utilitaire d'écriture SD et un programme qui ne rend pas la main."""
+    sd = 'SD : CUBE.IMX ecrit (2522 octets)'
+    boucle = False
+
+    def on_line(self, line):
+        s = line.strip().upper()
+        if self.mode != 'e' and s == 'G %04X' % im1send.HELPER_ADDR:
+            self.ran.append(im1send.HELPER_ADDR)
+            self.out(self.sd.encode() + b'\r\n> ')
+        elif self.mode != 'e' and s.startswith('G ') and self.boucle:
+            self.ran.append(int(s[2:], 16))
+        else:
+            super().on_line(line)
+
+
+def faux_im1(**k):
+    """-> (chemin du port, faux IM-1). Aucun test ne touche aux vrais ports : « port » est toujours donné."""
+    maitre, esclave = pty.openpty()
+    m = FauxIM1(maitre, out_delay=0.00002)
+    for n, v in k.items():
+        setattr(m, n, v)
+    m.start()
+    return os.ttyname(esclave), m
 
 
 def image(r):
@@ -228,6 +255,58 @@ with tempfile.TemporaryDirectory() as tmp:
         ok(a.recevoir(lambda r: r['type'] == 'erreur')['code'] == 'demande', f'ligne refusée : {l}')
     ok(a.faire('analyser', fichier=film)['type'] == 'fini', 'toujours vivant après les erreurs')
     ok(not [r for r in a.tout if r.get('code') == 'interne'] and not restes(), 'aucune erreur interne, aucun fichier temporaire')
+
+    # --- copie sur la carte SD (un dossier joue la carte)
+    carte = S('carte')
+    os.mkdir(carte)
+    i = a.envoyer('copier', fichier=S('A.IMV'), dossier=carte)
+    r = a.finale(i)
+    ok(r['type'] == 'fini' and octets(S('carte/A.IMV')) == octets(S('A.IMV')) and r['lecteur_etat'] == 'copie'
+       and sorted(os.listdir(carte)) == ['A.IMV', 'PLAY.IMX'], 'copie sur la carte, avec le lecteur manquant', os.listdir(carte))
+    ok({x['etape'] for x in a.de(i, 'progres')} == {'copie', 'relecture'}, 'copie puis relecture')
+    ok(a.faire('copier', fichier=S('A.IMV'), dossier=carte).get('code') == 'existe', 'déjà sur la carte : demande confirmation')
+    open(S('carte/PLAY.IMX'), 'wb').write(b'ancien')
+    r = a.faire('copier', fichier=S('A.IMV'), dossier=carte, ecraser=True)
+    ok(r['lecteur_etat'] == 'different' and octets(S('carte/PLAY.IMX')) == b'ancien', 'lecteur différent : signalé, pas remplacé')
+    r = a.faire('copier', fichier=S('CUBE.IMX'), dossier=carte)
+    ok(r['type'] == 'fini' and r['lecteur'] is None, 'programme : pas de lecteur')
+    ok(a.faire('copier', fichier=S('A.IMV'), dossier=S('partie')).get('code') == 'fichier', 'carte retirée')
+    os.chmod(carte, 0o500)
+    r = a.faire('copier', fichier=S('A.IMA'), dossier=carte)
+    ok(r.get('code') == 'fichier', 'carte où on ne peut pas écrire', r.get('message'))
+    os.chmod(carte, 0o700)
+    ok(sorted(os.listdir(carte)) == ['A.IMV', 'CUBE.IMX', 'PLAY.IMX'], 'aucun fichier provisoire sur la carte')
+
+    # --- câble (faux moniteur)
+    adresse, mots = im1send.load_program(CUBE)
+    port, im1 = faux_im1()
+    i = a.envoyer('envoyer', fichier=CUBE, port=port)
+    r = a.finale(i)
+    ok(r['type'] == 'fini' and r['rendu_main'] and im1.ran == [adresse] and im1.dropped == 0
+       and all(im1.ram.get(adresse + k) == w for k, w in enumerate(mots)), 'câble : programme envoyé et lancé', r)
+    ok({x['etape'] for x in a.de(i, 'progres')} >= {'port', 'envoi', 'lancement'}, "câble : progression")
+    port, im1 = faux_im1(boucle=True)
+    r = a.faire('envoyer', fichier=CUBE, port=port, sd='CUBE.IMX')
+    ok(r['type'] == 'fini' and not r['rendu_main'] and im1.ran == [im1send.HELPER_ADDR, adresse] and r['commande'] == 'run cube.imx',
+       'câble : enregistré sur la SD, puis lancé (programme en boucle)')
+    port, im1 = faux_im1(sd='SD ERREUR 1001')
+    r = a.faire('envoyer', fichier=CUBE, port=port, sd='CUBE.IMX')
+    ok(r.get('code') == 'cable' and 'FAT32' in r['message'] and im1.ran == [im1send.HELPER_ADDR], "câble : erreur SD de l'IM-1", r.get('message'))
+    port, im1 = faux_im1(out_delay=0.0005)
+    i = a.envoyer('envoyer', fichier=CUBE, port=port)
+    a.recevoir(lambda r: r.get('id') == i and r.get('etape') == 'envoi' and r['fait'] > 10)
+    a.faire('annuler', cible=i)
+    ok(a.finale(i)['type'] == 'annule', 'câble : annulation')
+    time.sleep(0.3)
+    ok(im1.mode == 'cmd' and not im1.ran, "câble : après l'annulation, le moniteur est revenu à son invite")
+    maitre, muet = pty.openpty()
+    r = a.faire('envoyer', fichier=CUBE, port=os.ttyname(muet))
+    ok(r.get('code') == 'cable' and 'S1' in r['message'], 'câble : IM-1 muet', r.get('message'))
+    r = a.faire('envoyer', fichier=CUBE, port='/dev/cu.absent')
+    ok(r.get('code') == 'cable', 'câble : port absent', r.get('message'))
+    ok(a.faire('envoyer', fichier=S('faux.asm'), port='/dev/null').get('code') == 'conversion', "câble : erreur d'assemblage")
+    ok(a.faire('envoyer', fichier=gif, port='/dev/null').get('code') == 'demande', 'câble : seulement un .asm')
+    ok(not [r for r in a.tout if r.get('code') == 'interne'], 'transferts : aucune erreur interne')
 
     # --- appli fermée en pleine conversion
     i = a.envoyer('convertir', fichier=long, sortie=S('Z.IMV'))

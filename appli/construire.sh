@@ -28,6 +28,7 @@ ajoute CFBundleIconFile Icone
 ajoute CFBundleDevelopmentRegion fr
 ajoute LSMinimumSystemVersion 14.0
 ajoute NSDocumentsFolderUsageDescription "IM-1 Convert utilise les outils du dossier IM-1 et y enregistre les fichiers convertis."
+ajoute NSRemovableVolumesUsageDescription "IM-1 Convert copie les fichiers convertis sur la carte SD de l'IM-1."
 ajoute IM1Dossier "$PROJET"
 # « Ouvrir avec » et dépôt sur l'icône du Dock, sans jamais devenir l'appli par défaut de ces fichiers
 plutil -insert CFBundleDocumentTypes -json '[{"CFBundleTypeName": "Fichier à convertir", "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate",
