@@ -293,181 +293,179 @@
 .equ M_pn_bad, 0x078D
 .equ M_pn_ret, 0x0790
 .equ M_pn_up, 0x0797
-.equ M_pu_r, 0x079E
-.equ M_fs_find, 0x079F
-.equ M_ff_lp, 0x07A2
-.equ M_ff_nf, 0x07A9
-.equ M_ff_ent, 0x07AC
-.equ M_ff_cmp, 0x07B3
-.equ M_ff_ret, 0x07D6
-.equ M_fs_slot, 0x07D9
-.equ M_fl_lp, 0x07DC
-.equ M_fl_ent, 0x07E6
-.equ M_fl_ok, 0x07EB
-.equ M_fl_ret, 0x07EC
-.equ M_put_out, 0x07EF
-.equ M_po_n, 0x0803
-.equ M_po_w, 0x080D
-.equ M_po_big, 0x081B
-.equ M_emit, 0x081E
-.equ M_em_od, 0x0837
-.equ M_em_chr, 0x0840
-.equ M_em_con, 0x0845
-.equ M_em_pc, 0x084C
-.equ M_em_skip, 0x0850
-.equ M_em_ret, 0x0851
-.equ M_fs_rd, 0x0854
-.equ M_rd_cl, 0x087E
-.equ M_rd_sec, 0x0881
-.equ M_rd_full, 0x089F
-.equ M_rd_n, 0x08A0
-.equ M_rd_by, 0x08A5
-.equ M_rd_lo, 0x08B2
-.equ M_rd_sd, 0x08B9
-.equ M_rd_nx, 0x08C7
-.equ M_rd_corr, 0x08D3
-.equ M_rd_done, 0x08D6
-.equ M_rd_ret, 0x08E8
-.equ M_alloc_one, 0x08EF
-.equ M_ao_lp, 0x08F9
-.equ M_ao_ok, 0x0912
-.equ M_ao_got, 0x0920
-.equ M_ao_full, 0x0935
-.equ M_ao_ret, 0x0937
-.equ M_chain_free, 0x093A
-.equ M_cf_lp, 0x093C
-.equ M_cf_go, 0x0945
-.equ M_cf_ok, 0x0962
-.equ M_cf_ret, 0x0963
-.equ M_fill_sec, 0x0966
-.equ M_fl_f, 0x0976
-.equ M_fl_n, 0x0977
-.equ M_fl_w, 0x097C
-.equ M_fl_c, 0x097F
-.equ M_fl_c1, 0x098D
-.equ M_fl_st, 0x0990
-.equ M_fl_z, 0x0995
-.equ M_fl_nx, 0x0999
-.equ M_fsi_inv, 0x09A6
-.equ M_fi_mk, 0x09D5
-.equ M_fi_ok, 0x09D9
-.equ M_fi_ret, 0x09DA
-.equ M_fs_wr, 0x09DD
-.equ M_fw_ex, 0x09FC
-.equ M_fw_e2, 0x0A05
-.equ M_fw_go, 0x0A0D
-.equ M_fw_cl, 0x0A25
-.equ M_fw_lk, 0x0A3A
-.equ M_fw_fl, 0x0A51
-.equ M_fw_sc, 0x0A59
-.equ M_fw_ent, 0x0A7C
-.equ M_we_nm, 0x0A92
-.equ M_we_z, 0x0AA5
-.equ M_we_zl, 0x0AA6
-.equ M_we_up, 0x0AAC
-.equ M_fw_fail, 0x0AD2
-.equ M_fw_ret, 0x0ADC
-.equ M_fs_del, 0x0AE3
-.equ M_fd_ok, 0x0AF7
-.equ M_fd_ret, 0x0B1E
-.equ M_div10, 0x0B21
-.equ M_dv_lp, 0x0B2B
-.equ M_dv_n, 0x0B39
-.equ M_pd32, 0x0B45
-.equ M_pd_lp, 0x0B4E
-.equ M_pd_pr, 0x0B58
-.equ M_fs_rep, 0x0B64
-.equ M_fr_e, 0x0B6A
-.equ M_fr_fs, 0x0B70
-.equ M_fr_unk, 0x0B7B
-.equ M_cmd_fs, 0x0B7D
-.equ M_cmd_ls, 0x0B82
-.equ M_ls_lp, 0x0B86
-.equ M_ls_ent, 0x0B8E
-.equ M_ls_k, 0x0B92
-.equ M_ls_ok, 0x0B96
-.equ M_ls_nm, 0x0B98
-.equ M_ls_nx, 0x0B9F
-.equ M_ls_e, 0x0BAC
-.equ M_ls_pad, 0x0BB7
-.equ M_ls_dir, 0x0BD0
-.equ M_ls_cr, 0x0BD3
-.equ M_nm_find, 0x0BD6
-.equ M_nf_ret, 0x0BE1
-.equ M_cmd_cat, 0x0BE4
-.equ M_ct_f, 0x0BF0
-.equ M_ct_e, 0x0C04
-.equ M_fs_rl, 0x0C05
-.equ M_ld_err, 0x0C06
-.equ M_cmd_rm, 0x0C0A
-.equ M_cmd_run, 0x0C10
-.equ M_fs_api, 0x0C2E
-.equ M_ap_1, 0x0C34
-.equ M_ap_2, 0x0C39
-.equ M_ap_3, 0x0C46
-.equ M_ap_4, 0x0C5F
-.equ M_ap_5, 0x0C6D
-.equ M_ap_bad, 0x0C71
-.equ M_ap_ret, 0x0C74
-.equ M_msg_dir, 0x0C77
-.equ M_fs_m1, 0x0C7A
-.equ M_fs_m2, 0x0C81
-.equ M_fs_m3, 0x0C88
-.equ M_fs_m4, 0x0C91
-.equ M_fs_m5, 0x0C9A
-.equ M_fs_m6, 0x0CA1
-.equ M_fs_m7, 0x0CA7
-.equ M_fs_m8, 0x0CAF
-.equ M_fs_msgs, 0x0CB4
-.equ M_wc_try, 0x0CBC
-.equ M_wt_ent, 0x0CC2
-.equ M_wt_cmp, 0x0CC6
-.equ M_wt_u, 0x0CCE
-.equ M_wt_term, 0x0CD6
-.equ M_wt_skip, 0x0CDB
-.equ M_wt_hit, 0x0CE1
-.equ M_wt_none, 0x0CE4
-.equ M_wc_tab, 0x0CE9
-.equ M_fp_putc, 0x0D0D
-.equ M_fp_puts, 0x0D0F
-.equ M_fp_getc, 0x0D11
-.equ M_fp_putsp, 0x0D13
-.equ M_fp_main, 0x0D16
-.equ M_fp_parse, 0x0D19
-.equ M_rl_main, 0x0D1C
-.equ M_rl_lp, 0x0D27
-.equ M_rl_dp, 0x0D28
-.equ M_rl_i1, 0x0D4F
-.equ M_rl_i2, 0x0D58
-.equ M_rl_bs, 0x0D64
-.equ M_rl_dl, 0x0D68
-.equ M_rl_del, 0x0D6A
-.equ M_rl_d1, 0x0D6C
-.equ M_rl_d2, 0x0D75
-.equ M_rl_lf, 0x0D78
-.equ M_rl_rt, 0x0D7A
-.equ M_rl_hm, 0x0D7C
-.equ M_rl_nd, 0x0D80
-.equ M_rl_up, 0x0D82
-.equ M_rl_dn, 0x0D83
-.equ M_rl_esc, 0x0D84
-.equ M_rl_end, 0x0D85
-.equ M_rl_l1, 0x0D86
-.equ M_rl_r1, 0x0D8B
-.equ M_rl_ed, 0x0D93
-.equ M_rl_ed1, 0x0D95
-.equ M_rl_ed2, 0x0D99
-.equ M_rl_ret, 0x0D9B
-.equ M_rl_tl, 0x0D9C
-.equ M_rl_t1, 0x0DA2
-.equ M_rl_t2, 0x0DAB
-.equ M_rl_t3, 0x0DB2
-.equ M_rl_t4, 0x0DB9
-.equ M_msg_banner, 0x0DBE
-.equ M_msg_prompt, 0x0DCB
-.equ M_msg_colon, 0x0DCE
-.equ M_msg_err, 0x0DD1
-.equ M_msg_help, 0x0DD4
+.equ M_fs_find, 0x079A
+.equ M_ff_lp, 0x079D
+.equ M_ff_nf, 0x07A4
+.equ M_ff_ent, 0x07A7
+.equ M_ff_cmp, 0x07AE
+.equ M_ff_ret, 0x07D1
+.equ M_fs_slot, 0x07D4
+.equ M_fl_lp, 0x07D7
+.equ M_fl_ent, 0x07E1
+.equ M_fl_ok, 0x07E6
+.equ M_fl_ret, 0x07E7
+.equ M_put_out, 0x07EA
+.equ M_po_n, 0x07FE
+.equ M_po_w, 0x0808
+.equ M_po_big, 0x0816
+.equ M_emit, 0x0819
+.equ M_em_od, 0x0832
+.equ M_em_chr, 0x083B
+.equ M_em_con, 0x0840
+.equ M_em_pc, 0x0847
+.equ M_em_skip, 0x084B
+.equ M_em_ret, 0x084C
+.equ M_fs_rd, 0x084F
+.equ M_rd_cl, 0x0879
+.equ M_rd_sec, 0x087C
+.equ M_rd_full, 0x089A
+.equ M_rd_n, 0x089B
+.equ M_rd_by, 0x08A0
+.equ M_rd_lo, 0x08AD
+.equ M_rd_sd, 0x08B4
+.equ M_rd_nx, 0x08C2
+.equ M_rd_corr, 0x08CE
+.equ M_rd_done, 0x08D1
+.equ M_rd_ret, 0x08E3
+.equ M_alloc_one, 0x08EA
+.equ M_ao_lp, 0x08F4
+.equ M_ao_ok, 0x090D
+.equ M_ao_got, 0x091B
+.equ M_ao_full, 0x0930
+.equ M_ao_ret, 0x0932
+.equ M_chain_free, 0x0935
+.equ M_cf_lp, 0x0937
+.equ M_cf_go, 0x0940
+.equ M_cf_ok, 0x095D
+.equ M_cf_ret, 0x095E
+.equ M_fill_sec, 0x0961
+.equ M_fl_f, 0x0971
+.equ M_fl_n, 0x0972
+.equ M_fl_w, 0x0977
+.equ M_fl_c, 0x097A
+.equ M_fl_c1, 0x0988
+.equ M_fl_st, 0x098B
+.equ M_fl_z, 0x0990
+.equ M_fl_nx, 0x0994
+.equ M_fsi_inv, 0x09A1
+.equ M_fi_mk, 0x09D0
+.equ M_fi_ok, 0x09D4
+.equ M_fi_ret, 0x09D5
+.equ M_fs_wr, 0x09D8
+.equ M_fw_ex, 0x09F7
+.equ M_fw_e2, 0x0A00
+.equ M_fw_go, 0x0A08
+.equ M_fw_cl, 0x0A20
+.equ M_fw_lk, 0x0A35
+.equ M_fw_fl, 0x0A4C
+.equ M_fw_sc, 0x0A54
+.equ M_fw_ent, 0x0A77
+.equ M_we_nm, 0x0A8D
+.equ M_we_z, 0x0AA0
+.equ M_we_zl, 0x0AA1
+.equ M_we_up, 0x0AA7
+.equ M_fw_fail, 0x0ACD
+.equ M_fw_ret, 0x0AD7
+.equ M_fs_del, 0x0ADE
+.equ M_fd_ok, 0x0AF2
+.equ M_fd_ret, 0x0B19
+.equ M_div10, 0x0B1C
+.equ M_dv_lp, 0x0B26
+.equ M_dv_n, 0x0B34
+.equ M_pd32, 0x0B40
+.equ M_pd_lp, 0x0B49
+.equ M_pd_pr, 0x0B53
+.equ M_fs_rep, 0x0B5F
+.equ M_fr_e, 0x0B65
+.equ M_fr_fs, 0x0B6B
+.equ M_fr_unk, 0x0B76
+.equ M_cmd_fs, 0x0B78
+.equ M_cmd_ls, 0x0B7D
+.equ M_ls_lp, 0x0B81
+.equ M_ls_ent, 0x0B89
+.equ M_ls_k, 0x0B8D
+.equ M_ls_ok, 0x0B91
+.equ M_ls_nm, 0x0B93
+.equ M_ls_nx, 0x0B9A
+.equ M_ls_e, 0x0BA7
+.equ M_ls_pad, 0x0BB2
+.equ M_ls_dir, 0x0BCB
+.equ M_ls_cr, 0x0BCE
+.equ M_nm_find, 0x0BD1
+.equ M_nf_ret, 0x0BDC
+.equ M_cmd_cat, 0x0BDF
+.equ M_ct_f, 0x0BEB
+.equ M_ct_e, 0x0BFF
+.equ M_fs_rl, 0x0C00
+.equ M_ld_err, 0x0C01
+.equ M_cmd_rm, 0x0C05
+.equ M_cmd_run, 0x0C0B
+.equ M_fs_api, 0x0C29
+.equ M_ap_1, 0x0C2F
+.equ M_ap_2, 0x0C34
+.equ M_ap_3, 0x0C41
+.equ M_ap_4, 0x0C5A
+.equ M_ap_5, 0x0C68
+.equ M_ap_bad, 0x0C6C
+.equ M_ap_ret, 0x0C6F
+.equ M_msg_dir, 0x0C72
+.equ M_fs_m1, 0x0C75
+.equ M_fs_m2, 0x0C7C
+.equ M_fs_m3, 0x0C83
+.equ M_fs_m4, 0x0C8C
+.equ M_fs_m5, 0x0C95
+.equ M_fs_m6, 0x0C9C
+.equ M_fs_m7, 0x0CA2
+.equ M_fs_m8, 0x0CAA
+.equ M_fs_msgs, 0x0CAF
+.equ M_wc_try, 0x0CB7
+.equ M_wt_ent, 0x0CBD
+.equ M_wt_cmp, 0x0CC1
+.equ M_wt_u, 0x0CC9
+.equ M_wt_term, 0x0CD1
+.equ M_wt_skip, 0x0CD6
+.equ M_wt_hit, 0x0CDC
+.equ M_wt_none, 0x0CDF
+.equ M_fp_putc, 0x0CE4
+.equ M_fp_puts, 0x0CE6
+.equ M_fp_getc, 0x0CE8
+.equ M_fp_putsp, 0x0CEA
+.equ M_fp_main, 0x0CED
+.equ M_fp_parse, 0x0CF0
+.equ M_rl_main, 0x0CF3
+.equ M_rl_lp, 0x0CFE
+.equ M_rl_dp, 0x0CFF
+.equ M_rl_i1, 0x0D26
+.equ M_rl_i2, 0x0D2F
+.equ M_rl_bs, 0x0D3B
+.equ M_rl_dl, 0x0D3F
+.equ M_rl_del, 0x0D41
+.equ M_rl_d1, 0x0D43
+.equ M_rl_d2, 0x0D4C
+.equ M_rl_lf, 0x0D4F
+.equ M_rl_rt, 0x0D51
+.equ M_rl_hm, 0x0D53
+.equ M_rl_nd, 0x0D57
+.equ M_rl_up, 0x0D59
+.equ M_rl_dn, 0x0D5A
+.equ M_rl_esc, 0x0D5B
+.equ M_rl_end, 0x0D5C
+.equ M_rl_l1, 0x0D5D
+.equ M_rl_r1, 0x0D62
+.equ M_rl_ed, 0x0D6A
+.equ M_rl_ed1, 0x0D6C
+.equ M_rl_ed2, 0x0D70
+.equ M_rl_ret, 0x0D72
+.equ M_rl_tl, 0x0D73
+.equ M_rl_t1, 0x0D79
+.equ M_rl_t2, 0x0D82
+.equ M_rl_t3, 0x0D89
+.equ M_rl_t4, 0x0D90
+.equ M_msg_banner, 0x0D95
+.equ M_msg_prompt, 0x0DA2
+.equ M_msg_colon, 0x0DA5
+.equ M_msg_err, 0x0DA8
+.equ M_msg_help, 0x0DAB
 .equ M_TAB_N, 0x0E9A
 .equ M_TAB_S, 0x0ECD
 .equ M_rp_lp, 0x0F60
@@ -503,6 +501,9 @@
 ;    0x9001  commande BK [a] [b]  : affiche ou change BANK0 / BANK1
 ;    0x9002  commande MT [n] [s]  : test de la SDRAM (n banques, pause de s secondes)
 ;    0x9003  commande GIF nom.ima : lecteur de GIF animé (rapport 14), texte généré par outils/gif_ext.py
+;    0x9004  caractère d'un nom 8.3 : majuscule et refus des caractères interdits en FAT (appelé par fs_pname du moniteur)
+;    0x9005  table des mots-commandes du moniteur (FS, LS, CAT, …, CP), lue par wc_try
+;    ls /usb et cp /usb/… /sd/… (ou /sd/… /usb/…) : lancent USB.IMX, qui lit la ligne tapée (rapport 15 §21)
 ;
 ;  Conventions (comme le moniteur) : arguments R1-R4, résultat R1, R6 = pile, R7 = retour.
 ;  Les routines du moniteur détruisent R1-R3 et gardent R4-R5. Les macros LDV, STV, CP32, ADDK... sont celles d'asmpp.py.
@@ -563,6 +564,54 @@
         J    x_bk               ; 0x9001
         J    x_mt               ; 0x9002
         JAL  x_gif              ; 0x9003 (JAL : x_gif est à la fin de la ROM, trop loin pour un J ; R7 écrasé sans importance)
+        J    x_pnup             ; 0x9004 EXT_PNUP (R7 = retour dans fs_pname : surtout pas de JAL)
+
+; ---- 0x9005 EXT_TAB : mots-commandes du moniteur : nom (0 final) puis adresse du gestionnaire ; 0 = fin (voir wc_try) ----
+; Un gestionnaire reçoit R4 = reste de la ligne (sur l'espace ou le 0 qui suit le mot) et finit par un saut à main.
+x_tab:  .string "FS"
+        .word M_cmd_fs
+        .string "LS"
+        .word x_ls
+        .string "CAT"
+        .word M_cmd_cat
+        .string "RM"
+        .word M_cmd_rm
+        .string "RUN"
+        .word M_cmd_run
+        .string "CP"
+        .word x_usb
+        .string "BK"
+        .word x_bk
+        .string "MT"
+        .word x_mt
+        .string "GIF"
+        .word x_gif
+        .word 0
+
+; ---- x_pnup : R1 = caractère d'un nom tapé → R1 = majuscule. Interdit en FAT (< 0x20 ou " * + , / : ; < = > ? [ \ ] |) : saute
+;      à pn_bad dans fs_pname (nom invalide). Garde R4 et R5 ; détruit R2, R3. ----
+x_pnup: LLI  R2, 0x61
+        CMP  R1, R2
+        BLTU x_pn_u
+        LLI  R2, 0x7B
+        CMP  R1, R2
+        BGEU x_pn_u
+        ADDI R1, R1, -32
+x_pn_u: LLI  R2, 0x20
+        CMP  R1, R2
+        BLTU x_pn_b
+        LI   R2, x_pn_t
+x_pn_l: LW   R3, 0(R2)
+        TST  R3
+        BEQ  x_pn_r
+        CMP  R1, R3
+        BEQ  x_pn_b
+        ADDI R2, R2, 1
+        J    x_pn_l
+x_pn_r: RET
+x_pn_b: LI   R3, M_pn_bad
+        JALR R0, R3, 0
+x_pn_t: .word 0x22, 0x2A, 0x2B, 0x2C, 0x2F, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x5B, 0x5C, 0x5D, 0x7C, 0
 
 ; =============================================================================
 ;  GIF nom.ima : équivaut à « run gif.imx nom.ima » (le texte de x_gif est ajouté par outils/mk_monitor_ext.py).
@@ -1504,6 +1553,66 @@ x_wcl_st:
         POP  R4
         POP  R7
         RET
+
+; =============================================================================
+;  Clé USB au prompt (rapport 15 §21) : « ls /usb », « cp /usb/A [/sd/B] », « cp /sd/A [/usb/B] ».
+;  Le code (4 900 mots) ne tient pas en ROM : on lance USB.IMX, qui relit la ligne tapée dans BUF, fait la commande et revient.
+; =============================================================================
+; ---- LS [/usb] : la clé si l'argument est /usb ou /usb/…, sinon la carte SD comme avant ----
+x_ls:   MOV  R2, R4
+x_ls_s: LW   R1, 0(R2)
+        LLI  R3, 0x20
+        CMP  R1, R3
+        BNE  x_ls_c
+        ADDI R2, R2, 1
+        J    x_ls_s
+x_ls_c: LI   R3, x_ls_t         ; compare à « /usb » (majuscules et minuscules : OU 0x20)
+x_ls_l: LW   R5, 0(R3)
+        TST  R5
+        BEQ  x_ls_e
+        LW   R1, 0(R2)
+        ADDI R2, R2, 1
+        ADDI R3, R3, 1
+        PUSH R3
+        LLI  R3, 0x20
+        OR   R1, R1, R3
+        POP  R3
+        CMP  R1, R5
+        BEQ  x_ls_l
+x_ls_d: LI   R3, M_cmd_ls       ; autre chose : la carte SD
+        JALR R0, R3, 0
+x_ls_e: LW   R1, 0(R2)          ; après « /usb » : fin, espace ou « / »
+        TST  R1
+        BEQ  x_usb
+        LLI  R3, 0x20
+        CMP  R1, R3
+        BEQ  x_usb
+        LLI  R3, 0x2F
+        CMP  R1, R3
+        BNE  x_ls_d
+
+; ---- CP … et LS /usb : lance USB.IMX (message clair s'il manque ; les autres erreurs sont dites par cmd_run) ----
+x_usb:  LI   R1, x_usb_n
+        CALL rl_fs_pname
+        CALL rl_fs_ens
+        TST  R1
+        BNE  x_us_g
+        CALL rl_fs_find
+        LI   R2, E_NOTF
+        CMP  R1, R2
+        BNE  x_us_g
+        LI   R1, x_usb_m
+        CALL x_puts
+        J    x_us_m
+x_us_g: LI   R4, x_usb_n
+        LI   R3, M_cmd_run
+        JALR R0, R3, 0
+x_us_m: LI   R3, M_main
+        JALR R0, R3, 0
+x_ls_t:  .string "/usb"
+x_usb_n: .string " usb.imx"
+x_usb_m: .string "il faut USB.IMX sur la carte SD\r"
+
 x_gif:  LI   R4, x_gif_n
         LI   R3, M_cmd_run
         JALR R0, R3, 0
@@ -1521,6 +1630,8 @@ rl_fat_set: LI   R3, M_fat_set
 rl_fs_ens: LI   R3, M_fs_ens
         JALR R0, R3, 0
 rl_fs_find: LI   R3, M_fs_find
+        JALR R0, R3, 0
+rl_fs_pname: LI   R3, M_fs_pname
         JALR R0, R3, 0
 rl_fs_slot: LI   R3, M_fs_slot
         JALR R0, R3, 0

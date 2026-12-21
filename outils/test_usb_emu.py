@@ -7,7 +7,7 @@ retour au moniteur. Etape 8 (rapport 15 §20) : `cp /sd/NOM /usb/NOM` (ecriture 
 fichier existant refuse, dossier racine plein, cle pleine, cle protegee / en erreur / retiree, fsck.fat + mcopy de la cle, SD intacte.
 Etape 8, injection d'erreurs (ecrire_inj) : on balaie la n-ieme ecriture sur la cle, pour tous les n d'une copie de 3 clusters, avec une erreur
 « ecriture refusee » ou « ecriture faite mais erreur rendue », une fois ou en permanence, et on juge l'etat de la cle apres coup.
-Usage : python3 outils/test_usb_emu.py [ls] [cp] [tailles] [erreurs] [ecrire] [ecrire_err] [ecrire_inj] [ecrire_plus]   (tout par defaut)"""
+Usage : python3 outils/test_usb_emu.py [ls] [cp] [tailles] [erreurs] [ecrire] [ecrire_err] [ecrire_inj] [ecrire_plus] [natif]   (tout par defaut)"""
 import os, sys, random, struct, subprocess
 sys.path.insert(0, os.path.dirname(__file__))
 from fs_test_util import make_image, load_card, dump_card, new_session, fsck
@@ -894,10 +894,81 @@ def t_ecrire_plus():
         cmd(sess, 'q')
 
 
+def imx():
+    """USB.IMX fabrique a partir de exemples/usb.asm (et non lu sur le disque : le fichier livre est compare a part)"""
+    import mkimx
+    return mkimx.build(os.path.join(ROOT, 'exemples', 'usb.asm'))[0]
+
+
+def t_natif():
+    """rapport 15 §21 : « ls /usb » et « cp ... » tapes au prompt du MONITEUR (vraies ROM) ; USB.IMX est charge depuis la SD a chaque commande"""
+    print('== commandes au prompt du moniteur')
+    data = {'A.BIN': pseudo(5000, 41), 'B.TXT': b'hello'}
+    sdf = {'S.BIN': pseudo(9001, 42), 'SDFILE.TXT': b'abc'}
+    img, _ = make_key('nat', data, spc=8, subdirs=('SUB',))
+    prog = imx()
+    check('exemples/USB.IMX a jour (= usb.asm assemble)', open(os.path.join(ROOT, 'exemples', 'USB.IMX'), 'rb').read() == prog)
+    sess, card, total = fresh('nat', img, sd_files={**sdf, 'USB.IMX': prog})
+
+    def one(text, efface=True):
+        if efface:                                     # rien d'une commande precedente ne doit servir : la RAM des programmes est salie
+            for a in range(0x1000, 0x7A00):
+                sess.cpu.mem[a] = 0xDEAD
+        out = cmd(sess, text)
+        check(f'« {text} » rend la main au moniteur', out.rstrip().endswith('>') and 'usb>' not in out and 'USB : cle' not in out, out[-200:])
+        return out
+
+    for c in ('ls /usb', 'LS /USB', 'ls /usb/', '  ls   /usb  '):
+        out = one(c)
+        check(f'« {c} » : la cle', all(x in out for x in ('A.BIN', '5000', 'B.TXT', 'SUB', '<DIR>')) and 'SDFILE' not in out, out)
+    for c in ('ls', 'ls /sd', 'ls /us', 'ls /usbx', 'LS '):
+        out = one(c)
+        check(f'« {c} » : la carte SD, comme avant', 'SDFILE.TXT' in out and 'B.TXT' not in out, out)
+    for c in ('ls /usb/SUB', 'ls /usb x'):
+        out = one(c)
+        check(f'« {c} » : refuse', 'syntaxe' in out and 'A.BIN' not in out, out)
+    check('cp /usb/A.BIN /sd/A2.BIN', 'OK : 5000 octets copies et verifies' in one('cp /usb/A.BIN /sd/A2.BIN'))
+    check('cp /usb/b.txt (meme nom)', 'OK : 5 octets' in one('CP /usb/b.txt'))
+    check('cp /sd/S.BIN /usb/S2.BIN', 'OK : 9001 octets copies et verifies' in one('cp /sd/S.BIN /usb/S2.BIN'))
+    check('deuxieme fois : refuse', 'existe deja' in one('cp /sd/S.BIN /usb/S2.BIN'))
+    check('source absente', 'introuvable' in one('cp /sd/ABSENT.TXT /usb/ABSENT.TXT'))
+    for c in ('cp', 'cp A.BIN B.BIN', 'cp /usb/A.BIN /usb/C.BIN', 'cp /sd/S.BIN /sd/T.BIN'):
+        check(f'« {c} » : syntaxe', 'syntaxe' in one(c))
+    out = one('ls /usb')
+    check('ls /usb montre S2.BIN et pas ABSENT.TXT', 'S2.BIN' in out and 'ABSENT' not in out, out)
+    sess.cpu.key.present = False
+    check('ls /usb sans cle', 'cle : absente ou pas prete' in one('ls /usb'))
+    sess.cpu.key.present = True
+    # l'ancienne facon marche toujours
+    out = cmd(sess, 'run usb.imx')
+    check('run usb.imx : titre et invite usb>', 'USB : cle' in out and out.rstrip().endswith('usb>'), out)
+    check('usb> ls', 'S2.BIN' in cmd(sess, 'ls'))
+    check('usb> ls /usb', 'S2.BIN' in cmd(sess, 'ls /usb'))
+    cmd(sess, 'q')
+    # noms interdits en FAT, refuses par le moniteur (§12 point 20)
+    for c in ('cat A*B.TXT', 'cat A?.TXT', 'rm A/B', 'run X+Y.IMX', 'cat A.T:T', 'cat "A".TXT', 'cat A|B', 'cat [A].TXT', 'cat A,B', 'cat A=B', 'cat A;B', 'cat <A>', 'cat A\\B'):
+        check(f'moniteur : « {c} » : nom invalide', 'nom 8.3 invalide' in one(c))
+    for c in ('cat ABSENT~1.TXT', 'cat a_b-c.t$t', "cat {a}.!@#", 'cat zZ9%&.TXT'):
+        check(f'moniteur : « {c} » : nom permis (introuvable)', 'introuvable' in one(c))
+    check('cat sdfile.txt (minuscules)', 'abc' in one('cat sdfile.txt'))
+    check('aide', all(x in cmd(sess, 'h') for x in ('LS /usb', 'CP /usb/a [/sd/b]', 'CP /sd/a [/usb/b]')))
+    # USB.IMX absent de la SD
+    check('rm usb.imx', 'OK' in one('rm usb.imx'))
+    for c in ('ls /usb', 'cp /usb/A.BIN /sd/Z.BIN'):
+        check(f'« {c} » sans USB.IMX : message clair', 'il faut USB.IMX sur la carte SD' in one(c))
+    check('ls marche encore', 'A2.BIN' in one('ls'))
+    rc, o, path = key_after('nat', sess)
+    check('fsck.fat de la cle', rc == 0, o)
+    check('S2.BIN identique (mtools)', fs_mcat(path, 'S2.BIN') == (0, sdf['S.BIN']))
+    rc, o, fatsd = sd_after('nat', card, total)
+    check('fsck.fat de la SD', rc == 0, o)
+    check('A2.BIN et B.TXT identiques', fatsd.read('A2.BIN') == data['A.BIN'] and fatsd.read('B.TXT') == b'hello')
+
+
 if __name__ == '__main__':
-    todo = sys.argv[1:] or ['ls', 'cp', 'tailles', 'erreurs', 'ecrire', 'ecrire_err', 'ecrire_inj', 'ecrire_dossier', 'ecrire_plus']
+    todo = sys.argv[1:] or ['ls', 'cp', 'tailles', 'erreurs', 'ecrire', 'ecrire_err', 'ecrire_inj', 'ecrire_dossier', 'ecrire_plus', 'natif']
     for t in todo:
         {'ls': t_ls, 'cp': t_cp, 'tailles': t_tailles, 'erreurs': t_erreurs, 'ecrire': t_ecrire, 'ecrire_err': t_ecrire_err,
-         'ecrire_inj': t_ecrire_inj, 'ecrire_dossier': t_ecrire_dossier, 'ecrire_plus': t_ecrire_plus}[t]()
+         'ecrire_inj': t_ecrire_inj, 'ecrire_dossier': t_ecrire_dossier, 'ecrire_plus': t_ecrire_plus, 'natif': t_natif}[t]()
     print('ECHECS :', FAIL)
     sys.exit(1 if FAIL else 0)

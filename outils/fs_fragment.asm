@@ -83,6 +83,8 @@
 .equ EXT_BK,   0x9001         ; commande BK  (saut sans lien, R4 = reste de la ligne, retour par main)
 .equ EXT_MT,   0x9002         ; commande MT
 .equ EXT_GIF,  0x9003         ; commande GIF (lecteur de GIF animé, rapport 14)
+.equ EXT_PNUP, 0x9004         ; fs_pname : majuscule + refus des caractères interdits en FAT (rapport 15 §21)
+.equ EXT_TAB,  0x9005         ; table des mots-commandes (FS, LS, CP…), lue par wc_try
 
 ; =============================================================================
 ;  1. Nombres de 32 bits (2 mots : poids faible, poids fort)
@@ -1768,7 +1770,7 @@ fs_msgs: .word fs_m1, fs_m2, fs_m3, fs_m4, fs_m5, fs_m6, fs_m7, fs_m8
 ; espace ou de la fin), saute au gestionnaire avec R4 = reste de la ligne. Sinon revient (R1, R4 intacts).
 wc_try: PUSH R7
         PUSH R1
-        LI   R5, wc_tab
+        LI   R5, EXT_TAB
 wt_ent: LW   R1, 0(R5)
         TST  R1
         BEQ  wt_none            ; fin de la table
@@ -1810,23 +1812,7 @@ wt_none:
         POP  R7
         RET
 
-wc_tab: .string "FS"
-        .word cmd_fs
-        .string "LS"
-        .word cmd_ls
-        .string "CAT"
-        .word cmd_cat
-        .string "RM"
-        .word cmd_rm
-        .string "RUN"
-        .word cmd_run
-        .string "BK"
-        .word EXT_BK
-        .string "MT"
-        .word EXT_MT
-        .string "GIF"
-        .word EXT_GIF
-        .word 0
+; (la table des mots-commandes, EXT_TAB, est dans la ROM d'extension : outils/monitor_ext.asm ; 36 mots gagnés ici, rapport 15 §21)
 
 ; ---- sauts vers le début du moniteur (trop loin pour un CALL/JAL direct) ----
 fp_putc: LLI R2, 0x10           ; table de saut : putc

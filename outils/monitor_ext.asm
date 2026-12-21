@@ -12,6 +12,9 @@
 ;    0x9001  commande BK [a] [b]  : affiche ou change BANK0 / BANK1
 ;    0x9002  commande MT [n] [s]  : test de la SDRAM (n banques, pause de s secondes)
 ;    0x9003  commande GIF nom.ima : lecteur de GIF animé (rapport 14), texte généré par outils/gif_ext.py
+;    0x9004  caractère d'un nom 8.3 : majuscule et refus des caractères interdits en FAT (appelé par fs_pname du moniteur)
+;    0x9005  table des mots-commandes du moniteur (FS, LS, CAT, …, CP), lue par wc_try
+;    ls /usb et cp /usb/… /sd/… (ou /sd/… /usb/…) : lancent USB.IMX, qui lit la ligne tapée (rapport 15 §21)
 ;
 ;  Conventions (comme le moniteur) : arguments R1-R4, résultat R1, R6 = pile, R7 = retour.
 ;  Les routines du moniteur détruisent R1-R3 et gardent R4-R5. Les macros LDV, STV, CP32, ADDK... sont celles d'asmpp.py.
@@ -72,6 +75,54 @@
         J    x_bk               ; 0x9001
         J    x_mt               ; 0x9002
         JAL  x_gif              ; 0x9003 (JAL : x_gif est à la fin de la ROM, trop loin pour un J ; R7 écrasé sans importance)
+        J    x_pnup             ; 0x9004 EXT_PNUP (R7 = retour dans fs_pname : surtout pas de JAL)
+
+; ---- 0x9005 EXT_TAB : mots-commandes du moniteur : nom (0 final) puis adresse du gestionnaire ; 0 = fin (voir wc_try) ----
+; Un gestionnaire reçoit R4 = reste de la ligne (sur l'espace ou le 0 qui suit le mot) et finit par un saut à main.
+x_tab:  .string "FS"
+        .word M_cmd_fs
+        .string "LS"
+        .word x_ls
+        .string "CAT"
+        .word M_cmd_cat
+        .string "RM"
+        .word M_cmd_rm
+        .string "RUN"
+        .word M_cmd_run
+        .string "CP"
+        .word x_usb
+        .string "BK"
+        .word x_bk
+        .string "MT"
+        .word x_mt
+        .string "GIF"
+        .word x_gif
+        .word 0
+
+; ---- x_pnup : R1 = caractère d'un nom tapé → R1 = majuscule. Interdit en FAT (< 0x20 ou " * + , / : ; < = > ? [ \ ] |) : saute
+;      à pn_bad dans fs_pname (nom invalide). Garde R4 et R5 ; détruit R2, R3. ----
+x_pnup: LLI  R2, 0x61
+        CMP  R1, R2
+        BLTU x_pn_u
+        LLI  R2, 0x7B
+        CMP  R1, R2
+        BGEU x_pn_u
+        ADDI R1, R1, -32
+x_pn_u: LLI  R2, 0x20
+        CMP  R1, R2
+        BLTU x_pn_b
+        LI   R2, x_pn_t
+x_pn_l: LW   R3, 0(R2)
+        TST  R3
+        BEQ  x_pn_r
+        CMP  R1, R3
+        BEQ  x_pn_b
+        ADDI R2, R2, 1
+        J    x_pn_l
+x_pn_r: RET
+x_pn_b: LI   R3, M_pn_bad
+        JALR R0, R3, 0
+x_pn_t: .word 0x22, 0x2A, 0x2B, 0x2C, 0x2F, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x5B, 0x5C, 0x5D, 0x7C, 0
 
 ; =============================================================================
 ;  GIF nom.ima : équivaut à « run gif.imx nom.ima » (le texte de x_gif est ajouté par outils/mk_monitor_ext.py).
@@ -865,3 +916,63 @@ x_wcl_st:
         POP  R4
         POP  R7
         RET
+
+; =============================================================================
+;  Clé USB au prompt (rapport 15 §21) : « ls /usb », « cp /usb/A [/sd/B] », « cp /sd/A [/usb/B] ».
+;  Le code (4 900 mots) ne tient pas en ROM : on lance USB.IMX, qui relit la ligne tapée dans BUF, fait la commande et revient.
+; =============================================================================
+; ---- LS [/usb] : la clé si l'argument est /usb ou /usb/…, sinon la carte SD comme avant ----
+x_ls:   MOV  R2, R4
+x_ls_s: LW   R1, 0(R2)
+        LLI  R3, 0x20
+        CMP  R1, R3
+        BNE  x_ls_c
+        ADDI R2, R2, 1
+        J    x_ls_s
+x_ls_c: LI   R3, x_ls_t         ; compare à « /usb » (majuscules et minuscules : OU 0x20)
+x_ls_l: LW   R5, 0(R3)
+        TST  R5
+        BEQ  x_ls_e
+        LW   R1, 0(R2)
+        ADDI R2, R2, 1
+        ADDI R3, R3, 1
+        PUSH R3
+        LLI  R3, 0x20
+        OR   R1, R1, R3
+        POP  R3
+        CMP  R1, R5
+        BEQ  x_ls_l
+x_ls_d: LI   R3, M_cmd_ls       ; autre chose : la carte SD
+        JALR R0, R3, 0
+x_ls_e: LW   R1, 0(R2)          ; après « /usb » : fin, espace ou « / »
+        TST  R1
+        BEQ  x_usb
+        LLI  R3, 0x20
+        CMP  R1, R3
+        BEQ  x_usb
+        LLI  R3, 0x2F
+        CMP  R1, R3
+        BNE  x_ls_d
+
+; ---- CP … et LS /usb : lance USB.IMX (message clair s'il manque ; les autres erreurs sont dites par cmd_run) ----
+x_usb:  LI   R1, x_usb_n
+        CALL fs_pname
+        CALL fs_ens
+        TST  R1
+        BNE  x_us_g
+        CALL fs_find
+        LI   R2, E_NOTF
+        CMP  R1, R2
+        BNE  x_us_g
+        LI   R1, x_usb_m
+        CALL x_puts
+        J    x_us_m
+x_us_g: LI   R4, x_usb_n
+        LI   R3, M_cmd_run
+        JALR R0, R3, 0
+x_us_m: LI   R3, M_main
+        JALR R0, R3, 0
+x_ls_t:  .string "/usb"
+x_usb_n: .string " usb.imx"
+x_usb_m: .string "il faut USB.IMX sur la carte SD\r"
+

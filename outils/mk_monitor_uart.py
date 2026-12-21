@@ -238,6 +238,11 @@ ux_1:   CALL utb
 sd = open('outils/sd_fragment.asm', encoding='utf-8').read()
 RL1 = rl1
 fsf = open('outils/fs_fragment.asm', encoding='utf-8').read()
+# pn_up (majuscule d'un caractère de nom) : dans le MONITEUR elle passe dans la ROM d'extension, qui refuse aussi les caractères interdits en
+# FAT (rapport 15 §12 point 20 et §21). fs_fragment.asm garde l'ancienne : usb.imx (mk_usb.py) la recopie et ne doit pas dépendre de la ROM.
+_a, _b = fsf.index('pn_up:  LLI  R2, 0x61'), fsf.index('pu_r:   RET\n') + len('pu_r:   RET\n')
+fsf = (fsf[:_a] + "pn_up:  LI   R3, EXT_PNUP      ; R1 → majuscule ; caractère interdit : part dans pn_bad (R3 est libre dans fs_pname)\n"
+       "        JALR R0, R3, 0\n" + fsf[_b:])
 # le code FAT32 est trop loin du début du moniteur pour des CALL directs : passe par des relais
 fsf = re.sub(r'(CALL\s+)putc\b', r'\1fp_putc', fsf)
 fsf = re.sub(r'(CALL\s+)puts\b', r'\1fp_puts', fsf)
@@ -299,7 +304,8 @@ HELP = ("R a        lire un mot\\rW a v      écrire un mot\\rD a        64 mots
         "G a        exécuter\\rC          effacer l'écran\\rK          codes clavier\\r"
         "I          init SD\\rS n a [c]  sauver c secteurs bruts\\rL n a [c]  charger c secteurs bruts\\r"
         "FS         monter la carte FAT32\\rLS         fichiers\\rCAT nom     afficher\\r"
-        "RM nom      supprimer\\rRUN nom [x] lancer un .IMX\\r")
+        "RM nom      supprimer\\rRUN nom [x] lancer un .IMX\\r"
+        "LS /usb     clé USB\\rCP /usb/a [/sd/b] copier\\rCP /sd/a [/usb/b] copier\\r")
 src = re.sub(r'^msg_help:.*$', lambda m: 'msg_help:   .string "' + HELP + '"', src, flags=re.M)
 PACK = {'msg_help', 'msg_banner', 'msg_sderr', 'msg_dir'} | {f'fs_m{i}' for i in range(1, 9)}
 def pack_line(m):

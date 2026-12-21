@@ -3,1307 +3,1495 @@
 // Chaque ligne : mot hexa // adresse : source assembleur (accents retires)
 
 @9000
-6003    // 9000 : J    x_api              ; 0x9000
-6026    // 9001 : J    x_bk               ; 0x9001
-6059    // 9002 : J    x_mt               ; 0x9002
-74D9    // 9003 : JAL  x_gif              ; 0x9003 (JAL : x_gif est a la fin de la ROM, trop loin pour un J ; R7 ecrase sans importance)
-1DBF    // 9004 : x_api:  PUSH R7
-3F80    // 9005 :   (suite)
-1A7A    // 9006 : ADDI R5, R1, -6
-6402    // 9007 : BNE  x_a7
-71FF    // 9008 : CALL x_ropen
-6012    // 9009 : J    x_aret
-1A79    // 900A : x_a7:   ADDI R5, R1, -7
-6402    // 900B : BNE  x_a8
-7227    // 900C : CALL x_rread
-600E    // 900D : J    x_aret
-1A78    // 900E : x_a8:   ADDI R5, R1, -8
-6402    // 900F : BNE  x_a9
-7321    // 9010 : CALL x_wopen
-600A    // 9011 : J    x_aret
-1A77    // 9012 : x_a9:   ADDI R5, R1, -9
-6402    // 9013 : BNE  x_a10
-7380    // 9014 : CALL x_wapp
-6006    // 9015 : J    x_aret
-1A76    // 9016 : x_a10:  ADDI R5, R1, -10
-6402    // 9017 : BNE  x_abad
-749D    // 9018 : CALL x_wclose
-6002    // 9019 : J    x_aret
-4203    // 901A : x_abad: LI   R1, E_NAME         ; operation inconnue
-5210    // 901B :   (suite)
-2F80    // 901C : x_aret: POP  R7
-1D81    // 901D :   (suite)
-81C0    // 901E : RET
-4410    // 901F : x_putc: LLI  R2, 0x10
-8080    // 9020 : JALR R0, R2, 0
-4412    // 9021 : x_puts: LLI  R2, 0x12
-8080    // 9022 : JALR R0, R2, 0
-4413    // 9023 : x_hex:  LLI  R2, 0x13
-8080    // 9024 : JALR R0, R2, 0
-4687    // 9025 : x_main: LI   R3, M_main         ; retour au prompt (la pile est remise a neuf par main)
-5601    // 9026 :   (suite)
-80C0    // 9027 : JALR R0, R3, 0
-0300    // 9028 : x_bk:   MOV  R1, R4
-74EB    // 9029 : CALL rl_parse_hex          ; R1 = valeur, R2 = pointeur apres le nombre, R3 = 0 si un nombre a ete lu
-00C3    // 902A : TST  R3
-6204    // 902B : BEQ  x_bk_a
-2280    // 902C : LW   R1, 0(R2)          ; pas de nombre : soit la ligne est finie (on affiche), soit c'est du texte ( ? )
-0043    // 902D : TST  R1
-6429    // 902E : BNE  x_bk_e
-6017    // 902F : J    x_bk_p
-0880    // 9030 : x_bk_a: MOV  R4, R2
-4400    // 9031 : LI   R2, 0x200
-5402    // 9032 :   (suite)
-0051    // 9033 : CMP  R1, R2
-6C23    // 9034 : BGEU x_bk_e             ; une banque va de 0 a 0x1FF
-4460    // 9035 : LI   R2, XBANK0
-54F0    // 9036 :   (suite)
-3280    // 9037 : SW   R1, 0(R2)
-0300    // 9038 : MOV  R1, R4
-74DB    // 9039 : CALL rl_parse_hex
+6053    // 9000 : J    x_api              ; 0x9000
+6076    // 9001 : J    x_bk               ; 0x9001
+60A9    // 9002 : J    x_mt               ; 0x9002
+7592    // 9003 : JAL  x_gif              ; 0x9003 (JAL : x_gif est a la fin de la ROM, trop loin pour un J ; R7 ecrase sans importance)
+6028    // 9004 : J    x_pnup             ; 0x9004 EXT_PNUP (R7 = retour dans fs_pname : surtout pas de JAL)
+0046    // 9005 : x_tab:  .string "FS"
+0053    // 9006 :   (suite)
+0000    // 9007 :   (suite)
+0B78    // 9008 : .word M_cmd_fs
+004C    // 9009 : .string "LS"
+0053    // 900A :   (suite)
+0000    // 900B :   (suite)
+952D    // 900C : .word x_ls
+0043    // 900D : .string "CAT"
+0041    // 900E :   (suite)
+0054    // 900F :   (suite)
+0000    // 9010 :   (suite)
+0BDF    // 9011 : .word M_cmd_cat
+0052    // 9012 : .string "RM"
+004D    // 9013 :   (suite)
+0000    // 9014 :   (suite)
+0C05    // 9015 : .word M_cmd_rm
+0052    // 9016 : .string "RUN"
+0055    // 9017 :   (suite)
+004E    // 9018 :   (suite)
+0000    // 9019 :   (suite)
+0C0B    // 901A : .word M_cmd_run
+0043    // 901B : .string "CP"
+0050    // 901C :   (suite)
+0000    // 901D :   (suite)
+9550    // 901E : .word x_usb
+0042    // 901F : .string "BK"
+004B    // 9020 :   (suite)
+0000    // 9021 :   (suite)
+9078    // 9022 : .word x_bk
+004D    // 9023 : .string "MT"
+0054    // 9024 :   (suite)
+0000    // 9025 :   (suite)
+90AC    // 9026 : .word x_mt
+0047    // 9027 : .string "GIF"
+0049    // 9028 :   (suite)
+0046    // 9029 :   (suite)
+0000    // 902A :   (suite)
+9596    // 902B : .word x_gif
+0000    // 902C : .word 0
+4461    // 902D : x_pnup: LLI  R2, 0x61
+0051    // 902E : CMP  R1, R2
+6A04    // 902F : BLTU x_pn_u
+447B    // 9030 : LLI  R2, 0x7B
+0051    // 9031 : CMP  R1, R2
+6C01    // 9032 : BGEU x_pn_u
+1260    // 9033 : ADDI R1, R1, -32
+4420    // 9034 : x_pn_u: LLI  R2, 0x20
+0051    // 9035 : CMP  R1, R2
+6A0A    // 9036 : BLTU x_pn_b
+4444    // 9037 : LI   R2, x_pn_t
+5490    // 9038 :   (suite)
+2680    // 9039 : x_pn_l: LW   R3, 0(R2)
 00C3    // 903A : TST  R3
-6204    // 903B : BEQ  x_bk_b
-2280    // 903C : LW   R1, 0(R2)
-0043    // 903D : TST  R1
-6419    // 903E : BNE  x_bk_e
-6007    // 903F : J    x_bk_p
-4400    // 9040 : x_bk_b: LI   R2, 0x200
-5402    // 9041 :   (suite)
-0051    // 9042 : CMP  R1, R2
-6C14    // 9043 : BGEU x_bk_e
-4461    // 9044 : LI   R2, XBANK1
-54F0    // 9045 :   (suite)
-3280    // 9046 : SW   R1, 0(R2)
-4273    // 9047 : x_bk_p: LI   R1, x_sb0
-5291    // 9048 :   (suite)
-7FD7    // 9049 : CALL x_puts
-4460    // 904A : LI   R2, XBANK0
-54F0    // 904B :   (suite)
-2280    // 904C : LW   R1, 0(R2)
-7FD5    // 904D : CALL x_hex
-427A    // 904E : LI   R1, x_sb1
-5291    // 904F :   (suite)
-7FD0    // 9050 : CALL x_puts
-4461    // 9051 : LI   R2, XBANK1
-54F0    // 9052 :   (suite)
-2280    // 9053 : LW   R1, 0(R2)
-7FCE    // 9054 : CALL x_hex
-420D    // 9055 : LLI  R1, 13
-7FC8    // 9056 : CALL x_putc
-61CD    // 9057 : J    x_main
-42D1    // 9058 : x_bk_e: LI   R1, M_msg_err      ;  ? 
-520D    // 9059 :   (suite)
-7FC6    // 905A : CALL x_puts
-61C9    // 905B : J    x_main
-4200    // 905C : x_mt:   LI   R1, 0x200
-5202    // 905D :   (suite)
-448E    // 905E : LI   R2, X_NB   ; STV  R1, X_NB, R2
-547E    // 905F :   (suite)
-3280    // 9060 : SW   R1, 0(R2)
-420A    // 9061 : LLI  R1, 10
-448F    // 9062 : LI   R2, X_SECS   ; STV  R1, X_SECS, R2
-547E    // 9063 :   (suite)
-3280    // 9064 : SW   R1, 0(R2)
-0300    // 9065 : MOV  R1, R4
-74AE    // 9066 : CALL rl_parse_hex
-00C3    // 9067 : TST  R3
-6204    // 9068 : BEQ  x_mt_a
-2280    // 9069 : LW   R1, 0(R2)          ; pas de nombre : ligne finie (valeurs par defaut) ou du texte ( ? )
-0043    // 906A : TST  R1
-6454    // 906B : BNE  x_mt_e
-6015    // 906C : J    x_mt_go
-0880    // 906D : x_mt_a: MOV  R4, R2
-0043    // 906E : TST  R1
-6250    // 906F : BEQ  x_mt_e             ; 0 banque : refuse
-4401    // 9070 : LI   R2, 0x201
-5402    // 9071 :   (suite)
-0051    // 9072 : CMP  R1, R2
-6C4C    // 9073 : BGEU x_mt_e
-448E    // 9074 : LI   R2, X_NB   ; STV  R1, X_NB, R2
-547E    // 9075 :   (suite)
-3280    // 9076 : SW   R1, 0(R2)
-0300    // 9077 : MOV  R1, R4
-749C    // 9078 : CALL rl_parse_hex
-00C3    // 9079 : TST  R3
-6204    // 907A : BEQ  x_mt_b
-2280    // 907B : LW   R1, 0(R2)
-0043    // 907C : TST  R1
-6442    // 907D : BNE  x_mt_e
-6003    // 907E : J    x_mt_go
-448F    // 907F : x_mt_b: LI   R2, X_SECS   ; x_mt_b: STV  R1, X_SECS, R2
-547E    // 9080 :   (suite)
-3280    // 9081 : SW   R1, 0(R2)
-4460    // 9082 : LI   R2, XBANK0
-54F0    // 9083 :   (suite)
-2280    // 9084 : LW   R1, 0(R2)
-4692    // 9085 : LI   R3, X_SV0   ; STV  R1, X_SV0, R3
-567E    // 9086 :   (suite)
-32C0    // 9087 : SW   R1, 0(R3)
-4461    // 9088 : LI   R2, XBANK1
-54F0    // 9089 :   (suite)
-2280    // 908A : LW   R1, 0(R2)
-4693    // 908B : LI   R3, X_SV1   ; STV  R1, X_SV1, R3
-567E    // 908C :   (suite)
-32C0    // 908D : SW   R1, 0(R3)
-4290    // 908E : LI   R1, X_ERR   ; STV  R0, X_ERR, R1
-527E    // 908F :   (suite)
-3040    // 9090 : SW   R0, 0(R1)
-4282    // 9091 : LI   R1, x_s1
-5291    // 9092 :   (suite)
-7F8D    // 9093 : CALL x_puts
-702F    // 9094 : CALL x_mtw
-4291    // 9095 : LI   R1, x_s2
-5291    // 9096 :   (suite)
-7F89    // 9097 : CALL x_puts
-7055    // 9098 : CALL x_mtv
-42A6    // 9099 : LI   R1, x_s3
-5291    // 909A :   (suite)
-7F85    // 909B : CALL x_puts
-70BE    // 909C : CALL x_mtp
-42B2    // 909D : LI   R1, x_s4
-5291    // 909E :   (suite)
-7F81    // 909F : CALL x_puts
-704D    // 90A0 : CALL x_mtv
-4292    // 90A1 : LI   R1, X_SV0   ; LDV  R1, X_SV0
-527E    // 90A2 :   (suite)
-2240    // 90A3 : LW   R1, 0(R1)
-4460    // 90A4 : LI   R2, XBANK0
-54F0    // 90A5 :   (suite)
-3280    // 90A6 : SW   R1, 0(R2)
-4293    // 90A7 : LI   R1, X_SV1   ; LDV  R1, X_SV1
-527E    // 90A8 :   (suite)
-2240    // 90A9 : LW   R1, 0(R1)
-4461    // 90AA : LI   R2, XBANK1
-54F0    // 90AB :   (suite)
-3280    // 90AC : SW   R1, 0(R2)
-4290    // 90AD : LI   R1, X_ERR   ; LDV  R1, X_ERR
-527E    // 90AE :   (suite)
-2240    // 90AF : LW   R1, 0(R1)
-0043    // 90B0 : TST  R1
-6404    // 90B1 : BNE  x_mt_ko
-42C7    // 90B2 : LI   R1, x_sok
-5291    // 90B3 :   (suite)
-7F6C    // 90B4 : CALL x_puts
-616F    // 90B5 : J    x_main
-42D0    // 90B6 : x_mt_ko: LI  R1, x_sko
-5291    // 90B7 :   (suite)
-7F68    // 90B8 : CALL x_puts
-4290    // 90B9 : LI   R1, X_ERR   ; LDV  R1, X_ERR
-527E    // 90BA :   (suite)
-2240    // 90BB : LW   R1, 0(R1)
-7F66    // 90BC : CALL x_hex
-420D    // 90BD : LLI  R1, 13
-7F60    // 90BE : CALL x_putc
-6165    // 90BF : J    x_main
-42D1    // 90C0 : x_mt_e: LI   R1, M_msg_err
-520D    // 90C1 :   (suite)
-7F5E    // 90C2 : CALL x_puts
-6161    // 90C3 : J    x_main
-1DBF    // 90C4 : x_mtw:  PUSH R7
-3F80    // 90C5 :   (suite)
-4291    // 90C6 : LI   R1, X_BK   ; STV  R0, X_BK, R1
-527E    // 90C7 :   (suite)
-3040    // 90C8 : SW   R0, 0(R1)
-4291    // 90C9 : x_mw_b: LI   R1, X_BK   ; x_mw_b: LDV  R1, X_BK
-527E    // 90CA :   (suite)
-2240    // 90CB : LW   R1, 0(R1)
-448E    // 90CC : LI   R2, X_NB   ; LDV  R2, X_NB
-547E    // 90CD :   (suite)
-2480    // 90CE : LW   R2, 0(R2)
-0051    // 90CF : CMP  R1, R2
-6C1A    // 90D0 : BGEU x_mw_r
-4460    // 90D1 : LI   R2, XBANK0
-54F0    // 90D2 :   (suite)
-3280    // 90D3 : SW   R1, 0(R2)
-4437    // 90D4 : LI   R2, 0x9E37
-549E    // 90D5 :   (suite)
-A650    // 90D6 : MUL  R3, R1, R2         ; K = banque  0x9E37 (16 bits)
-4400    // 90D7 : LI   R2, XWIN0
-54A0    // 90D8 :   (suite)
-06D4    // 90D9 : XOR  R3, R3, R2         ; adresse XOR K' = (n de mot) XOR K, pour une adresse 0xA000 + n de mot
-4200    // 90DA : LI   R1, XWIN0
-52A0    // 90DB :   (suite)
-4A00    // 90DC : LI   R5, XWIN1          ; fin de la fenetre 0
-5AC0    // 90DD :   (suite)
-045C    // 90DE : x_mw_w: XOR  R2, R1, R3
-3440    // 90DF : SW   R2, 0(R1)
-1241    // 90E0 : ADDI R1, R1, 1
-0069    // 90E1 : CMP  R1, R5
-65FB    // 90E2 : BNE  x_mw_w
-4291    // 90E3 : LI   R1, X_BK   ; LDV  R1, X_BK
-527E    // 90E4 :   (suite)
-2240    // 90E5 : LW   R1, 0(R1)
-1241    // 90E6 : ADDI R1, R1, 1
-4491    // 90E7 : LI   R2, X_BK   ; STV  R1, X_BK, R2
-547E    // 90E8 :   (suite)
-3280    // 90E9 : SW   R1, 0(R2)
-61DE    // 90EA : J    x_mw_b
-2F80    // 90EB : x_mw_r: POP  R7
-1D81    // 90EC :   (suite)
-81C0    // 90ED : RET
-1DBF    // 90EE : x_mtv:  PUSH R7
-3F80    // 90EF :   (suite)
-4291    // 90F0 : LI   R1, X_BK   ; STV  R0, X_BK, R1
-527E    // 90F1 :   (suite)
-3040    // 90F2 : SW   R0, 0(R1)
-4291    // 90F3 : x_mv_b: LI   R1, X_BK   ; x_mv_b: LDV  R1, X_BK
-527E    // 90F4 :   (suite)
-2240    // 90F5 : LW   R1, 0(R1)
-448E    // 90F6 : LI   R2, X_NB   ; LDV  R2, X_NB
-547E    // 90F7 :   (suite)
-2480    // 90F8 : LW   R2, 0(R2)
-0051    // 90F9 : CMP  R1, R2
-6C1E    // 90FA : BGEU x_mv_r
-4461    // 90FB : LI   R2, XBANK1
-54F0    // 90FC :   (suite)
-3280    // 90FD : SW   R1, 0(R2)
-4437    // 90FE : LI   R2, 0x9E37
-549E    // 90FF :   (suite)
-A650    // 9100 : MUL  R3, R1, R2
-4400    // 9101 : LI   R2, XWIN1
-54C0    // 9102 :   (suite)
-06D4    // 9103 : XOR  R3, R3, R2         ; adresse (0xC000 + n de mot) XOR K'' = (n de mot) XOR K
-4200    // 9104 : LI   R1, XWIN1
-52C0    // 9105 :   (suite)
-4A00    // 9106 : LI   R5, 0xE000         ; fin de la fenetre 1
-5AE0    // 9107 :   (suite)
-2840    // 9108 : x_mv_w: LW   R4, 0(R1)
-045C    // 9109 : XOR  R2, R1, R3
-0111    // 910A : CMP  R4, R2
-640B    // 910B : BNE  x_mv_bad
-1241    // 910C : x_mv_nx: ADDI R1, R1, 1
-0069    // 910D : CMP  R1, R5
-65F9    // 910E : BNE  x_mv_w
-4291    // 910F : LI   R1, X_BK   ; LDV  R1, X_BK
-527E    // 9110 :   (suite)
-2240    // 9111 : LW   R1, 0(R1)
-1241    // 9112 : ADDI R1, R1, 1
-4491    // 9113 : LI   R2, X_BK   ; STV  R1, X_BK, R2
-547E    // 9114 :   (suite)
-3280    // 9115 : SW   R1, 0(R2)
-61DC    // 9116 : J    x_mv_b
-7004    // 9117 : CALL x_mterr            ; R1 = adresse lue, R2 = attendu, R4 = lu ; garde R1, R3, R5
-61F3    // 9118 : J    x_mv_nx
-2F80    // 9119 : x_mv_r: POP  R7
-1D81    // 911A :   (suite)
-81C0    // 911B : RET
-1DBF    // 911C : PUSH R7
-3F80    // 911D :   (suite)
-1DBF    // 911E : PUSH R1
-3380    // 911F :   (suite)
-1DBF    // 9120 : PUSH R3
-3780    // 9121 :   (suite)
-1DBF    // 9122 : PUSH R5
-3B80    // 9123 :   (suite)
-1DBF    // 9124 : PUSH R2
-3580    // 9125 :   (suite)
-1DBF    // 9126 : PUSH R4                 ; pile : R4 en 0(R6), R2 en 1, R5 en 2, R3 en 3, R1 en 4
-3980    // 9127 :   (suite)
-4290    // 9128 : LI   R1, X_ERR   ; LDV  R1, X_ERR
-527E    // 9129 :   (suite)
-2240    // 912A : LW   R1, 0(R1)
-1441    // 912B : ADDI R2, R1, 1
-6203    // 912C : BEQ  x_me_n             ; deja 0xFFFF : on ne compte plus
-4690    // 912D : LI   R3, X_ERR   ; STV  R2, X_ERR, R3
-567E    // 912E :   (suite)
-34C0    // 912F : SW   R2, 0(R3)
-4404    // 9130 : x_me_n: LLI  R2, 4
-0051    // 9131 : CMP  R1, R2
-6C1B    // 9132 : BGEU x_me_r             ; seules les 4 premieres erreurs sont detaillees
-42E7    // 9133 : LI   R1, x_se1
-5291    // 9134 :   (suite)
-7EEB    // 9135 : CALL x_puts
-4291    // 9136 : LI   R1, X_BK   ; LDV  R1, X_BK
-527E    // 9137 :   (suite)
-2240    // 9138 : LW   R1, 0(R1)
-7EE9    // 9139 : CALL x_hex
-42F3    // 913A : LI   R1, x_se2
-5291    // 913B :   (suite)
-7EE4    // 913C : CALL x_puts
-2384    // 913D : LW   R1, 4(R6)
-44FF    // 913E : LI   R2, 0x1FFF
-541F    // 913F :   (suite)
-0252    // 9140 : AND  R1, R1, R2
-7EE1    // 9141 : CALL x_hex
-42F9    // 9142 : LI   R1, x_se3
-5291    // 9143 :   (suite)
-7EDC    // 9144 : CALL x_puts
-2381    // 9145 : LW   R1, 1(R6)
-7EDC    // 9146 : CALL x_hex
-4203    // 9147 : LI   R1, x_se4
-5292    // 9148 :   (suite)
-7ED7    // 9149 : CALL x_puts
-2380    // 914A : LW   R1, 0(R6)
-7ED7    // 914B : CALL x_hex
-420D    // 914C : LLI  R1, 13
-7ED1    // 914D : CALL x_putc
-2980    // 914E : x_me_r: POP  R4
-1D81    // 914F :   (suite)
-2580    // 9150 : POP  R2
-1D81    // 9151 :   (suite)
-2B80    // 9152 : POP  R5
-1D81    // 9153 :   (suite)
-2780    // 9154 : POP  R3
-1D81    // 9155 :   (suite)
-2380    // 9156 : POP  R1
-1D81    // 9157 :   (suite)
-2F80    // 9158 : POP  R7
-1D81    // 9159 :   (suite)
-81C0    // 915A : RET
-1DBF    // 915B : x_mtp:  PUSH R7
-3F80    // 915C :   (suite)
-428F    // 915D : x_mp_s: LI   R1, X_SECS   ; x_mp_s: LDV  R1, X_SECS
-527E    // 915E :   (suite)
-2240    // 915F : LW   R1, 0(R1)
-0043    // 9160 : TST  R1
-620E    // 9161 : BEQ  x_mp_r
-127F    // 9162 : ADDI R1, R1, -1
-448F    // 9163 : LI   R2, X_SECS   ; STV  R1, X_SECS, R2
+6204    // 903B : BEQ  x_pn_r
+0059    // 903C : CMP  R1, R3
+6203    // 903D : BEQ  x_pn_b
+1481    // 903E : ADDI R2, R2, 1
+61F9    // 903F : J    x_pn_l
+81C0    // 9040 : x_pn_r: RET
+468D    // 9041 : x_pn_b: LI   R3, M_pn_bad
+5607    // 9042 :   (suite)
+80C0    // 9043 : JALR R0, R3, 0
+0022    // 9044 : x_pn_t: .word 0x22, 0x2A, 0x2B, 0x2C, 0x2F, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x5B, 0x5C, 0x5D, 0x7C, 0
+002A    // 9045 :   (suite)
+002B    // 9046 :   (suite)
+002C    // 9047 :   (suite)
+002F    // 9048 :   (suite)
+003A    // 9049 :   (suite)
+003B    // 904A :   (suite)
+003C    // 904B :   (suite)
+003D    // 904C :   (suite)
+003E    // 904D :   (suite)
+003F    // 904E :   (suite)
+005B    // 904F :   (suite)
+005C    // 9050 :   (suite)
+005D    // 9051 :   (suite)
+007C    // 9052 :   (suite)
+0000    // 9053 :   (suite)
+1DBF    // 9054 : x_api:  PUSH R7
+3F80    // 9055 :   (suite)
+1A7A    // 9056 : ADDI R5, R1, -6
+6402    // 9057 : BNE  x_a7
+71FF    // 9058 : CALL x_ropen
+6012    // 9059 : J    x_aret
+1A79    // 905A : x_a7:   ADDI R5, R1, -7
+6402    // 905B : BNE  x_a8
+7227    // 905C : CALL x_rread
+600E    // 905D : J    x_aret
+1A78    // 905E : x_a8:   ADDI R5, R1, -8
+6402    // 905F : BNE  x_a9
+7321    // 9060 : CALL x_wopen
+600A    // 9061 : J    x_aret
+1A77    // 9062 : x_a9:   ADDI R5, R1, -9
+6402    // 9063 : BNE  x_a10
+7380    // 9064 : CALL x_wapp
+6006    // 9065 : J    x_aret
+1A76    // 9066 : x_a10:  ADDI R5, R1, -10
+6402    // 9067 : BNE  x_abad
+749D    // 9068 : CALL x_wclose
+6002    // 9069 : J    x_aret
+4203    // 906A : x_abad: LI   R1, E_NAME         ; operation inconnue
+5210    // 906B :   (suite)
+2F80    // 906C : x_aret: POP  R7
+1D81    // 906D :   (suite)
+81C0    // 906E : RET
+4410    // 906F : x_putc: LLI  R2, 0x10
+8080    // 9070 : JALR R0, R2, 0
+4412    // 9071 : x_puts: LLI  R2, 0x12
+8080    // 9072 : JALR R0, R2, 0
+4413    // 9073 : x_hex:  LLI  R2, 0x13
+8080    // 9074 : JALR R0, R2, 0
+4687    // 9075 : x_main: LI   R3, M_main         ; retour au prompt (la pile est remise a neuf par main)
+5601    // 9076 :   (suite)
+80C0    // 9077 : JALR R0, R3, 0
+0300    // 9078 : x_bk:   MOV  R1, R4
+7557    // 9079 : CALL rl_parse_hex          ; R1 = valeur, R2 = pointeur apres le nombre, R3 = 0 si un nombre a ete lu
+00C3    // 907A : TST  R3
+6204    // 907B : BEQ  x_bk_a
+2280    // 907C : LW   R1, 0(R2)          ; pas de nombre : soit la ligne est finie (on affiche), soit c'est du texte ( ? )
+0043    // 907D : TST  R1
+6429    // 907E : BNE  x_bk_e
+6017    // 907F : J    x_bk_p
+0880    // 9080 : x_bk_a: MOV  R4, R2
+4400    // 9081 : LI   R2, 0x200
+5402    // 9082 :   (suite)
+0051    // 9083 : CMP  R1, R2
+6C23    // 9084 : BGEU x_bk_e             ; une banque va de 0 a 0x1FF
+4460    // 9085 : LI   R2, XBANK0
+54F0    // 9086 :   (suite)
+3280    // 9087 : SW   R1, 0(R2)
+0300    // 9088 : MOV  R1, R4
+7547    // 9089 : CALL rl_parse_hex
+00C3    // 908A : TST  R3
+6204    // 908B : BEQ  x_bk_b
+2280    // 908C : LW   R1, 0(R2)
+0043    // 908D : TST  R1
+6419    // 908E : BNE  x_bk_e
+6007    // 908F : J    x_bk_p
+4400    // 9090 : x_bk_b: LI   R2, 0x200
+5402    // 9091 :   (suite)
+0051    // 9092 : CMP  R1, R2
+6C14    // 9093 : BGEU x_bk_e
+4461    // 9094 : LI   R2, XBANK1
+54F0    // 9095 :   (suite)
+3280    // 9096 : SW   R1, 0(R2)
+42C3    // 9097 : x_bk_p: LI   R1, x_sb0
+5291    // 9098 :   (suite)
+7FD7    // 9099 : CALL x_puts
+4460    // 909A : LI   R2, XBANK0
+54F0    // 909B :   (suite)
+2280    // 909C : LW   R1, 0(R2)
+7FD5    // 909D : CALL x_hex
+42CA    // 909E : LI   R1, x_sb1
+5291    // 909F :   (suite)
+7FD0    // 90A0 : CALL x_puts
+4461    // 90A1 : LI   R2, XBANK1
+54F0    // 90A2 :   (suite)
+2280    // 90A3 : LW   R1, 0(R2)
+7FCE    // 90A4 : CALL x_hex
+420D    // 90A5 : LLI  R1, 13
+7FC8    // 90A6 : CALL x_putc
+61CD    // 90A7 : J    x_main
+42A8    // 90A8 : x_bk_e: LI   R1, M_msg_err      ;  ? 
+520D    // 90A9 :   (suite)
+7FC6    // 90AA : CALL x_puts
+61C9    // 90AB : J    x_main
+4200    // 90AC : x_mt:   LI   R1, 0x200
+5202    // 90AD :   (suite)
+448E    // 90AE : LI   R2, X_NB   ; STV  R1, X_NB, R2
+547E    // 90AF :   (suite)
+3280    // 90B0 : SW   R1, 0(R2)
+420A    // 90B1 : LLI  R1, 10
+448F    // 90B2 : LI   R2, X_SECS   ; STV  R1, X_SECS, R2
+547E    // 90B3 :   (suite)
+3280    // 90B4 : SW   R1, 0(R2)
+0300    // 90B5 : MOV  R1, R4
+751A    // 90B6 : CALL rl_parse_hex
+00C3    // 90B7 : TST  R3
+6204    // 90B8 : BEQ  x_mt_a
+2280    // 90B9 : LW   R1, 0(R2)          ; pas de nombre : ligne finie (valeurs par defaut) ou du texte ( ? )
+0043    // 90BA : TST  R1
+6454    // 90BB : BNE  x_mt_e
+6015    // 90BC : J    x_mt_go
+0880    // 90BD : x_mt_a: MOV  R4, R2
+0043    // 90BE : TST  R1
+6250    // 90BF : BEQ  x_mt_e             ; 0 banque : refuse
+4401    // 90C0 : LI   R2, 0x201
+5402    // 90C1 :   (suite)
+0051    // 90C2 : CMP  R1, R2
+6C4C    // 90C3 : BGEU x_mt_e
+448E    // 90C4 : LI   R2, X_NB   ; STV  R1, X_NB, R2
+547E    // 90C5 :   (suite)
+3280    // 90C6 : SW   R1, 0(R2)
+0300    // 90C7 : MOV  R1, R4
+7508    // 90C8 : CALL rl_parse_hex
+00C3    // 90C9 : TST  R3
+6204    // 90CA : BEQ  x_mt_b
+2280    // 90CB : LW   R1, 0(R2)
+0043    // 90CC : TST  R1
+6442    // 90CD : BNE  x_mt_e
+6003    // 90CE : J    x_mt_go
+448F    // 90CF : x_mt_b: LI   R2, X_SECS   ; x_mt_b: STV  R1, X_SECS, R2
+547E    // 90D0 :   (suite)
+3280    // 90D1 : SW   R1, 0(R2)
+4460    // 90D2 : LI   R2, XBANK0
+54F0    // 90D3 :   (suite)
+2280    // 90D4 : LW   R1, 0(R2)
+4692    // 90D5 : LI   R3, X_SV0   ; STV  R1, X_SV0, R3
+567E    // 90D6 :   (suite)
+32C0    // 90D7 : SW   R1, 0(R3)
+4461    // 90D8 : LI   R2, XBANK1
+54F0    // 90D9 :   (suite)
+2280    // 90DA : LW   R1, 0(R2)
+4693    // 90DB : LI   R3, X_SV1   ; STV  R1, X_SV1, R3
+567E    // 90DC :   (suite)
+32C0    // 90DD : SW   R1, 0(R3)
+4290    // 90DE : LI   R1, X_ERR   ; STV  R0, X_ERR, R1
+527E    // 90DF :   (suite)
+3040    // 90E0 : SW   R0, 0(R1)
+42D2    // 90E1 : LI   R1, x_s1
+5291    // 90E2 :   (suite)
+7F8D    // 90E3 : CALL x_puts
+702F    // 90E4 : CALL x_mtw
+42E1    // 90E5 : LI   R1, x_s2
+5291    // 90E6 :   (suite)
+7F89    // 90E7 : CALL x_puts
+7055    // 90E8 : CALL x_mtv
+42F6    // 90E9 : LI   R1, x_s3
+5291    // 90EA :   (suite)
+7F85    // 90EB : CALL x_puts
+70BE    // 90EC : CALL x_mtp
+4202    // 90ED : LI   R1, x_s4
+5292    // 90EE :   (suite)
+7F81    // 90EF : CALL x_puts
+704D    // 90F0 : CALL x_mtv
+4292    // 90F1 : LI   R1, X_SV0   ; LDV  R1, X_SV0
+527E    // 90F2 :   (suite)
+2240    // 90F3 : LW   R1, 0(R1)
+4460    // 90F4 : LI   R2, XBANK0
+54F0    // 90F5 :   (suite)
+3280    // 90F6 : SW   R1, 0(R2)
+4293    // 90F7 : LI   R1, X_SV1   ; LDV  R1, X_SV1
+527E    // 90F8 :   (suite)
+2240    // 90F9 : LW   R1, 0(R1)
+4461    // 90FA : LI   R2, XBANK1
+54F0    // 90FB :   (suite)
+3280    // 90FC : SW   R1, 0(R2)
+4290    // 90FD : LI   R1, X_ERR   ; LDV  R1, X_ERR
+527E    // 90FE :   (suite)
+2240    // 90FF : LW   R1, 0(R1)
+0043    // 9100 : TST  R1
+6404    // 9101 : BNE  x_mt_ko
+4217    // 9102 : LI   R1, x_sok
+5292    // 9103 :   (suite)
+7F6C    // 9104 : CALL x_puts
+616F    // 9105 : J    x_main
+4220    // 9106 : x_mt_ko: LI  R1, x_sko
+5292    // 9107 :   (suite)
+7F68    // 9108 : CALL x_puts
+4290    // 9109 : LI   R1, X_ERR   ; LDV  R1, X_ERR
+527E    // 910A :   (suite)
+2240    // 910B : LW   R1, 0(R1)
+7F66    // 910C : CALL x_hex
+420D    // 910D : LLI  R1, 13
+7F60    // 910E : CALL x_putc
+6165    // 910F : J    x_main
+42A8    // 9110 : x_mt_e: LI   R1, M_msg_err
+520D    // 9111 :   (suite)
+7F5E    // 9112 : CALL x_puts
+6161    // 9113 : J    x_main
+1DBF    // 9114 : x_mtw:  PUSH R7
+3F80    // 9115 :   (suite)
+4291    // 9116 : LI   R1, X_BK   ; STV  R0, X_BK, R1
+527E    // 9117 :   (suite)
+3040    // 9118 : SW   R0, 0(R1)
+4291    // 9119 : x_mw_b: LI   R1, X_BK   ; x_mw_b: LDV  R1, X_BK
+527E    // 911A :   (suite)
+2240    // 911B : LW   R1, 0(R1)
+448E    // 911C : LI   R2, X_NB   ; LDV  R2, X_NB
+547E    // 911D :   (suite)
+2480    // 911E : LW   R2, 0(R2)
+0051    // 911F : CMP  R1, R2
+6C1A    // 9120 : BGEU x_mw_r
+4460    // 9121 : LI   R2, XBANK0
+54F0    // 9122 :   (suite)
+3280    // 9123 : SW   R1, 0(R2)
+4437    // 9124 : LI   R2, 0x9E37
+549E    // 9125 :   (suite)
+A650    // 9126 : MUL  R3, R1, R2         ; K = banque  0x9E37 (16 bits)
+4400    // 9127 : LI   R2, XWIN0
+54A0    // 9128 :   (suite)
+06D4    // 9129 : XOR  R3, R3, R2         ; adresse XOR K' = (n de mot) XOR K, pour une adresse 0xA000 + n de mot
+4200    // 912A : LI   R1, XWIN0
+52A0    // 912B :   (suite)
+4A00    // 912C : LI   R5, XWIN1          ; fin de la fenetre 0
+5AC0    // 912D :   (suite)
+045C    // 912E : x_mw_w: XOR  R2, R1, R3
+3440    // 912F : SW   R2, 0(R1)
+1241    // 9130 : ADDI R1, R1, 1
+0069    // 9131 : CMP  R1, R5
+65FB    // 9132 : BNE  x_mw_w
+4291    // 9133 : LI   R1, X_BK   ; LDV  R1, X_BK
+527E    // 9134 :   (suite)
+2240    // 9135 : LW   R1, 0(R1)
+1241    // 9136 : ADDI R1, R1, 1
+4491    // 9137 : LI   R2, X_BK   ; STV  R1, X_BK, R2
+547E    // 9138 :   (suite)
+3280    // 9139 : SW   R1, 0(R2)
+61DE    // 913A : J    x_mw_b
+2F80    // 913B : x_mw_r: POP  R7
+1D81    // 913C :   (suite)
+81C0    // 913D : RET
+1DBF    // 913E : x_mtv:  PUSH R7
+3F80    // 913F :   (suite)
+4291    // 9140 : LI   R1, X_BK   ; STV  R0, X_BK, R1
+527E    // 9141 :   (suite)
+3040    // 9142 : SW   R0, 0(R1)
+4291    // 9143 : x_mv_b: LI   R1, X_BK   ; x_mv_b: LDV  R1, X_BK
+527E    // 9144 :   (suite)
+2240    // 9145 : LW   R1, 0(R1)
+448E    // 9146 : LI   R2, X_NB   ; LDV  R2, X_NB
+547E    // 9147 :   (suite)
+2480    // 9148 : LW   R2, 0(R2)
+0051    // 9149 : CMP  R1, R2
+6C1E    // 914A : BGEU x_mv_r
+4461    // 914B : LI   R2, XBANK1
+54F0    // 914C :   (suite)
+3280    // 914D : SW   R1, 0(R2)
+4437    // 914E : LI   R2, 0x9E37
+549E    // 914F :   (suite)
+A650    // 9150 : MUL  R3, R1, R2
+4400    // 9151 : LI   R2, XWIN1
+54C0    // 9152 :   (suite)
+06D4    // 9153 : XOR  R3, R3, R2         ; adresse (0xC000 + n de mot) XOR K'' = (n de mot) XOR K
+4200    // 9154 : LI   R1, XWIN1
+52C0    // 9155 :   (suite)
+4A00    // 9156 : LI   R5, 0xE000         ; fin de la fenetre 1
+5AE0    // 9157 :   (suite)
+2840    // 9158 : x_mv_w: LW   R4, 0(R1)
+045C    // 9159 : XOR  R2, R1, R3
+0111    // 915A : CMP  R4, R2
+640B    // 915B : BNE  x_mv_bad
+1241    // 915C : x_mv_nx: ADDI R1, R1, 1
+0069    // 915D : CMP  R1, R5
+65F9    // 915E : BNE  x_mv_w
+4291    // 915F : LI   R1, X_BK   ; LDV  R1, X_BK
+527E    // 9160 :   (suite)
+2240    // 9161 : LW   R1, 0(R1)
+1241    // 9162 : ADDI R1, R1, 1
+4491    // 9163 : LI   R2, X_BK   ; STV  R1, X_BK, R2
 547E    // 9164 :   (suite)
 3280    // 9165 : SW   R1, 0(R2)
-4420    // 9166 : LI   R2, TIMER
-54F0    // 9167 :   (suite)
-2880    // 9168 : LW   R4, 0(R2)
-2280    // 9169 : x_mp_w: LW   R1, 0(R2)
-0261    // 916A : SUB  R1, R1, R4
-46E8    // 916B : LI   R3, 1000
-5603    // 916C :   (suite)
-0059    // 916D : CMP  R1, R3
-6BFA    // 916E : BLTU x_mp_w
-61ED    // 916F : J    x_mp_s
-2F80    // 9170 : x_mp_r: POP  R7
-1D81    // 9171 :   (suite)
-81C0    // 9172 : RET
-0042    // 9173 : x_sb0:  .string "BANK0="
-0041    // 9174 :   (suite)
-004E    // 9175 :   (suite)
-004B    // 9176 :   (suite)
-0030    // 9177 :   (suite)
-003D    // 9178 :   (suite)
-0000    // 9179 :   (suite)
-0020    // 917A : x_sb1:  .string " BANK1="
-0042    // 917B :   (suite)
-0041    // 917C :   (suite)
-004E    // 917D :   (suite)
-004B    // 917E :   (suite)
-0031    // 917F :   (suite)
-003D    // 9180 :   (suite)
-0000    // 9181 :   (suite)
-004D    // 9182 : x_s1:   .string "MT : ecriture\r"
-0054    // 9183 :   (suite)
-0020    // 9184 :   (suite)
-003A    // 9185 :   (suite)
-0020    // 9186 :   (suite)
-0065    // 9187 :   (suite)
-0063    // 9188 :   (suite)
-0072    // 9189 :   (suite)
-0069    // 918A :   (suite)
-0074    // 918B :   (suite)
-0075    // 918C :   (suite)
-0072    // 918D :   (suite)
-0065    // 918E :   (suite)
-000D    // 918F :   (suite)
-0000    // 9190 :   (suite)
-004D    // 9191 : x_s2:   .string "MT : verification 1\r"
-0054    // 9192 :   (suite)
-0020    // 9193 :   (suite)
-003A    // 9194 :   (suite)
-0020    // 9195 :   (suite)
-0076    // 9196 :   (suite)
-0065    // 9197 :   (suite)
-0072    // 9198 :   (suite)
-0069    // 9199 :   (suite)
-0066    // 919A :   (suite)
-0069    // 919B :   (suite)
-0063    // 919C :   (suite)
-0061    // 919D :   (suite)
-0074    // 919E :   (suite)
-0069    // 919F :   (suite)
-006F    // 91A0 :   (suite)
-006E    // 91A1 :   (suite)
-0020    // 91A2 :   (suite)
-0031    // 91A3 :   (suite)
-000D    // 91A4 :   (suite)
-0000    // 91A5 :   (suite)
-004D    // 91A6 : x_s3:   .string "MT : pause\r"
-0054    // 91A7 :   (suite)
-0020    // 91A8 :   (suite)
-003A    // 91A9 :   (suite)
-0020    // 91AA :   (suite)
-0070    // 91AB :   (suite)
-0061    // 91AC :   (suite)
-0075    // 91AD :   (suite)
-0073    // 91AE :   (suite)
-0065    // 91AF :   (suite)
-000D    // 91B0 :   (suite)
-0000    // 91B1 :   (suite)
-004D    // 91B2 : x_s4:   .string "MT : verification 2\r"
-0054    // 91B3 :   (suite)
-0020    // 91B4 :   (suite)
-003A    // 91B5 :   (suite)
-0020    // 91B6 :   (suite)
-0076    // 91B7 :   (suite)
-0065    // 91B8 :   (suite)
-0072    // 91B9 :   (suite)
-0069    // 91BA :   (suite)
-0066    // 91BB :   (suite)
-0069    // 91BC :   (suite)
-0063    // 91BD :   (suite)
-0061    // 91BE :   (suite)
-0074    // 91BF :   (suite)
-0069    // 91C0 :   (suite)
-006F    // 91C1 :   (suite)
-006E    // 91C2 :   (suite)
-0020    // 91C3 :   (suite)
-0032    // 91C4 :   (suite)
-000D    // 91C5 :   (suite)
-0000    // 91C6 :   (suite)
-004D    // 91C7 : x_sok:  .string "MT : OK\r"
-0054    // 91C8 :   (suite)
-0020    // 91C9 :   (suite)
-003A    // 91CA :   (suite)
-0020    // 91CB :   (suite)
-004F    // 91CC :   (suite)
-004B    // 91CD :   (suite)
-000D    // 91CE :   (suite)
-0000    // 91CF :   (suite)
-004D    // 91D0 : x_sko:  .string "MT : ECHEC, erreurs : "
-0054    // 91D1 :   (suite)
-0020    // 91D2 :   (suite)
-003A    // 91D3 :   (suite)
+61DC    // 9166 : J    x_mv_b
+7004    // 9167 : CALL x_mterr            ; R1 = adresse lue, R2 = attendu, R4 = lu ; garde R1, R3, R5
+61F3    // 9168 : J    x_mv_nx
+2F80    // 9169 : x_mv_r: POP  R7
+1D81    // 916A :   (suite)
+81C0    // 916B : RET
+1DBF    // 916C : PUSH R7
+3F80    // 916D :   (suite)
+1DBF    // 916E : PUSH R1
+3380    // 916F :   (suite)
+1DBF    // 9170 : PUSH R3
+3780    // 9171 :   (suite)
+1DBF    // 9172 : PUSH R5
+3B80    // 9173 :   (suite)
+1DBF    // 9174 : PUSH R2
+3580    // 9175 :   (suite)
+1DBF    // 9176 : PUSH R4                 ; pile : R4 en 0(R6), R2 en 1, R5 en 2, R3 en 3, R1 en 4
+3980    // 9177 :   (suite)
+4290    // 9178 : LI   R1, X_ERR   ; LDV  R1, X_ERR
+527E    // 9179 :   (suite)
+2240    // 917A : LW   R1, 0(R1)
+1441    // 917B : ADDI R2, R1, 1
+6203    // 917C : BEQ  x_me_n             ; deja 0xFFFF : on ne compte plus
+4690    // 917D : LI   R3, X_ERR   ; STV  R2, X_ERR, R3
+567E    // 917E :   (suite)
+34C0    // 917F : SW   R2, 0(R3)
+4404    // 9180 : x_me_n: LLI  R2, 4
+0051    // 9181 : CMP  R1, R2
+6C1B    // 9182 : BGEU x_me_r             ; seules les 4 premieres erreurs sont detaillees
+4237    // 9183 : LI   R1, x_se1
+5292    // 9184 :   (suite)
+7EEB    // 9185 : CALL x_puts
+4291    // 9186 : LI   R1, X_BK   ; LDV  R1, X_BK
+527E    // 9187 :   (suite)
+2240    // 9188 : LW   R1, 0(R1)
+7EE9    // 9189 : CALL x_hex
+4243    // 918A : LI   R1, x_se2
+5292    // 918B :   (suite)
+7EE4    // 918C : CALL x_puts
+2384    // 918D : LW   R1, 4(R6)
+44FF    // 918E : LI   R2, 0x1FFF
+541F    // 918F :   (suite)
+0252    // 9190 : AND  R1, R1, R2
+7EE1    // 9191 : CALL x_hex
+4249    // 9192 : LI   R1, x_se3
+5292    // 9193 :   (suite)
+7EDC    // 9194 : CALL x_puts
+2381    // 9195 : LW   R1, 1(R6)
+7EDC    // 9196 : CALL x_hex
+4253    // 9197 : LI   R1, x_se4
+5292    // 9198 :   (suite)
+7ED7    // 9199 : CALL x_puts
+2380    // 919A : LW   R1, 0(R6)
+7ED7    // 919B : CALL x_hex
+420D    // 919C : LLI  R1, 13
+7ED1    // 919D : CALL x_putc
+2980    // 919E : x_me_r: POP  R4
+1D81    // 919F :   (suite)
+2580    // 91A0 : POP  R2
+1D81    // 91A1 :   (suite)
+2B80    // 91A2 : POP  R5
+1D81    // 91A3 :   (suite)
+2780    // 91A4 : POP  R3
+1D81    // 91A5 :   (suite)
+2380    // 91A6 : POP  R1
+1D81    // 91A7 :   (suite)
+2F80    // 91A8 : POP  R7
+1D81    // 91A9 :   (suite)
+81C0    // 91AA : RET
+1DBF    // 91AB : x_mtp:  PUSH R7
+3F80    // 91AC :   (suite)
+428F    // 91AD : x_mp_s: LI   R1, X_SECS   ; x_mp_s: LDV  R1, X_SECS
+527E    // 91AE :   (suite)
+2240    // 91AF : LW   R1, 0(R1)
+0043    // 91B0 : TST  R1
+620E    // 91B1 : BEQ  x_mp_r
+127F    // 91B2 : ADDI R1, R1, -1
+448F    // 91B3 : LI   R2, X_SECS   ; STV  R1, X_SECS, R2
+547E    // 91B4 :   (suite)
+3280    // 91B5 : SW   R1, 0(R2)
+4420    // 91B6 : LI   R2, TIMER
+54F0    // 91B7 :   (suite)
+2880    // 91B8 : LW   R4, 0(R2)
+2280    // 91B9 : x_mp_w: LW   R1, 0(R2)
+0261    // 91BA : SUB  R1, R1, R4
+46E8    // 91BB : LI   R3, 1000
+5603    // 91BC :   (suite)
+0059    // 91BD : CMP  R1, R3
+6BFA    // 91BE : BLTU x_mp_w
+61ED    // 91BF : J    x_mp_s
+2F80    // 91C0 : x_mp_r: POP  R7
+1D81    // 91C1 :   (suite)
+81C0    // 91C2 : RET
+0042    // 91C3 : x_sb0:  .string "BANK0="
+0041    // 91C4 :   (suite)
+004E    // 91C5 :   (suite)
+004B    // 91C6 :   (suite)
+0030    // 91C7 :   (suite)
+003D    // 91C8 :   (suite)
+0000    // 91C9 :   (suite)
+0020    // 91CA : x_sb1:  .string " BANK1="
+0042    // 91CB :   (suite)
+0041    // 91CC :   (suite)
+004E    // 91CD :   (suite)
+004B    // 91CE :   (suite)
+0031    // 91CF :   (suite)
+003D    // 91D0 :   (suite)
+0000    // 91D1 :   (suite)
+004D    // 91D2 : x_s1:   .string "MT : ecriture\r"
+0054    // 91D3 :   (suite)
 0020    // 91D4 :   (suite)
-0045    // 91D5 :   (suite)
-0043    // 91D6 :   (suite)
-0048    // 91D7 :   (suite)
-0045    // 91D8 :   (suite)
-0043    // 91D9 :   (suite)
-002C    // 91DA :   (suite)
-0020    // 91DB :   (suite)
-0065    // 91DC :   (suite)
+003A    // 91D5 :   (suite)
+0020    // 91D6 :   (suite)
+0065    // 91D7 :   (suite)
+0063    // 91D8 :   (suite)
+0072    // 91D9 :   (suite)
+0069    // 91DA :   (suite)
+0074    // 91DB :   (suite)
+0075    // 91DC :   (suite)
 0072    // 91DD :   (suite)
-0072    // 91DE :   (suite)
-0065    // 91DF :   (suite)
-0075    // 91E0 :   (suite)
-0072    // 91E1 :   (suite)
-0073    // 91E2 :   (suite)
+0065    // 91DE :   (suite)
+000D    // 91DF :   (suite)
+0000    // 91E0 :   (suite)
+004D    // 91E1 : x_s2:   .string "MT : verification 1\r"
+0054    // 91E2 :   (suite)
 0020    // 91E3 :   (suite)
 003A    // 91E4 :   (suite)
 0020    // 91E5 :   (suite)
-0000    // 91E6 :   (suite)
-0045    // 91E7 : x_se1:  .string "ERR banque "
-0052    // 91E8 :   (suite)
-0052    // 91E9 :   (suite)
-0020    // 91EA :   (suite)
-0062    // 91EB :   (suite)
-0061    // 91EC :   (suite)
-006E    // 91ED :   (suite)
-0071    // 91EE :   (suite)
-0075    // 91EF :   (suite)
-0065    // 91F0 :   (suite)
-0020    // 91F1 :   (suite)
-0000    // 91F2 :   (suite)
-0020    // 91F3 : x_se2:  .string " mot "
-006D    // 91F4 :   (suite)
-006F    // 91F5 :   (suite)
-0074    // 91F6 :   (suite)
-0020    // 91F7 :   (suite)
-0000    // 91F8 :   (suite)
-0020    // 91F9 : x_se3:  .string " attendu "
-0061    // 91FA :   (suite)
-0074    // 91FB :   (suite)
-0074    // 91FC :   (suite)
-0065    // 91FD :   (suite)
-006E    // 91FE :   (suite)
-0064    // 91FF :   (suite)
-0075    // 9200 :   (suite)
-0020    // 9201 :   (suite)
-0000    // 9202 :   (suite)
-0020    // 9203 : x_se4:  .string " lu "
-006C    // 9204 :   (suite)
-0075    // 9205 :   (suite)
+0076    // 91E6 :   (suite)
+0065    // 91E7 :   (suite)
+0072    // 91E8 :   (suite)
+0069    // 91E9 :   (suite)
+0066    // 91EA :   (suite)
+0069    // 91EB :   (suite)
+0063    // 91EC :   (suite)
+0061    // 91ED :   (suite)
+0074    // 91EE :   (suite)
+0069    // 91EF :   (suite)
+006F    // 91F0 :   (suite)
+006E    // 91F1 :   (suite)
+0020    // 91F2 :   (suite)
+0031    // 91F3 :   (suite)
+000D    // 91F4 :   (suite)
+0000    // 91F5 :   (suite)
+004D    // 91F6 : x_s3:   .string "MT : pause\r"
+0054    // 91F7 :   (suite)
+0020    // 91F8 :   (suite)
+003A    // 91F9 :   (suite)
+0020    // 91FA :   (suite)
+0070    // 91FB :   (suite)
+0061    // 91FC :   (suite)
+0075    // 91FD :   (suite)
+0073    // 91FE :   (suite)
+0065    // 91FF :   (suite)
+000D    // 9200 :   (suite)
+0000    // 9201 :   (suite)
+004D    // 9202 : x_s4:   .string "MT : verification 2\r"
+0054    // 9203 :   (suite)
+0020    // 9204 :   (suite)
+003A    // 9205 :   (suite)
 0020    // 9206 :   (suite)
-0000    // 9207 :   (suite)
-1DBF    // 9208 : PUSH R7
-3F80    // 9209 :   (suite)
-4480    // 920A : LI   R2, X_RON   ; STV  R0, X_RON, R2      ; ferme tant que l'ouverture n'a pas reussi
-547E    // 920B :   (suite)
-3080    // 920C : SW   R0, 0(R2)
-72E9    // 920D : CALL rl_fs_ens
-0043    // 920E : TST  R1
-6421    // 920F : BNE  x_ro_r
-72E9    // 9210 : CALL rl_fs_find
-0043    // 9211 : TST  R1
-641E    // 9212 : BNE  x_ro_r
-42CA    // 9213 : LI   R1, FS_ATTR   ; LDV  R1, FS_ATTR
-527E    // 9214 :   (suite)
-2240    // 9215 : LW   R1, 0(R1)
-4410    // 9216 : LLI  R2, 0x10
-0252    // 9217 : AND  R1, R1, R2
-6203    // 9218 : BEQ  x_ro_f
-4208    // 9219 : LI   R1, E_ISDIR
-5210    // 921A :   (suite)
-6015    // 921B : J    x_ro_r
-4285    // 921C : x_ro_f: LI   R1, X_RREM   ; x_ro_f: CP32 X_RREM, FS_SIZE
-527E    // 921D :   (suite)
-44C6    // 921E : LI   R2, FS_SIZE
-547E    // 921F :   (suite)
-72EB    // 9220 : CALL rl_m32cp
-4281    // 9221 : LI   R1, X_RCL   ; CP32 X_RCL, FS_CL
-527E    // 9222 :   (suite)
-44C8    // 9223 : LI   R2, FS_CL
-547E    // 9224 :   (suite)
-72E6    // 9225 : CALL rl_m32cp
-4483    // 9226 : LI   R2, X_RSEC   ; STV  R0, X_RSEC, R2
-547E    // 9227 :   (suite)
-3080    // 9228 : SW   R0, 0(R2)
-4484    // 9229 : LI   R2, X_ROFF   ; STV  R0, X_ROFF, R2
-547E    // 922A :   (suite)
-3080    // 922B : SW   R0, 0(R2)
-4201    // 922C : LLI  R1, 1
-4480    // 922D : LI   R2, X_RON   ; STV  R1, X_RON, R2
-547E    // 922E :   (suite)
-3280    // 922F : SW   R1, 0(R2)
-0200    // 9230 : MOV  R1, R0
-2F80    // 9231 : x_ro_r: POP  R7
-1D81    // 9232 :   (suite)
-81C0    // 9233 : RET
-1DBF    // 9234 : PUSH R7
-3F80    // 9235 :   (suite)
-1DBF    // 9236 : PUSH R4
-3980    // 9237 :   (suite)
-1DBF    // 9238 : PUSH R5
-3B80    // 9239 :   (suite)
-4A80    // 923A : LI   R5, X_RON   ; LDV  R5, X_RON
-5A7E    // 923B :   (suite)
-2B40    // 923C : LW   R5, 0(R5)
-0143    // 923D : TST  R5
-62AE    // 923E : BEQ  x_rr_st
-4A8E    // 923F : LI   R5, X_DST   ; STV  R2, X_DST, R5
-5A7E    // 9240 :   (suite)
-3540    // 9241 : SW   R2, 0(R5)
-4A8F    // 9242 : LI   R5, X_MODE   ; STV  R3, X_MODE, R5
-5A7E    // 9243 :   (suite)
-3740    // 9244 : SW   R3, 0(R5)
-4A90    // 9245 : LI   R5, X_MAX   ; STV  R4, X_MAX, R5
-5A7E    // 9246 :   (suite)
-3940    // 9247 : SW   R4, 0(R5)
-4A91    // 9248 : LI   R5, X_CNT   ; STV  R0, X_CNT, R5
-5A7E    // 9249 :   (suite)
-3140    // 924A : SW   R0, 0(R5)
-4A92    // 924B : LI   R5, X_HAVE   ; STV  R0, X_HAVE, R5
-5A7E    // 924C :   (suite)
-3140    // 924D : SW   R0, 0(R5)
-4A93    // 924E : LI   R5, X_ODD   ; STV  R0, X_ODD, R5
-5A7E    // 924F :   (suite)
-3140    // 9250 : SW   R0, 0(R5)
-4285    // 9251 : LI   R1, X_RREM         ; fichier fini ?
-527E    // 9252 :   (suite)
-2440    // 9253 : LW   R2, 0(R1)
-2641    // 9254 : LW   R3, 1(R1)
-049B    // 9255 : OR   R2, R2, R3
-6271    // 9256 : BEQ  x_rr_eof
-4293    // 9257 : LI   R1, X_ODD   ; LDV  R1, X_ODD          ; un octet haut en attente : on finit son mot meme si la limite est atteinte
-527E    // 9258 :   (suite)
-2240    // 9259 : LW   R1, 0(R1)
-0043    // 925A : TST  R1
-6408    // 925B : BNE  x_rr_go
-4291    // 925C : LI   R1, X_CNT   ; LDV  R1, X_CNT
-527E    // 925D :   (suite)
-2240    // 925E : LW   R1, 0(R1)
-4490    // 925F : LI   R2, X_MAX   ; LDV  R2, X_MAX
-547E    // 9260 :   (suite)
-2480    // 9261 : LW   R2, 0(R2)
-0051    // 9262 : CMP  R1, R2
-6C7E    // 9263 : BGEU x_rr_end           ; il n'y a plus de place pour un mot
-4292    // 9264 : LI   R1, X_HAVE   ; LDV  R1, X_HAVE         ; le secteur courant est-il charge ?
-527E    // 9265 :   (suite)
-2240    // 9266 : LW   R1, 0(R1)
-0043    // 9267 : TST  R1
-6403    // 9268 : BNE  x_rr_by
-7086    // 9269 : CALL x_rload
-0043    // 926A : TST  R1
-6477    // 926B : BNE  x_rr_ret
-4284    // 926C : LI   R1, X_ROFF   ; LDV  R1, X_ROFF         ; octet courant
+0076    // 9207 :   (suite)
+0065    // 9208 :   (suite)
+0072    // 9209 :   (suite)
+0069    // 920A :   (suite)
+0066    // 920B :   (suite)
+0069    // 920C :   (suite)
+0063    // 920D :   (suite)
+0061    // 920E :   (suite)
+0074    // 920F :   (suite)
+0069    // 9210 :   (suite)
+006F    // 9211 :   (suite)
+006E    // 9212 :   (suite)
+0020    // 9213 :   (suite)
+0032    // 9214 :   (suite)
+000D    // 9215 :   (suite)
+0000    // 9216 :   (suite)
+004D    // 9217 : x_sok:  .string "MT : OK\r"
+0054    // 9218 :   (suite)
+0020    // 9219 :   (suite)
+003A    // 921A :   (suite)
+0020    // 921B :   (suite)
+004F    // 921C :   (suite)
+004B    // 921D :   (suite)
+000D    // 921E :   (suite)
+0000    // 921F :   (suite)
+004D    // 9220 : x_sko:  .string "MT : ECHEC, erreurs : "
+0054    // 9221 :   (suite)
+0020    // 9222 :   (suite)
+003A    // 9223 :   (suite)
+0020    // 9224 :   (suite)
+0045    // 9225 :   (suite)
+0043    // 9226 :   (suite)
+0048    // 9227 :   (suite)
+0045    // 9228 :   (suite)
+0043    // 9229 :   (suite)
+002C    // 922A :   (suite)
+0020    // 922B :   (suite)
+0065    // 922C :   (suite)
+0072    // 922D :   (suite)
+0072    // 922E :   (suite)
+0065    // 922F :   (suite)
+0075    // 9230 :   (suite)
+0072    // 9231 :   (suite)
+0073    // 9232 :   (suite)
+0020    // 9233 :   (suite)
+003A    // 9234 :   (suite)
+0020    // 9235 :   (suite)
+0000    // 9236 :   (suite)
+0045    // 9237 : x_se1:  .string "ERR banque "
+0052    // 9238 :   (suite)
+0052    // 9239 :   (suite)
+0020    // 923A :   (suite)
+0062    // 923B :   (suite)
+0061    // 923C :   (suite)
+006E    // 923D :   (suite)
+0071    // 923E :   (suite)
+0075    // 923F :   (suite)
+0065    // 9240 :   (suite)
+0020    // 9241 :   (suite)
+0000    // 9242 :   (suite)
+0020    // 9243 : x_se2:  .string " mot "
+006D    // 9244 :   (suite)
+006F    // 9245 :   (suite)
+0074    // 9246 :   (suite)
+0020    // 9247 :   (suite)
+0000    // 9248 :   (suite)
+0020    // 9249 : x_se3:  .string " attendu "
+0061    // 924A :   (suite)
+0074    // 924B :   (suite)
+0074    // 924C :   (suite)
+0065    // 924D :   (suite)
+006E    // 924E :   (suite)
+0064    // 924F :   (suite)
+0075    // 9250 :   (suite)
+0020    // 9251 :   (suite)
+0000    // 9252 :   (suite)
+0020    // 9253 : x_se4:  .string " lu "
+006C    // 9254 :   (suite)
+0075    // 9255 :   (suite)
+0020    // 9256 :   (suite)
+0000    // 9257 :   (suite)
+1DBF    // 9258 : PUSH R7
+3F80    // 9259 :   (suite)
+4480    // 925A : LI   R2, X_RON   ; STV  R0, X_RON, R2      ; ferme tant que l'ouverture n'a pas reussi
+547E    // 925B :   (suite)
+3080    // 925C : SW   R0, 0(R2)
+7352    // 925D : CALL rl_fs_ens
+0043    // 925E : TST  R1
+6421    // 925F : BNE  x_ro_r
+7352    // 9260 : CALL rl_fs_find
+0043    // 9261 : TST  R1
+641E    // 9262 : BNE  x_ro_r
+42CA    // 9263 : LI   R1, FS_ATTR   ; LDV  R1, FS_ATTR
+527E    // 9264 :   (suite)
+2240    // 9265 : LW   R1, 0(R1)
+4410    // 9266 : LLI  R2, 0x10
+0252    // 9267 : AND  R1, R1, R2
+6203    // 9268 : BEQ  x_ro_f
+4208    // 9269 : LI   R1, E_ISDIR
+5210    // 926A :   (suite)
+6015    // 926B : J    x_ro_r
+4285    // 926C : x_ro_f: LI   R1, X_RREM   ; x_ro_f: CP32 X_RREM, FS_SIZE
 527E    // 926D :   (suite)
-2240    // 926E : LW   R1, 0(R1)
-4401    // 926F : LLI  R2, 1
-0656    // 9270 : SRL  R3, R1, R2
-4400    // 9271 : LI   R2, SECBUF
-547C    // 9272 :   (suite)
-06D0    // 9273 : ADD  R3, R3, R2
-26C0    // 9274 : LW   R3, 0(R3)          ; le mot qui le contient
-4401    // 9275 : LLI  R2, 1
-0452    // 9276 : AND  R2, R1, R2
-6402    // 9277 : BNE  x_rr_lo
-4408    // 9278 : LLI  R2, 8
-06D6    // 9279 : SRL  R3, R3, R2         ; indice pair : octet haut
-44FF    // 927A : LLI  R2, 0xFF
-08D2    // 927B : AND  R4, R3, R2         ; R4 = l'octet
-1241    // 927C : ADDI R1, R1, 1          ; avance : position, octets restants
-4484    // 927D : LI   R2, X_ROFF   ; STV  R1, X_ROFF, R2
+44C6    // 926E : LI   R2, FS_SIZE
+547E    // 926F :   (suite)
+7357    // 9270 : CALL rl_m32cp
+4281    // 9271 : LI   R1, X_RCL   ; CP32 X_RCL, FS_CL
+527E    // 9272 :   (suite)
+44C8    // 9273 : LI   R2, FS_CL
+547E    // 9274 :   (suite)
+7352    // 9275 : CALL rl_m32cp
+4483    // 9276 : LI   R2, X_RSEC   ; STV  R0, X_RSEC, R2
+547E    // 9277 :   (suite)
+3080    // 9278 : SW   R0, 0(R2)
+4484    // 9279 : LI   R2, X_ROFF   ; STV  R0, X_ROFF, R2
+547E    // 927A :   (suite)
+3080    // 927B : SW   R0, 0(R2)
+4201    // 927C : LLI  R1, 1
+4480    // 927D : LI   R2, X_RON   ; STV  R1, X_RON, R2
 547E    // 927E :   (suite)
 3280    // 927F : SW   R1, 0(R2)
-4285    // 9280 : LI   R1, X_RREM   ; SUBK X_RREM, 1
-527E    // 9281 :   (suite)
-4401    // 9282 : LLI  R2, 1
-728B    // 9283 : CALL rl_m32subk
-4284    // 9284 : LI   R1, X_ROFF   ; LDV  R1, X_ROFF
-527E    // 9285 :   (suite)
-2240    // 9286 : LW   R1, 0(R1)
-4400    // 9287 : LI   R2, 512
-5402    // 9288 :   (suite)
-0051    // 9289 : CMP  R1, R2
-640D    // 928A : BNE  x_rr_em
-4484    // 928B : LI   R2, X_ROFF   ; STV  R0, X_ROFF, R2     ; fin du secteur : le suivant (cluster suivant quand SECS = SPC, dans x_rload)
-547E    // 928C :   (suite)
-3080    // 928D : SW   R0, 0(R2)
-4492    // 928E : LI   R2, X_HAVE   ; STV  R0, X_HAVE, R2
-547E    // 928F :   (suite)
-3080    // 9290 : SW   R0, 0(R2)
-4283    // 9291 : LI   R1, X_RSEC   ; LDV  R1, X_RSEC
-527E    // 9292 :   (suite)
-2240    // 9293 : LW   R1, 0(R1)
-1241    // 9294 : ADDI R1, R1, 1
-4483    // 9295 : LI   R2, X_RSEC   ; STV  R1, X_RSEC, R2
-547E    // 9296 :   (suite)
-3280    // 9297 : SW   R1, 0(R2)
-428F    // 9298 : LI   R1, X_MODE   ; LDV  R1, X_MODE
-527E    // 9299 :   (suite)
-2240    // 929A : LW   R1, 0(R1)
-0043    // 929B : TST  R1
-6417    // 929C : BNE  x_rr_m1
-4293    // 929D : LI   R1, X_ODD   ; LDV  R1, X_ODD          ; mode 0 : 2 octets par mot, octet haut d'abord
-527E    // 929E :   (suite)
-2240    // 929F : LW   R1, 0(R1)
-0043    // 92A0 : TST  R1
-640A    // 92A1 : BNE  x_rr_od
-4408    // 92A2 : LLI  R2, 8
-0315    // 92A3 : SLL  R1, R4, R2
-4494    // 92A4 : LI   R2, X_HOLD   ; STV  R1, X_HOLD, R2
-547E    // 92A5 :   (suite)
-3280    // 92A6 : SW   R1, 0(R2)
-4201    // 92A7 : LLI  R1, 1
-4493    // 92A8 : LI   R2, X_ODD   ; STV  R1, X_ODD, R2
-547E    // 92A9 :   (suite)
-3280    // 92AA : SW   R1, 0(R2)
-61A5    // 92AB : J    x_rr_lp
-4294    // 92AC : LI   R1, X_HOLD   ; LDV  R1, X_HOLD
+0200    // 9280 : MOV  R1, R0
+2F80    // 9281 : x_ro_r: POP  R7
+1D81    // 9282 :   (suite)
+81C0    // 9283 : RET
+1DBF    // 9284 : PUSH R7
+3F80    // 9285 :   (suite)
+1DBF    // 9286 : PUSH R4
+3980    // 9287 :   (suite)
+1DBF    // 9288 : PUSH R5
+3B80    // 9289 :   (suite)
+4A80    // 928A : LI   R5, X_RON   ; LDV  R5, X_RON
+5A7E    // 928B :   (suite)
+2B40    // 928C : LW   R5, 0(R5)
+0143    // 928D : TST  R5
+62AE    // 928E : BEQ  x_rr_st
+4A8E    // 928F : LI   R5, X_DST   ; STV  R2, X_DST, R5
+5A7E    // 9290 :   (suite)
+3540    // 9291 : SW   R2, 0(R5)
+4A8F    // 9292 : LI   R5, X_MODE   ; STV  R3, X_MODE, R5
+5A7E    // 9293 :   (suite)
+3740    // 9294 : SW   R3, 0(R5)
+4A90    // 9295 : LI   R5, X_MAX   ; STV  R4, X_MAX, R5
+5A7E    // 9296 :   (suite)
+3940    // 9297 : SW   R4, 0(R5)
+4A91    // 9298 : LI   R5, X_CNT   ; STV  R0, X_CNT, R5
+5A7E    // 9299 :   (suite)
+3140    // 929A : SW   R0, 0(R5)
+4A92    // 929B : LI   R5, X_HAVE   ; STV  R0, X_HAVE, R5
+5A7E    // 929C :   (suite)
+3140    // 929D : SW   R0, 0(R5)
+4A93    // 929E : LI   R5, X_ODD   ; STV  R0, X_ODD, R5
+5A7E    // 929F :   (suite)
+3140    // 92A0 : SW   R0, 0(R5)
+4285    // 92A1 : LI   R1, X_RREM         ; fichier fini ?
+527E    // 92A2 :   (suite)
+2440    // 92A3 : LW   R2, 0(R1)
+2641    // 92A4 : LW   R3, 1(R1)
+049B    // 92A5 : OR   R2, R2, R3
+6271    // 92A6 : BEQ  x_rr_eof
+4293    // 92A7 : LI   R1, X_ODD   ; LDV  R1, X_ODD          ; un octet haut en attente : on finit son mot meme si la limite est atteinte
+527E    // 92A8 :   (suite)
+2240    // 92A9 : LW   R1, 0(R1)
+0043    // 92AA : TST  R1
+6408    // 92AB : BNE  x_rr_go
+4291    // 92AC : LI   R1, X_CNT   ; LDV  R1, X_CNT
 527E    // 92AD :   (suite)
 2240    // 92AE : LW   R1, 0(R1)
-0263    // 92AF : OR   R1, R1, R4
-4493    // 92B0 : LI   R2, X_ODD   ; STV  R0, X_ODD, R2
-547E    // 92B1 :   (suite)
-3080    // 92B2 : SW   R0, 0(R2)
-6004    // 92B3 : J    x_rr_put
-440D    // 92B4 : LLI  R2, 13             ; mode 1 : un octet par mot, CR supprimes
-0111    // 92B5 : CMP  R4, R2
-639A    // 92B6 : BEQ  x_rr_lp
-0300    // 92B7 : MOV  R1, R4
-448E    // 92B8 : LI   R2, X_DST   ; LDV  R2, X_DST
-547E    // 92B9 :   (suite)
-2480    // 92BA : LW   R2, 0(R2)
-3280    // 92BB : SW   R1, 0(R2)
-1481    // 92BC : ADDI R2, R2, 1
-468E    // 92BD : LI   R3, X_DST   ; STV  R2, X_DST, R3
-567E    // 92BE :   (suite)
-34C0    // 92BF : SW   R2, 0(R3)
-4491    // 92C0 : LI   R2, X_CNT   ; LDV  R2, X_CNT
-547E    // 92C1 :   (suite)
-2480    // 92C2 : LW   R2, 0(R2)
-1481    // 92C3 : ADDI R2, R2, 1
-4691    // 92C4 : LI   R3, X_CNT   ; STV  R2, X_CNT, R3
-567E    // 92C5 :   (suite)
-34C0    // 92C6 : SW   R2, 0(R3)
-6189    // 92C7 : J    x_rr_lp
-4293    // 92C8 : LI   R1, X_ODD   ; LDV  R1, X_ODD          ; mode 0 : dernier octet seul, complete par 0
-527E    // 92C9 :   (suite)
-2240    // 92CA : LW   R1, 0(R1)
-0043    // 92CB : TST  R1
-6215    // 92CC : BEQ  x_rr_end
-4294    // 92CD : LI   R1, X_HOLD   ; LDV  R1, X_HOLD
-527E    // 92CE :   (suite)
-2240    // 92CF : LW   R1, 0(R1)
-4493    // 92D0 : LI   R2, X_ODD   ; STV  R0, X_ODD, R2
-547E    // 92D1 :   (suite)
-3080    // 92D2 : SW   R0, 0(R2)
-448E    // 92D3 : LI   R2, X_DST   ; LDV  R2, X_DST
-547E    // 92D4 :   (suite)
-2480    // 92D5 : LW   R2, 0(R2)
-3280    // 92D6 : SW   R1, 0(R2)
-1481    // 92D7 : ADDI R2, R2, 1
-468E    // 92D8 : LI   R3, X_DST   ; STV  R2, X_DST, R3
-567E    // 92D9 :   (suite)
-34C0    // 92DA : SW   R2, 0(R3)
-4491    // 92DB : LI   R2, X_CNT   ; LDV  R2, X_CNT
+4490    // 92AF : LI   R2, X_MAX   ; LDV  R2, X_MAX
+547E    // 92B0 :   (suite)
+2480    // 92B1 : LW   R2, 0(R2)
+0051    // 92B2 : CMP  R1, R2
+6C7E    // 92B3 : BGEU x_rr_end           ; il n'y a plus de place pour un mot
+4292    // 92B4 : LI   R1, X_HAVE   ; LDV  R1, X_HAVE         ; le secteur courant est-il charge ?
+527E    // 92B5 :   (suite)
+2240    // 92B6 : LW   R1, 0(R1)
+0043    // 92B7 : TST  R1
+6403    // 92B8 : BNE  x_rr_by
+7086    // 92B9 : CALL x_rload
+0043    // 92BA : TST  R1
+6477    // 92BB : BNE  x_rr_ret
+4284    // 92BC : LI   R1, X_ROFF   ; LDV  R1, X_ROFF         ; octet courant
+527E    // 92BD :   (suite)
+2240    // 92BE : LW   R1, 0(R1)
+4401    // 92BF : LLI  R2, 1
+0656    // 92C0 : SRL  R3, R1, R2
+4400    // 92C1 : LI   R2, SECBUF
+547C    // 92C2 :   (suite)
+06D0    // 92C3 : ADD  R3, R3, R2
+26C0    // 92C4 : LW   R3, 0(R3)          ; le mot qui le contient
+4401    // 92C5 : LLI  R2, 1
+0452    // 92C6 : AND  R2, R1, R2
+6402    // 92C7 : BNE  x_rr_lo
+4408    // 92C8 : LLI  R2, 8
+06D6    // 92C9 : SRL  R3, R3, R2         ; indice pair : octet haut
+44FF    // 92CA : LLI  R2, 0xFF
+08D2    // 92CB : AND  R4, R3, R2         ; R4 = l'octet
+1241    // 92CC : ADDI R1, R1, 1          ; avance : position, octets restants
+4484    // 92CD : LI   R2, X_ROFF   ; STV  R1, X_ROFF, R2
+547E    // 92CE :   (suite)
+3280    // 92CF : SW   R1, 0(R2)
+4285    // 92D0 : LI   R1, X_RREM   ; SUBK X_RREM, 1
+527E    // 92D1 :   (suite)
+4401    // 92D2 : LLI  R2, 1
+72F7    // 92D3 : CALL rl_m32subk
+4284    // 92D4 : LI   R1, X_ROFF   ; LDV  R1, X_ROFF
+527E    // 92D5 :   (suite)
+2240    // 92D6 : LW   R1, 0(R1)
+4400    // 92D7 : LI   R2, 512
+5402    // 92D8 :   (suite)
+0051    // 92D9 : CMP  R1, R2
+640D    // 92DA : BNE  x_rr_em
+4484    // 92DB : LI   R2, X_ROFF   ; STV  R0, X_ROFF, R2     ; fin du secteur : le suivant (cluster suivant quand SECS = SPC, dans x_rload)
 547E    // 92DC :   (suite)
-2480    // 92DD : LW   R2, 0(R2)
-1481    // 92DE : ADDI R2, R2, 1
-4691    // 92DF : LI   R3, X_CNT   ; STV  R2, X_CNT, R3
-567E    // 92E0 :   (suite)
-34C0    // 92E1 : SW   R2, 0(R3)
-0200    // 92E2 : MOV  R1, R0
-4491    // 92E3 : LI   R2, X_CNT   ; LDV  R2, X_CNT          ; R2 = mots ecrits (R1 deja pose)
-547E    // 92E4 :   (suite)
-2480    // 92E5 : LW   R2, 0(R2)
-2B80    // 92E6 : POP  R5
-1D81    // 92E7 :   (suite)
-2980    // 92E8 : POP  R4
-1D81    // 92E9 :   (suite)
-2F80    // 92EA : POP  R7
-1D81    // 92EB :   (suite)
-81C0    // 92EC : RET
-4209    // 92ED : LI   R1, E_STATE
-5210    // 92EE :   (suite)
-61F3    // 92EF : J    x_rr_ret
-1DBF    // 92F0 : PUSH R7
-3F80    // 92F1 :   (suite)
-4283    // 92F2 : LI   R1, X_RSEC   ; LDV  R1, X_RSEC
-527E    // 92F3 :   (suite)
-2240    // 92F4 : LW   R1, 0(R1)
-44A2    // 92F5 : LI   R2, FS_SPC   ; LDV  R2, FS_SPC
-547E    // 92F6 :   (suite)
-2480    // 92F7 : LW   R2, 0(R2)
-0051    // 92F8 : CMP  R1, R2
-6A13    // 92F9 : BLTU x_rl_ok
-42B7    // 92FA : LI   R1, CLU   ; CP32 CLU, X_RCL         ; fin du cluster : suivant dans la chaine
-527E    // 92FB :   (suite)
-4481    // 92FC : LI   R2, X_RCL
-547E    // 92FD :   (suite)
-720D    // 92FE : CALL rl_m32cp
-71F1    // 92FF : CALL rl_fat_get
-0043    // 9300 : TST  R1
-642D    // 9301 : BNE  x_rl_r
-720F    // 9302 : CALL rl_nxt_end
-0043    // 9303 : TST  R1
-6428    // 9304 : BNE  x_rl_cor           ; la chaine s'arrete alors qu'il reste des octets
-4281    // 9305 : LI   R1, X_RCL   ; CP32 X_RCL, NXT
-527E    // 9306 :   (suite)
-44B9    // 9307 : LI   R2, NXT
-547E    // 9308 :   (suite)
-7202    // 9309 : CALL rl_m32cp
-4483    // 930A : LI   R2, X_RSEC   ; STV  R0, X_RSEC, R2
-547E    // 930B :   (suite)
-3080    // 930C : SW   R0, 0(R2)
-4281    // 930D : LI   R1, X_RCL          ; cluster 0 ou 1 : FAT incoherente
-527E    // 930E :   (suite)
-2441    // 930F : LW   R2, 1(R1)
-0083    // 9310 : TST  R2
-6404    // 9311 : BNE  x_rl_g
-2440    // 9312 : LW   R2, 0(R1)
-4602    // 9313 : LLI  R3, 2
-0099    // 9314 : CMP  R2, R3
-6A17    // 9315 : BLTU x_rl_cor
-42B7    // 9316 : x_rl_g: LI   R1, CLU   ; x_rl_g: CP32 CLU, X_RCL
-527E    // 9317 :   (suite)
-4481    // 9318 : LI   R2, X_RCL
-547E    // 9319 :   (suite)
-71F1    // 931A : CALL rl_m32cp
-71D2    // 931B : CALL rl_clu2lba
-4483    // 931C : LI   R2, X_RSEC   ; LDV  R2, X_RSEC
-547E    // 931D :   (suite)
-2480    // 931E : LW   R2, 0(R2)
-42B5    // 931F : LI   R1, LBA
-527E    // 9320 :   (suite)
-71E7    // 9321 : CALL rl_m32addk
-4400    // 9322 : LI   R2, SECBUF
-547C    // 9323 :   (suite)
-71DE    // 9324 : CALL rl_lba_rd
-0043    // 9325 : TST  R1
-6408    // 9326 : BNE  x_rl_r
-4201    // 9327 : LLI  R1, 1
-4492    // 9328 : LI   R2, X_HAVE   ; STV  R1, X_HAVE, R2
-547E    // 9329 :   (suite)
-3280    // 932A : SW   R1, 0(R2)
-0200    // 932B : MOV  R1, R0
-6002    // 932C : J    x_rl_r
-4207    // 932D : LI   R1, E_CORR
-5210    // 932E :   (suite)
-2F80    // 932F : x_rl_r: POP  R7
-1D81    // 9330 :   (suite)
-81C0    // 9331 : RET
-1DBF    // 9332 : PUSH R7
-3F80    // 9333 :   (suite)
-1DBF    // 9334 : PUSH R4
-3980    // 9335 :   (suite)
-1DBF    // 9336 : PUSH R5
-3B80    // 9337 :   (suite)
-4487    // 9338 : LI   R2, X_WON   ; STV  R0, X_WON, R2
-547E    // 9339 :   (suite)
-3080    // 933A : SW   R0, 0(R2)
-71BB    // 933B : CALL rl_fs_ens
-0043    // 933C : TST  R1
-6450    // 933D : BNE  x_wo_r
-71C1    // 933E : CALL rl_fsi_inv
-0043    // 933F : TST  R1
-644D    // 9340 : BNE  x_wo_r
-71B8    // 9341 : CALL rl_fs_find
-0043    // 9342 : TST  R1
-6210    // 9343 : BEQ  x_wo_ex
-4402    // 9344 : LI   R2, E_NOTF
-5410    // 9345 :   (suite)
-0051    // 9346 : CMP  R1, R2
-6446    // 9347 : BNE  x_wo_r
-71B4    // 9348 : CALL rl_fs_slot            ; nouveau fichier : une entree libre
-0043    // 9349 : TST  R1
-6443    // 934A : BNE  x_wo_r
-42D4    // 934B : LI   R1, W_OCL   ; CLR32 W_OCL
-527E    // 934C :   (suite)
-3040    // 934D : SW   R0, 0(R1)
-3041    // 934E : SW   R0, 1(R1)
-4201    // 934F : LLI  R1, 1
-44FB    // 9350 : LI   R2, W_NEW   ; STV  R1, W_NEW, R2
-547E    // 9351 :   (suite)
-3280    // 9352 : SW   R1, 0(R2)
-6011    // 9353 : J    x_wo_go
-42CA    // 9354 : LI   R1, FS_ATTR   ; LDV  R1, FS_ATTR
-527E    // 9355 :   (suite)
-2240    // 9356 : LW   R1, 0(R1)
-4410    // 9357 : LLI  R2, 0x10
-0252    // 9358 : AND  R1, R1, R2
-6203    // 9359 : BEQ  x_wo_e2
-4208    // 935A : LI   R1, E_ISDIR
-5210    // 935B :   (suite)
-6031    // 935C : J    x_wo_r
-42D4    // 935D : LI   R1, W_OCL   ; CP32 W_OCL, FS_CL       ; remplacement : l'ancien contenu est libere a la fermeture
+3080    // 92DD : SW   R0, 0(R2)
+4492    // 92DE : LI   R2, X_HAVE   ; STV  R0, X_HAVE, R2
+547E    // 92DF :   (suite)
+3080    // 92E0 : SW   R0, 0(R2)
+4283    // 92E1 : LI   R1, X_RSEC   ; LDV  R1, X_RSEC
+527E    // 92E2 :   (suite)
+2240    // 92E3 : LW   R1, 0(R1)
+1241    // 92E4 : ADDI R1, R1, 1
+4483    // 92E5 : LI   R2, X_RSEC   ; STV  R1, X_RSEC, R2
+547E    // 92E6 :   (suite)
+3280    // 92E7 : SW   R1, 0(R2)
+428F    // 92E8 : LI   R1, X_MODE   ; LDV  R1, X_MODE
+527E    // 92E9 :   (suite)
+2240    // 92EA : LW   R1, 0(R1)
+0043    // 92EB : TST  R1
+6417    // 92EC : BNE  x_rr_m1
+4293    // 92ED : LI   R1, X_ODD   ; LDV  R1, X_ODD          ; mode 0 : 2 octets par mot, octet haut d'abord
+527E    // 92EE :   (suite)
+2240    // 92EF : LW   R1, 0(R1)
+0043    // 92F0 : TST  R1
+640A    // 92F1 : BNE  x_rr_od
+4408    // 92F2 : LLI  R2, 8
+0315    // 92F3 : SLL  R1, R4, R2
+4494    // 92F4 : LI   R2, X_HOLD   ; STV  R1, X_HOLD, R2
+547E    // 92F5 :   (suite)
+3280    // 92F6 : SW   R1, 0(R2)
+4201    // 92F7 : LLI  R1, 1
+4493    // 92F8 : LI   R2, X_ODD   ; STV  R1, X_ODD, R2
+547E    // 92F9 :   (suite)
+3280    // 92FA : SW   R1, 0(R2)
+61A5    // 92FB : J    x_rr_lp
+4294    // 92FC : LI   R1, X_HOLD   ; LDV  R1, X_HOLD
+527E    // 92FD :   (suite)
+2240    // 92FE : LW   R1, 0(R1)
+0263    // 92FF : OR   R1, R1, R4
+4493    // 9300 : LI   R2, X_ODD   ; STV  R0, X_ODD, R2
+547E    // 9301 :   (suite)
+3080    // 9302 : SW   R0, 0(R2)
+6004    // 9303 : J    x_rr_put
+440D    // 9304 : LLI  R2, 13             ; mode 1 : un octet par mot, CR supprimes
+0111    // 9305 : CMP  R4, R2
+639A    // 9306 : BEQ  x_rr_lp
+0300    // 9307 : MOV  R1, R4
+448E    // 9308 : LI   R2, X_DST   ; LDV  R2, X_DST
+547E    // 9309 :   (suite)
+2480    // 930A : LW   R2, 0(R2)
+3280    // 930B : SW   R1, 0(R2)
+1481    // 930C : ADDI R2, R2, 1
+468E    // 930D : LI   R3, X_DST   ; STV  R2, X_DST, R3
+567E    // 930E :   (suite)
+34C0    // 930F : SW   R2, 0(R3)
+4491    // 9310 : LI   R2, X_CNT   ; LDV  R2, X_CNT
+547E    // 9311 :   (suite)
+2480    // 9312 : LW   R2, 0(R2)
+1481    // 9313 : ADDI R2, R2, 1
+4691    // 9314 : LI   R3, X_CNT   ; STV  R2, X_CNT, R3
+567E    // 9315 :   (suite)
+34C0    // 9316 : SW   R2, 0(R3)
+6189    // 9317 : J    x_rr_lp
+4293    // 9318 : LI   R1, X_ODD   ; LDV  R1, X_ODD          ; mode 0 : dernier octet seul, complete par 0
+527E    // 9319 :   (suite)
+2240    // 931A : LW   R1, 0(R1)
+0043    // 931B : TST  R1
+6215    // 931C : BEQ  x_rr_end
+4294    // 931D : LI   R1, X_HOLD   ; LDV  R1, X_HOLD
+527E    // 931E :   (suite)
+2240    // 931F : LW   R1, 0(R1)
+4493    // 9320 : LI   R2, X_ODD   ; STV  R0, X_ODD, R2
+547E    // 9321 :   (suite)
+3080    // 9322 : SW   R0, 0(R2)
+448E    // 9323 : LI   R2, X_DST   ; LDV  R2, X_DST
+547E    // 9324 :   (suite)
+2480    // 9325 : LW   R2, 0(R2)
+3280    // 9326 : SW   R1, 0(R2)
+1481    // 9327 : ADDI R2, R2, 1
+468E    // 9328 : LI   R3, X_DST   ; STV  R2, X_DST, R3
+567E    // 9329 :   (suite)
+34C0    // 932A : SW   R2, 0(R3)
+4491    // 932B : LI   R2, X_CNT   ; LDV  R2, X_CNT
+547E    // 932C :   (suite)
+2480    // 932D : LW   R2, 0(R2)
+1481    // 932E : ADDI R2, R2, 1
+4691    // 932F : LI   R3, X_CNT   ; STV  R2, X_CNT, R3
+567E    // 9330 :   (suite)
+34C0    // 9331 : SW   R2, 0(R3)
+0200    // 9332 : MOV  R1, R0
+4491    // 9333 : LI   R2, X_CNT   ; LDV  R2, X_CNT          ; R2 = mots ecrits (R1 deja pose)
+547E    // 9334 :   (suite)
+2480    // 9335 : LW   R2, 0(R2)
+2B80    // 9336 : POP  R5
+1D81    // 9337 :   (suite)
+2980    // 9338 : POP  R4
+1D81    // 9339 :   (suite)
+2F80    // 933A : POP  R7
+1D81    // 933B :   (suite)
+81C0    // 933C : RET
+4209    // 933D : LI   R1, E_STATE
+5210    // 933E :   (suite)
+61F3    // 933F : J    x_rr_ret
+1DBF    // 9340 : PUSH R7
+3F80    // 9341 :   (suite)
+4283    // 9342 : LI   R1, X_RSEC   ; LDV  R1, X_RSEC
+527E    // 9343 :   (suite)
+2240    // 9344 : LW   R1, 0(R1)
+44A2    // 9345 : LI   R2, FS_SPC   ; LDV  R2, FS_SPC
+547E    // 9346 :   (suite)
+2480    // 9347 : LW   R2, 0(R2)
+0051    // 9348 : CMP  R1, R2
+6A13    // 9349 : BLTU x_rl_ok
+42B7    // 934A : LI   R1, CLU   ; CP32 CLU, X_RCL         ; fin du cluster : suivant dans la chaine
+527E    // 934B :   (suite)
+4481    // 934C : LI   R2, X_RCL
+547E    // 934D :   (suite)
+7279    // 934E : CALL rl_m32cp
+725A    // 934F : CALL rl_fat_get
+0043    // 9350 : TST  R1
+642D    // 9351 : BNE  x_rl_r
+727B    // 9352 : CALL rl_nxt_end
+0043    // 9353 : TST  R1
+6428    // 9354 : BNE  x_rl_cor           ; la chaine s'arrete alors qu'il reste des octets
+4281    // 9355 : LI   R1, X_RCL   ; CP32 X_RCL, NXT
+527E    // 9356 :   (suite)
+44B9    // 9357 : LI   R2, NXT
+547E    // 9358 :   (suite)
+726E    // 9359 : CALL rl_m32cp
+4483    // 935A : LI   R2, X_RSEC   ; STV  R0, X_RSEC, R2
+547E    // 935B :   (suite)
+3080    // 935C : SW   R0, 0(R2)
+4281    // 935D : LI   R1, X_RCL          ; cluster 0 ou 1 : FAT incoherente
 527E    // 935E :   (suite)
-44C8    // 935F : LI   R2, FS_CL
-547E    // 9360 :   (suite)
-71AA    // 9361 : CALL rl_m32cp
-44FB    // 9362 : LI   R2, W_NEW   ; STV  R0, W_NEW, R2
-547E    // 9363 :   (suite)
-3080    // 9364 : SW   R0, 0(R2)
-42D1    // 9365 : LI   R1, W_DLBA   ; CP32 W_DLBA, DLBA
-527E    // 9366 :   (suite)
-44C4    // 9367 : LI   R2, DLBA
-547E    // 9368 :   (suite)
-71A2    // 9369 : CALL rl_m32cp
-42C3    // 936A : LI   R1, DOFF   ; LDV  R1, DOFF
-527E    // 936B :   (suite)
-2240    // 936C : LW   R1, 0(R1)
-44D3    // 936D : LI   R2, W_DOFF   ; STV  R1, W_DOFF, R2
-547E    // 936E :   (suite)
-3280    // 936F : SW   R1, 0(R2)
-42D6    // 9370 : LI   R1, W_FC   ; CLR32 W_FC
-527E    // 9371 :   (suite)
-3040    // 9372 : SW   R0, 0(R1)
-3041    // 9373 : SW   R0, 1(R1)
-42DF    // 9374 : LI   R1, PREV   ; CLR32 PREV
-527E    // 9375 :   (suite)
-3040    // 9376 : SW   R0, 0(R1)
-3041    // 9377 : SW   R0, 1(R1)
-42D8    // 9378 : LI   R1, FS_LEN   ; CLR32 FS_LEN
-527E    // 9379 :   (suite)
-3040    // 937A : SW   R0, 0(R1)
-3041    // 937B : SW   R0, 1(R1)
-0800    // 937C : MOV  R4, R0             ; copie du nom FS_N  X_WN (6 mots)
-42CB    // 937D : x_wo_n: LI   R1, FS_N
-527E    // 937E :   (suite)
-0260    // 937F : ADD  R1, R1, R4
-2440    // 9380 : LW   R2, 0(R1)
-4288    // 9381 : LI   R1, X_WN
-527E    // 9382 :   (suite)
-0260    // 9383 : ADD  R1, R1, R4
-3440    // 9384 : SW   R2, 0(R1)
-1901    // 9385 : ADDI R4, R4, 1
-4406    // 9386 : LLI  R2, 6
-0111    // 9387 : CMP  R4, R2
-65F4    // 9388 : BNE  x_wo_n
-4201    // 9389 : LLI  R1, 1
-4487    // 938A : LI   R2, X_WON   ; STV  R1, X_WON, R2
-547E    // 938B :   (suite)
-3280    // 938C : SW   R1, 0(R2)
-0200    // 938D : MOV  R1, R0
-2B80    // 938E : x_wo_r: POP  R5
-1D81    // 938F :   (suite)
-2980    // 9390 : POP  R4
-1D81    // 9391 :   (suite)
-2F80    // 9392 : POP  R7
-1D81    // 9393 :   (suite)
-81C0    // 9394 : RET
-1DBF    // 9395 : x_wapp: PUSH R7
-3F80    // 9396 :   (suite)
-1DBF    // 9397 : PUSH R4
-3980    // 9398 :   (suite)
-1DBF    // 9399 : PUSH R5
-3B80    // 939A :   (suite)
-4A87    // 939B : LI   R5, X_WON   ; LDV  R5, X_WON
-5A7E    // 939C :   (suite)
-2B40    // 939D : LW   R5, 0(R5)
-0143    // 939E : TST  R5
-624A    // 939F : BEQ  x_wa_st
-4A95    // 93A0 : LI   R5, X_SRC   ; STV  R2, X_SRC, R5
-5A7E    // 93A1 :   (suite)
-3540    // 93A2 : SW   R2, 0(R5)
-4A96    // 93A3 : LI   R5, X_SMODE   ; STV  R3, X_SMODE, R5
-5A7E    // 93A4 :   (suite)
-3740    // 93A5 : SW   R3, 0(R5)
-4A97    // 93A6 : LI   R5, X_SODD   ; STV  R0, X_SODD, R5
-5A7E    // 93A7 :   (suite)
-3140    // 93A8 : SW   R0, 0(R5)
-4A98    // 93A9 : LI   R5, X_N   ; STV  R4, X_N, R5
-5A7E    // 93AA :   (suite)
-3940    // 93AB : SW   R4, 0(R5)
-4298    // 93AC : LI   R1, X_N   ; LDV  R1, X_N
-527E    // 93AD :   (suite)
-2240    // 93AE : LW   R1, 0(R1)
-0043    // 93AF : TST  R1
-6237    // 93B0 : BEQ  x_wa_ok
-7041    // 93B1 : CALL x_wpos             ; X_BO = taille mod 512, X_POS = secteur dans le cluster
-429A    // 93B2 : LI   R1, X_BO   ; LDV  R1, X_BO
-527E    // 93B3 :   (suite)
-2240    // 93B4 : LW   R1, 0(R1)
-0043    // 93B5 : TST  R1
-6412    // 93B6 : BNE  x_wa_rm
-429B    // 93B7 : LI   R1, X_POS   ; LDV  R1, X_POS          ; debut de secteur ; debut de cluster aussi ?
-527E    // 93B8 :   (suite)
-2240    // 93B9 : LW   R1, 0(R1)
-0043    // 93BA : TST  R1
-6403    // 93BB : BNE  x_wa_nn
-7074    // 93BC : CALL x_wnew             ; oui : cluster neuf, relie a la chaine
-0043    // 93BD : TST  R1
-642D    // 93BE : BNE  x_wa_r
-7047    // 93BF : CALL x_wchunk
-4299    // 93C0 : LI   R1, X_C   ; LDV  R1, X_C
+2441    // 935F : LW   R2, 1(R1)
+0083    // 9360 : TST  R2
+6404    // 9361 : BNE  x_rl_g
+2440    // 9362 : LW   R2, 0(R1)
+4602    // 9363 : LLI  R3, 2
+0099    // 9364 : CMP  R2, R3
+6A17    // 9365 : BLTU x_rl_cor
+42B7    // 9366 : x_rl_g: LI   R1, CLU   ; x_rl_g: CP32 CLU, X_RCL
+527E    // 9367 :   (suite)
+4481    // 9368 : LI   R2, X_RCL
+547E    // 9369 :   (suite)
+725D    // 936A : CALL rl_m32cp
+723B    // 936B : CALL rl_clu2lba
+4483    // 936C : LI   R2, X_RSEC   ; LDV  R2, X_RSEC
+547E    // 936D :   (suite)
+2480    // 936E : LW   R2, 0(R2)
+42B5    // 936F : LI   R1, LBA
+527E    // 9370 :   (suite)
+7253    // 9371 : CALL rl_m32addk
+4400    // 9372 : LI   R2, SECBUF
+547C    // 9373 :   (suite)
+724A    // 9374 : CALL rl_lba_rd
+0043    // 9375 : TST  R1
+6408    // 9376 : BNE  x_rl_r
+4201    // 9377 : LLI  R1, 1
+4492    // 9378 : LI   R2, X_HAVE   ; STV  R1, X_HAVE, R2
+547E    // 9379 :   (suite)
+3280    // 937A : SW   R1, 0(R2)
+0200    // 937B : MOV  R1, R0
+6002    // 937C : J    x_rl_r
+4207    // 937D : LI   R1, E_CORR
+5210    // 937E :   (suite)
+2F80    // 937F : x_rl_r: POP  R7
+1D81    // 9380 :   (suite)
+81C0    // 9381 : RET
+1DBF    // 9382 : PUSH R7
+3F80    // 9383 :   (suite)
+1DBF    // 9384 : PUSH R4
+3980    // 9385 :   (suite)
+1DBF    // 9386 : PUSH R5
+3B80    // 9387 :   (suite)
+4487    // 9388 : LI   R2, X_WON   ; STV  R0, X_WON, R2
+547E    // 9389 :   (suite)
+3080    // 938A : SW   R0, 0(R2)
+7224    // 938B : CALL rl_fs_ens
+0043    // 938C : TST  R1
+6450    // 938D : BNE  x_wo_r
+722D    // 938E : CALL rl_fsi_inv
+0043    // 938F : TST  R1
+644D    // 9390 : BNE  x_wo_r
+7221    // 9391 : CALL rl_fs_find
+0043    // 9392 : TST  R1
+6210    // 9393 : BEQ  x_wo_ex
+4402    // 9394 : LI   R2, E_NOTF
+5410    // 9395 :   (suite)
+0051    // 9396 : CMP  R1, R2
+6446    // 9397 : BNE  x_wo_r
+7220    // 9398 : CALL rl_fs_slot            ; nouveau fichier : une entree libre
+0043    // 9399 : TST  R1
+6443    // 939A : BNE  x_wo_r
+42D4    // 939B : LI   R1, W_OCL   ; CLR32 W_OCL
+527E    // 939C :   (suite)
+3040    // 939D : SW   R0, 0(R1)
+3041    // 939E : SW   R0, 1(R1)
+4201    // 939F : LLI  R1, 1
+44FB    // 93A0 : LI   R2, W_NEW   ; STV  R1, W_NEW, R2
+547E    // 93A1 :   (suite)
+3280    // 93A2 : SW   R1, 0(R2)
+6011    // 93A3 : J    x_wo_go
+42CA    // 93A4 : LI   R1, FS_ATTR   ; LDV  R1, FS_ATTR
+527E    // 93A5 :   (suite)
+2240    // 93A6 : LW   R1, 0(R1)
+4410    // 93A7 : LLI  R2, 0x10
+0252    // 93A8 : AND  R1, R1, R2
+6203    // 93A9 : BEQ  x_wo_e2
+4208    // 93AA : LI   R1, E_ISDIR
+5210    // 93AB :   (suite)
+6031    // 93AC : J    x_wo_r
+42D4    // 93AD : LI   R1, W_OCL   ; CP32 W_OCL, FS_CL       ; remplacement : l'ancien contenu est libere a la fermeture
+527E    // 93AE :   (suite)
+44C8    // 93AF : LI   R2, FS_CL
+547E    // 93B0 :   (suite)
+7216    // 93B1 : CALL rl_m32cp
+44FB    // 93B2 : LI   R2, W_NEW   ; STV  R0, W_NEW, R2
+547E    // 93B3 :   (suite)
+3080    // 93B4 : SW   R0, 0(R2)
+42D1    // 93B5 : LI   R1, W_DLBA   ; CP32 W_DLBA, DLBA
+527E    // 93B6 :   (suite)
+44C4    // 93B7 : LI   R2, DLBA
+547E    // 93B8 :   (suite)
+720E    // 93B9 : CALL rl_m32cp
+42C3    // 93BA : LI   R1, DOFF   ; LDV  R1, DOFF
+527E    // 93BB :   (suite)
+2240    // 93BC : LW   R1, 0(R1)
+44D3    // 93BD : LI   R2, W_DOFF   ; STV  R1, W_DOFF, R2
+547E    // 93BE :   (suite)
+3280    // 93BF : SW   R1, 0(R2)
+42D6    // 93C0 : LI   R1, W_FC   ; CLR32 W_FC
 527E    // 93C1 :   (suite)
-2240    // 93C2 : LW   R1, 0(R1)
-4400    // 93C3 : LI   R2, 512
-5402    // 93C4 :   (suite)
-0051    // 93C5 : CMP  R1, R2
-6209    // 93C6 : BEQ  x_wa_fl            ; secteur entier : rien a effacer d'avance
-7060    // 93C7 : CALL x_zero
-6007    // 93C8 : J    x_wa_fl
-703D    // 93C9 : CALL x_wchunk
-704C    // 93CA : CALL x_wlba
-4400    // 93CB : LI   R2, SECBUF
-547C    // 93CC :   (suite)
-7135    // 93CD : CALL rl_lba_rd
-0043    // 93CE : TST  R1
-641C    // 93CF : BNE  x_wa_r
-7091    // 93D0 : CALL x_wfill
-7045    // 93D1 : CALL x_wlba
-4400    // 93D2 : LI   R2, SECBUF
-547C    // 93D3 :   (suite)
-7131    // 93D4 : CALL rl_lba_wr
-0043    // 93D5 : TST  R1
-6415    // 93D6 : BNE  x_wa_r
-42D8    // 93D7 : LI   R1, FS_LEN         ; taille += X_C
-527E    // 93D8 :   (suite)
-4499    // 93D9 : LI   R2, X_C   ; LDV  R2, X_C
-547E    // 93DA :   (suite)
-2480    // 93DB : LW   R2, 0(R2)
-712C    // 93DC : CALL rl_m32addk
-4298    // 93DD : LI   R1, X_N   ; LDV  R1, X_N
-527E    // 93DE :   (suite)
-2240    // 93DF : LW   R1, 0(R1)
-4499    // 93E0 : LI   R2, X_C   ; LDV  R2, X_C
-547E    // 93E1 :   (suite)
-2480    // 93E2 : LW   R2, 0(R2)
-0251    // 93E3 : SUB  R1, R1, R2
-4498    // 93E4 : LI   R2, X_N   ; STV  R1, X_N, R2
-547E    // 93E5 :   (suite)
-3280    // 93E6 : SW   R1, 0(R2)
-61C4    // 93E7 : J    x_wa_lp
-0200    // 93E8 : MOV  R1, R0
-6002    // 93E9 : J    x_wa_r
-4209    // 93EA : LI   R1, E_STATE
-5210    // 93EB :   (suite)
-2B80    // 93EC : x_wa_r: POP  R5
-1D81    // 93ED :   (suite)
-2980    // 93EE : POP  R4
-1D81    // 93EF :   (suite)
-2F80    // 93F0 : POP  R7
-1D81    // 93F1 :   (suite)
-81C0    // 93F2 : RET
-44D8    // 93F3 : x_wpos: LI   R2, FS_LEN   ; x_wpos: LDV  R2, FS_LEN
-547E    // 93F4 :   (suite)
-2480    // 93F5 : LW   R2, 0(R2)
-46FF    // 93F6 : LI   R3, 511
-5601    // 93F7 :   (suite)
-069A    // 93F8 : AND  R3, R2, R3
-429A    // 93F9 : LI   R1, X_BO   ; STV  R3, X_BO, R1
-527E    // 93FA :   (suite)
-3640    // 93FB : SW   R3, 0(R1)
-4209    // 93FC : LLI  R1, 9
-048E    // 93FD : SRL  R2, R2, R1
-42A2    // 93FE : LI   R1, FS_SPC   ; LDV  R1, FS_SPC
-527E    // 93FF :   (suite)
-2240    // 9400 : LW   R1, 0(R1)
-127F    // 9401 : ADDI R1, R1, -1
-048A    // 9402 : AND  R2, R2, R1         ; (nombre de secteurs par cluster : puissance de 2, 128 au plus : tient dans le mot bas)
-429B    // 9403 : LI   R1, X_POS   ; STV  R2, X_POS, R1
-527E    // 9404 :   (suite)
-3440    // 9405 : SW   R2, 0(R1)
-81C0    // 9406 : RET
-4400    // 9407 : LI   R2, 512
-5402    // 9408 :   (suite)
-429A    // 9409 : LI   R1, X_BO   ; LDV  R1, X_BO
-527E    // 940A :   (suite)
-2240    // 940B : LW   R1, 0(R1)
-0489    // 940C : SUB  R2, R2, R1
-4298    // 940D : LI   R1, X_N   ; LDV  R1, X_N
-527E    // 940E :   (suite)
-2240    // 940F : LW   R1, 0(R1)
-0051    // 9410 : CMP  R1, R2
-6C01    // 9411 : BGEU x_wc1
-0440    // 9412 : MOV  R2, R1
-4299    // 9413 : x_wc1:  LI   R1, X_C   ; x_wc1:  STV  R2, X_C, R1
-527E    // 9414 :   (suite)
-3440    // 9415 : SW   R2, 0(R1)
-81C0    // 9416 : RET
-1DBF    // 9417 : x_wlba: PUSH R7
-3F80    // 9418 :   (suite)
-42B7    // 9419 : LI   R1, CLU   ; CP32 CLU, PREV
-527E    // 941A :   (suite)
-44DF    // 941B : LI   R2, PREV
-547E    // 941C :   (suite)
-70EE    // 941D : CALL rl_m32cp
-70CF    // 941E : CALL rl_clu2lba
-449B    // 941F : LI   R2, X_POS   ; LDV  R2, X_POS
-547E    // 9420 :   (suite)
-2480    // 9421 : LW   R2, 0(R2)
-42B5    // 9422 : LI   R1, LBA
-527E    // 9423 :   (suite)
-70E4    // 9424 : CALL rl_m32addk
-2F80    // 9425 : POP  R7
-1D81    // 9426 :   (suite)
-81C0    // 9427 : RET
-4200    // 9428 : x_zero: LI   R1, SECBUF
-527C    // 9429 :   (suite)
-4400    // 942A : LI   R2, SECBUF+256
-547D    // 942B :   (suite)
-3040    // 942C : x_zr_l: SW   R0, 0(R1)
-1241    // 942D : ADDI R1, R1, 1
-0051    // 942E : CMP  R1, R2
-65FC    // 942F : BNE  x_zr_l
-81C0    // 9430 : RET
-1DBF    // 9431 : x_wnew: PUSH R7
-3F80    // 9432 :   (suite)
-70B7    // 9433 : CALL rl_alloc_one          ; CLU = cluster neuf, deja marque  fin de chaine 
-0043    // 9434 : TST  R1
-6429    // 9435 : BNE  x_wn_r
-42DF    // 9436 : LI   R1, PREV
-527E    // 9437 :   (suite)
-2440    // 9438 : LW   R2, 0(R1)
-2641    // 9439 : LW   R3, 1(R1)
-049B    // 943A : OR   R2, R2, R3
-6406    // 943B : BNE  x_wn_lk
-42D6    // 943C : LI   R1, W_FC   ; CP32 W_FC, CLU          ; premier cluster du fichier
-527E    // 943D :   (suite)
-44B7    // 943E : LI   R2, CLU
-547E    // 943F :   (suite)
-70CB    // 9440 : CALL rl_m32cp
-6017    // 9441 : J    x_wn_set
-42BB    // 9442 : LI   R1, T1   ; CP32 T1, CLU            ; l'ancien dernier cluster pointe vers le neuf
-527E    // 9443 :   (suite)
-44B7    // 9444 : LI   R2, CLU
-547E    // 9445 :   (suite)
-70C5    // 9446 : CALL rl_m32cp
-42B7    // 9447 : LI   R1, CLU   ; CP32 CLU, PREV
-527E    // 9448 :   (suite)
-44DF    // 9449 : LI   R2, PREV
-547E    // 944A :   (suite)
-70C0    // 944B : CALL rl_m32cp
-42B9    // 944C : LI   R1, NXT   ; CP32 NXT, T1
-527E    // 944D :   (suite)
-44BB    // 944E : LI   R2, T1
-547E    // 944F :   (suite)
-70BB    // 9450 : CALL rl_m32cp
-70A2    // 9451 : CALL rl_fat_set
-0043    // 9452 : TST  R1
-640B    // 9453 : BNE  x_wn_r
-42B7    // 9454 : LI   R1, CLU   ; CP32 CLU, T1
-527E    // 9455 :   (suite)
-44BB    // 9456 : LI   R2, T1
-547E    // 9457 :   (suite)
-70B3    // 9458 : CALL rl_m32cp
-42DF    // 9459 : LI   R1, PREV   ; CP32 PREV, CLU
+3040    // 93C2 : SW   R0, 0(R1)
+3041    // 93C3 : SW   R0, 1(R1)
+42DF    // 93C4 : LI   R1, PREV   ; CLR32 PREV
+527E    // 93C5 :   (suite)
+3040    // 93C6 : SW   R0, 0(R1)
+3041    // 93C7 : SW   R0, 1(R1)
+42D8    // 93C8 : LI   R1, FS_LEN   ; CLR32 FS_LEN
+527E    // 93C9 :   (suite)
+3040    // 93CA : SW   R0, 0(R1)
+3041    // 93CB : SW   R0, 1(R1)
+0800    // 93CC : MOV  R4, R0             ; copie du nom FS_N  X_WN (6 mots)
+42CB    // 93CD : x_wo_n: LI   R1, FS_N
+527E    // 93CE :   (suite)
+0260    // 93CF : ADD  R1, R1, R4
+2440    // 93D0 : LW   R2, 0(R1)
+4288    // 93D1 : LI   R1, X_WN
+527E    // 93D2 :   (suite)
+0260    // 93D3 : ADD  R1, R1, R4
+3440    // 93D4 : SW   R2, 0(R1)
+1901    // 93D5 : ADDI R4, R4, 1
+4406    // 93D6 : LLI  R2, 6
+0111    // 93D7 : CMP  R4, R2
+65F4    // 93D8 : BNE  x_wo_n
+4201    // 93D9 : LLI  R1, 1
+4487    // 93DA : LI   R2, X_WON   ; STV  R1, X_WON, R2
+547E    // 93DB :   (suite)
+3280    // 93DC : SW   R1, 0(R2)
+0200    // 93DD : MOV  R1, R0
+2B80    // 93DE : x_wo_r: POP  R5
+1D81    // 93DF :   (suite)
+2980    // 93E0 : POP  R4
+1D81    // 93E1 :   (suite)
+2F80    // 93E2 : POP  R7
+1D81    // 93E3 :   (suite)
+81C0    // 93E4 : RET
+1DBF    // 93E5 : x_wapp: PUSH R7
+3F80    // 93E6 :   (suite)
+1DBF    // 93E7 : PUSH R4
+3980    // 93E8 :   (suite)
+1DBF    // 93E9 : PUSH R5
+3B80    // 93EA :   (suite)
+4A87    // 93EB : LI   R5, X_WON   ; LDV  R5, X_WON
+5A7E    // 93EC :   (suite)
+2B40    // 93ED : LW   R5, 0(R5)
+0143    // 93EE : TST  R5
+624A    // 93EF : BEQ  x_wa_st
+4A95    // 93F0 : LI   R5, X_SRC   ; STV  R2, X_SRC, R5
+5A7E    // 93F1 :   (suite)
+3540    // 93F2 : SW   R2, 0(R5)
+4A96    // 93F3 : LI   R5, X_SMODE   ; STV  R3, X_SMODE, R5
+5A7E    // 93F4 :   (suite)
+3740    // 93F5 : SW   R3, 0(R5)
+4A97    // 93F6 : LI   R5, X_SODD   ; STV  R0, X_SODD, R5
+5A7E    // 93F7 :   (suite)
+3140    // 93F8 : SW   R0, 0(R5)
+4A98    // 93F9 : LI   R5, X_N   ; STV  R4, X_N, R5
+5A7E    // 93FA :   (suite)
+3940    // 93FB : SW   R4, 0(R5)
+4298    // 93FC : LI   R1, X_N   ; LDV  R1, X_N
+527E    // 93FD :   (suite)
+2240    // 93FE : LW   R1, 0(R1)
+0043    // 93FF : TST  R1
+6237    // 9400 : BEQ  x_wa_ok
+7041    // 9401 : CALL x_wpos             ; X_BO = taille mod 512, X_POS = secteur dans le cluster
+429A    // 9402 : LI   R1, X_BO   ; LDV  R1, X_BO
+527E    // 9403 :   (suite)
+2240    // 9404 : LW   R1, 0(R1)
+0043    // 9405 : TST  R1
+6412    // 9406 : BNE  x_wa_rm
+429B    // 9407 : LI   R1, X_POS   ; LDV  R1, X_POS          ; debut de secteur ; debut de cluster aussi ?
+527E    // 9408 :   (suite)
+2240    // 9409 : LW   R1, 0(R1)
+0043    // 940A : TST  R1
+6403    // 940B : BNE  x_wa_nn
+7074    // 940C : CALL x_wnew             ; oui : cluster neuf, relie a la chaine
+0043    // 940D : TST  R1
+642D    // 940E : BNE  x_wa_r
+7047    // 940F : CALL x_wchunk
+4299    // 9410 : LI   R1, X_C   ; LDV  R1, X_C
+527E    // 9411 :   (suite)
+2240    // 9412 : LW   R1, 0(R1)
+4400    // 9413 : LI   R2, 512
+5402    // 9414 :   (suite)
+0051    // 9415 : CMP  R1, R2
+6209    // 9416 : BEQ  x_wa_fl            ; secteur entier : rien a effacer d'avance
+7060    // 9417 : CALL x_zero
+6007    // 9418 : J    x_wa_fl
+703D    // 9419 : CALL x_wchunk
+704C    // 941A : CALL x_wlba
+4400    // 941B : LI   R2, SECBUF
+547C    // 941C :   (suite)
+71A1    // 941D : CALL rl_lba_rd
+0043    // 941E : TST  R1
+641C    // 941F : BNE  x_wa_r
+7091    // 9420 : CALL x_wfill
+7045    // 9421 : CALL x_wlba
+4400    // 9422 : LI   R2, SECBUF
+547C    // 9423 :   (suite)
+719D    // 9424 : CALL rl_lba_wr
+0043    // 9425 : TST  R1
+6415    // 9426 : BNE  x_wa_r
+42D8    // 9427 : LI   R1, FS_LEN         ; taille += X_C
+527E    // 9428 :   (suite)
+4499    // 9429 : LI   R2, X_C   ; LDV  R2, X_C
+547E    // 942A :   (suite)
+2480    // 942B : LW   R2, 0(R2)
+7198    // 942C : CALL rl_m32addk
+4298    // 942D : LI   R1, X_N   ; LDV  R1, X_N
+527E    // 942E :   (suite)
+2240    // 942F : LW   R1, 0(R1)
+4499    // 9430 : LI   R2, X_C   ; LDV  R2, X_C
+547E    // 9431 :   (suite)
+2480    // 9432 : LW   R2, 0(R2)
+0251    // 9433 : SUB  R1, R1, R2
+4498    // 9434 : LI   R2, X_N   ; STV  R1, X_N, R2
+547E    // 9435 :   (suite)
+3280    // 9436 : SW   R1, 0(R2)
+61C4    // 9437 : J    x_wa_lp
+0200    // 9438 : MOV  R1, R0
+6002    // 9439 : J    x_wa_r
+4209    // 943A : LI   R1, E_STATE
+5210    // 943B :   (suite)
+2B80    // 943C : x_wa_r: POP  R5
+1D81    // 943D :   (suite)
+2980    // 943E : POP  R4
+1D81    // 943F :   (suite)
+2F80    // 9440 : POP  R7
+1D81    // 9441 :   (suite)
+81C0    // 9442 : RET
+44D8    // 9443 : x_wpos: LI   R2, FS_LEN   ; x_wpos: LDV  R2, FS_LEN
+547E    // 9444 :   (suite)
+2480    // 9445 : LW   R2, 0(R2)
+46FF    // 9446 : LI   R3, 511
+5601    // 9447 :   (suite)
+069A    // 9448 : AND  R3, R2, R3
+429A    // 9449 : LI   R1, X_BO   ; STV  R3, X_BO, R1
+527E    // 944A :   (suite)
+3640    // 944B : SW   R3, 0(R1)
+4209    // 944C : LLI  R1, 9
+048E    // 944D : SRL  R2, R2, R1
+42A2    // 944E : LI   R1, FS_SPC   ; LDV  R1, FS_SPC
+527E    // 944F :   (suite)
+2240    // 9450 : LW   R1, 0(R1)
+127F    // 9451 : ADDI R1, R1, -1
+048A    // 9452 : AND  R2, R2, R1         ; (nombre de secteurs par cluster : puissance de 2, 128 au plus : tient dans le mot bas)
+429B    // 9453 : LI   R1, X_POS   ; STV  R2, X_POS, R1
+527E    // 9454 :   (suite)
+3440    // 9455 : SW   R2, 0(R1)
+81C0    // 9456 : RET
+4400    // 9457 : LI   R2, 512
+5402    // 9458 :   (suite)
+429A    // 9459 : LI   R1, X_BO   ; LDV  R1, X_BO
 527E    // 945A :   (suite)
-44B7    // 945B : LI   R2, CLU
-547E    // 945C :   (suite)
-70AE    // 945D : CALL rl_m32cp
-0200    // 945E : MOV  R1, R0
-2F80    // 945F : x_wn_r: POP  R7
-1D81    // 9460 :   (suite)
-81C0    // 9461 : RET
-1DBF    // 9462 : PUSH R7
-3F80    // 9463 :   (suite)
-1DBF    // 9464 : PUSH R4
-3980    // 9465 :   (suite)
-1DBF    // 9466 : PUSH R5
-3B80    // 9467 :   (suite)
-489A    // 9468 : LI   R4, X_BO   ; LDV  R4, X_BO
-587E    // 9469 :   (suite)
-2900    // 946A : LW   R4, 0(R4)
-4A99    // 946B : LI   R5, X_C   ; LDV  R5, X_C
-5A7E    // 946C :   (suite)
-2B40    // 946D : LW   R5, 0(R5)
-0B28    // 946E : ADD  R5, R4, R5         ; R5 = indice de fin
-4201    // 946F : LLI  R1, 1
-030A    // 9470 : AND  R1, R4, R1
-620A    // 9471 : BEQ  x_wf_lp
-4601    // 9472 : LLI  R3, 1              ; on commence sur un octet bas : on vide cet octet bas (l'octet haut est deja la)
-071E    // 9473 : SRL  R3, R4, R3
-4400    // 9474 : LI   R2, SECBUF
-547C    // 9475 :   (suite)
-06D0    // 9476 : ADD  R3, R3, R2
-22C0    // 9477 : LW   R1, 0(R3)
-4408    // 9478 : LLI  R2, 8
-0256    // 9479 : SRL  R1, R1, R2
-0255    // 947A : SLL  R1, R1, R2
-32C0    // 947B : SW   R1, 0(R3)
-0129    // 947C : CMP  R4, R5
-6C12    // 947D : BGEU x_wf_r
-7018    // 947E : CALL x_sbyte            ; R1 = octet suivant de la source
-4401    // 947F : LLI  R2, 1
-0716    // 9480 : SRL  R3, R4, R2
-4400    // 9481 : LI   R2, SECBUF
-547C    // 9482 :   (suite)
-06D0    // 9483 : ADD  R3, R3, R2         ; R3 = adresse du mot
-4401    // 9484 : LLI  R2, 1
-0512    // 9485 : AND  R2, R4, R2
-6404    // 9486 : BNE  x_wf_od
-4408    // 9487 : LLI  R2, 8
-0255    // 9488 : SLL  R1, R1, R2         ; indice pair : le mot devient (octet << 8)
-32C0    // 9489 : SW   R1, 0(R3)
-6003    // 948A : J    x_wf_nx
-24C0    // 948B : LW   R2, 0(R3)          ; indice impair : l'octet bas, deja a 0, recoit l'octet
-0253    // 948C : OR   R1, R1, R2
-32C0    // 948D : SW   R1, 0(R3)
-1901    // 948E : ADDI R4, R4, 1
-61EC    // 948F : J    x_wf_lp
-2B80    // 9490 : x_wf_r: POP  R5
-1D81    // 9491 :   (suite)
-2980    // 9492 : POP  R4
-1D81    // 9493 :   (suite)
-2F80    // 9494 : POP  R7
-1D81    // 9495 :   (suite)
-81C0    // 9496 : RET
-4495    // 9497 : LI   R2, X_SRC   ; LDV  R2, X_SRC
-547E    // 9498 :   (suite)
-2480    // 9499 : LW   R2, 0(R2)
-2280    // 949A : LW   R1, 0(R2)
-4696    // 949B : LI   R3, X_SMODE   ; LDV  R3, X_SMODE
-567E    // 949C :   (suite)
-26C0    // 949D : LW   R3, 0(R3)
-00C3    // 949E : TST  R3
-640F    // 949F : BNE  x_sb_c
-4697    // 94A0 : LI   R3, X_SODD   ; LDV  R3, X_SODD
-567E    // 94A1 :   (suite)
-26C0    // 94A2 : LW   R3, 0(R3)
-00C3    // 94A3 : TST  R3
-6407    // 94A4 : BNE  x_sb_lo
-4601    // 94A5 : LLI  R3, 1              ; mode 0, 1er octet du mot : l'octet haut
-4497    // 94A6 : LI   R2, X_SODD   ; STV  R3, X_SODD, R2
+2240    // 945B : LW   R1, 0(R1)
+0489    // 945C : SUB  R2, R2, R1
+4298    // 945D : LI   R1, X_N   ; LDV  R1, X_N
+527E    // 945E :   (suite)
+2240    // 945F : LW   R1, 0(R1)
+0051    // 9460 : CMP  R1, R2
+6C01    // 9461 : BGEU x_wc1
+0440    // 9462 : MOV  R2, R1
+4299    // 9463 : x_wc1:  LI   R1, X_C   ; x_wc1:  STV  R2, X_C, R1
+527E    // 9464 :   (suite)
+3440    // 9465 : SW   R2, 0(R1)
+81C0    // 9466 : RET
+1DBF    // 9467 : x_wlba: PUSH R7
+3F80    // 9468 :   (suite)
+42B7    // 9469 : LI   R1, CLU   ; CP32 CLU, PREV
+527E    // 946A :   (suite)
+44DF    // 946B : LI   R2, PREV
+547E    // 946C :   (suite)
+715A    // 946D : CALL rl_m32cp
+7138    // 946E : CALL rl_clu2lba
+449B    // 946F : LI   R2, X_POS   ; LDV  R2, X_POS
+547E    // 9470 :   (suite)
+2480    // 9471 : LW   R2, 0(R2)
+42B5    // 9472 : LI   R1, LBA
+527E    // 9473 :   (suite)
+7150    // 9474 : CALL rl_m32addk
+2F80    // 9475 : POP  R7
+1D81    // 9476 :   (suite)
+81C0    // 9477 : RET
+4200    // 9478 : x_zero: LI   R1, SECBUF
+527C    // 9479 :   (suite)
+4400    // 947A : LI   R2, SECBUF+256
+547D    // 947B :   (suite)
+3040    // 947C : x_zr_l: SW   R0, 0(R1)
+1241    // 947D : ADDI R1, R1, 1
+0051    // 947E : CMP  R1, R2
+65FC    // 947F : BNE  x_zr_l
+81C0    // 9480 : RET
+1DBF    // 9481 : x_wnew: PUSH R7
+3F80    // 9482 :   (suite)
+7120    // 9483 : CALL rl_alloc_one          ; CLU = cluster neuf, deja marque  fin de chaine 
+0043    // 9484 : TST  R1
+6429    // 9485 : BNE  x_wn_r
+42DF    // 9486 : LI   R1, PREV
+527E    // 9487 :   (suite)
+2440    // 9488 : LW   R2, 0(R1)
+2641    // 9489 : LW   R3, 1(R1)
+049B    // 948A : OR   R2, R2, R3
+6406    // 948B : BNE  x_wn_lk
+42D6    // 948C : LI   R1, W_FC   ; CP32 W_FC, CLU          ; premier cluster du fichier
+527E    // 948D :   (suite)
+44B7    // 948E : LI   R2, CLU
+547E    // 948F :   (suite)
+7137    // 9490 : CALL rl_m32cp
+6017    // 9491 : J    x_wn_set
+42BB    // 9492 : LI   R1, T1   ; CP32 T1, CLU            ; l'ancien dernier cluster pointe vers le neuf
+527E    // 9493 :   (suite)
+44B7    // 9494 : LI   R2, CLU
+547E    // 9495 :   (suite)
+7131    // 9496 : CALL rl_m32cp
+42B7    // 9497 : LI   R1, CLU   ; CP32 CLU, PREV
+527E    // 9498 :   (suite)
+44DF    // 9499 : LI   R2, PREV
+547E    // 949A :   (suite)
+712C    // 949B : CALL rl_m32cp
+42B9    // 949C : LI   R1, NXT   ; CP32 NXT, T1
+527E    // 949D :   (suite)
+44BB    // 949E : LI   R2, T1
+547E    // 949F :   (suite)
+7127    // 94A0 : CALL rl_m32cp
+710B    // 94A1 : CALL rl_fat_set
+0043    // 94A2 : TST  R1
+640B    // 94A3 : BNE  x_wn_r
+42B7    // 94A4 : LI   R1, CLU   ; CP32 CLU, T1
+527E    // 94A5 :   (suite)
+44BB    // 94A6 : LI   R2, T1
 547E    // 94A7 :   (suite)
-3680    // 94A8 : SW   R3, 0(R2)
-4408    // 94A9 : LLI  R2, 8
-0256    // 94AA : SRL  R1, R1, R2
-81C0    // 94AB : RET
-4697    // 94AC : LI   R3, X_SODD   ; STV  R0, X_SODD, R3     ; mode 0, 2e octet : l'octet bas, puis mot suivant
-567E    // 94AD :   (suite)
-30C0    // 94AE : SW   R0, 0(R3)
-1481    // 94AF : x_sb_c: ADDI R2, R2, 1
-4695    // 94B0 : LI   R3, X_SRC   ; STV  R2, X_SRC, R3
-567E    // 94B1 :   (suite)
-34C0    // 94B2 : SW   R2, 0(R3)
-44FF    // 94B3 : LLI  R2, 0xFF
-0252    // 94B4 : AND  R1, R1, R2
-81C0    // 94B5 : RET
-1DBF    // 94B6 : PUSH R7
-3F80    // 94B7 :   (suite)
-1DBF    // 94B8 : PUSH R4
-3980    // 94B9 :   (suite)
-1DBF    // 94BA : PUSH R5                 ; meme etat de pile que fs_wr quand il arrive a fw_ent
-3B80    // 94BB :   (suite)
-4287    // 94BC : LI   R1, X_WON   ; LDV  R1, X_WON
-527E    // 94BD :   (suite)
-2240    // 94BE : LW   R1, 0(R1)
-0043    // 94BF : TST  R1
-6213    // 94C0 : BEQ  x_wcl_st
-4287    // 94C1 : LI   R1, X_WON   ; STV  R0, X_WON, R1
-527E    // 94C2 :   (suite)
-3040    // 94C3 : SW   R0, 0(R1)
-0800    // 94C4 : MOV  R4, R0             ; le nom du fichier en cours d'ecriture revient dans FS_N (un op 1 a pu le changer)
-4288    // 94C5 : LI   R1, X_WN
-527E    // 94C6 :   (suite)
-0260    // 94C7 : ADD  R1, R1, R4
-2440    // 94C8 : LW   R2, 0(R1)
-42CB    // 94C9 : LI   R1, FS_N
-527E    // 94CA :   (suite)
-0260    // 94CB : ADD  R1, R1, R4
-3440    // 94CC : SW   R2, 0(R1)
-1901    // 94CD : ADDI R4, R4, 1
-4406    // 94CE : LLI  R2, 6
-0111    // 94CF : CMP  R4, R2
-65F4    // 94D0 : BNE  x_wcl_n
-467C    // 94D1 : LI   R3, M_fw_ent       ; la fin de fs_wr : met a jour le dossier (nom, taille, 1er cluster), libere l'ancien contenu, rend R1
-560A    // 94D2 :   (suite)
-80C0    // 94D3 : JALR R0, R3, 0
-4209    // 94D4 : LI   R1, E_STATE
-5210    // 94D5 :   (suite)
-2B80    // 94D6 : POP  R5
-1D81    // 94D7 :   (suite)
-2980    // 94D8 : POP  R4
-1D81    // 94D9 :   (suite)
-2F80    // 94DA : POP  R7
-1D81    // 94DB :   (suite)
-81C0    // 94DC : RET
-48E2    // 94DD : x_gif:  LI   R4, x_gif_n
-5894    // 94DE :   (suite)
-4610    // 94DF : LI   R3, M_cmd_run
-560C    // 94E0 :   (suite)
-80C0    // 94E1 : JALR R0, R3, 0
-0020    // 94E2 : x_gif_n: .string " gif.imx"
-0067    // 94E3 :   (suite)
-0069    // 94E4 :   (suite)
-0066    // 94E5 :   (suite)
-002E    // 94E6 :   (suite)
-0069    // 94E7 :   (suite)
-006D    // 94E8 :   (suite)
-0078    // 94E9 :   (suite)
-0000    // 94EA :   (suite)
-46EF    // 94EB : rl_alloc_one: LI   R3, M_alloc_one
-5608    // 94EC :   (suite)
-80C0    // 94ED : JALR R0, R3, 0
-46C5    // 94EE : rl_clu2lba: LI   R3, M_clu2lba
-5605    // 94EF :   (suite)
-80C0    // 94F0 : JALR R0, R3, 0
-460C    // 94F1 : rl_fat_get: LI   R3, M_fat_get
-5606    // 94F2 :   (suite)
-80C0    // 94F3 : JALR R0, R3, 0
-4627    // 94F4 : rl_fat_set: LI   R3, M_fat_set
-5606    // 94F5 :   (suite)
-80C0    // 94F6 : JALR R0, R3, 0
-46BB    // 94F7 : rl_fs_ens: LI   R3, M_fs_ens
-5605    // 94F8 :   (suite)
-80C0    // 94F9 : JALR R0, R3, 0
-469F    // 94FA : rl_fs_find: LI   R3, M_fs_find
-5607    // 94FB :   (suite)
-80C0    // 94FC : JALR R0, R3, 0
-46D9    // 94FD : rl_fs_slot: LI   R3, M_fs_slot
-5607    // 94FE :   (suite)
-80C0    // 94FF : JALR R0, R3, 0
-46A6    // 9500 : rl_fsi_inv: LI   R3, M_fsi_inv
-5609    // 9501 :   (suite)
-80C0    // 9502 : JALR R0, R3, 0
-465E    // 9503 : rl_lba_rd: LI   R3, M_lba_rd
-5604    // 9504 :   (suite)
-80C0    // 9505 : JALR R0, R3, 0
-466D    // 9506 : rl_lba_wr: LI   R3, M_lba_wr
-5604    // 9507 :   (suite)
-80C0    // 9508 : JALR R0, R3, 0
-46F6    // 9509 : rl_m32addk: LI   R3, M_m32addk
-5603    // 950A :   (suite)
-80C0    // 950B : JALR R0, R3, 0
-46E1    // 950C : rl_m32cp: LI   R3, M_m32cp
-5603    // 950D :   (suite)
-80C0    // 950E : JALR R0, R3, 0
-460E    // 950F : rl_m32subk: LI   R3, M_m32subk
-5604    // 9510 :   (suite)
-80C0    // 9511 : JALR R0, R3, 0
-4659    // 9512 : rl_nxt_end: LI   R3, M_nxt_end
-5606    // 9513 :   (suite)
-80C0    // 9514 : JALR R0, R3, 0
-4651    // 9515 : rl_parse_hex: LI   R3, M_parse_hex
-5601    // 9516 :   (suite)
-80C0    // 9517 : JALR R0, R3, 0
+711F    // 94A8 : CALL rl_m32cp
+42DF    // 94A9 : LI   R1, PREV   ; CP32 PREV, CLU
+527E    // 94AA :   (suite)
+44B7    // 94AB : LI   R2, CLU
+547E    // 94AC :   (suite)
+711A    // 94AD : CALL rl_m32cp
+0200    // 94AE : MOV  R1, R0
+2F80    // 94AF : x_wn_r: POP  R7
+1D81    // 94B0 :   (suite)
+81C0    // 94B1 : RET
+1DBF    // 94B2 : PUSH R7
+3F80    // 94B3 :   (suite)
+1DBF    // 94B4 : PUSH R4
+3980    // 94B5 :   (suite)
+1DBF    // 94B6 : PUSH R5
+3B80    // 94B7 :   (suite)
+489A    // 94B8 : LI   R4, X_BO   ; LDV  R4, X_BO
+587E    // 94B9 :   (suite)
+2900    // 94BA : LW   R4, 0(R4)
+4A99    // 94BB : LI   R5, X_C   ; LDV  R5, X_C
+5A7E    // 94BC :   (suite)
+2B40    // 94BD : LW   R5, 0(R5)
+0B28    // 94BE : ADD  R5, R4, R5         ; R5 = indice de fin
+4201    // 94BF : LLI  R1, 1
+030A    // 94C0 : AND  R1, R4, R1
+620A    // 94C1 : BEQ  x_wf_lp
+4601    // 94C2 : LLI  R3, 1              ; on commence sur un octet bas : on vide cet octet bas (l'octet haut est deja la)
+071E    // 94C3 : SRL  R3, R4, R3
+4400    // 94C4 : LI   R2, SECBUF
+547C    // 94C5 :   (suite)
+06D0    // 94C6 : ADD  R3, R3, R2
+22C0    // 94C7 : LW   R1, 0(R3)
+4408    // 94C8 : LLI  R2, 8
+0256    // 94C9 : SRL  R1, R1, R2
+0255    // 94CA : SLL  R1, R1, R2
+32C0    // 94CB : SW   R1, 0(R3)
+0129    // 94CC : CMP  R4, R5
+6C12    // 94CD : BGEU x_wf_r
+7018    // 94CE : CALL x_sbyte            ; R1 = octet suivant de la source
+4401    // 94CF : LLI  R2, 1
+0716    // 94D0 : SRL  R3, R4, R2
+4400    // 94D1 : LI   R2, SECBUF
+547C    // 94D2 :   (suite)
+06D0    // 94D3 : ADD  R3, R3, R2         ; R3 = adresse du mot
+4401    // 94D4 : LLI  R2, 1
+0512    // 94D5 : AND  R2, R4, R2
+6404    // 94D6 : BNE  x_wf_od
+4408    // 94D7 : LLI  R2, 8
+0255    // 94D8 : SLL  R1, R1, R2         ; indice pair : le mot devient (octet << 8)
+32C0    // 94D9 : SW   R1, 0(R3)
+6003    // 94DA : J    x_wf_nx
+24C0    // 94DB : LW   R2, 0(R3)          ; indice impair : l'octet bas, deja a 0, recoit l'octet
+0253    // 94DC : OR   R1, R1, R2
+32C0    // 94DD : SW   R1, 0(R3)
+1901    // 94DE : ADDI R4, R4, 1
+61EC    // 94DF : J    x_wf_lp
+2B80    // 94E0 : x_wf_r: POP  R5
+1D81    // 94E1 :   (suite)
+2980    // 94E2 : POP  R4
+1D81    // 94E3 :   (suite)
+2F80    // 94E4 : POP  R7
+1D81    // 94E5 :   (suite)
+81C0    // 94E6 : RET
+4495    // 94E7 : LI   R2, X_SRC   ; LDV  R2, X_SRC
+547E    // 94E8 :   (suite)
+2480    // 94E9 : LW   R2, 0(R2)
+2280    // 94EA : LW   R1, 0(R2)
+4696    // 94EB : LI   R3, X_SMODE   ; LDV  R3, X_SMODE
+567E    // 94EC :   (suite)
+26C0    // 94ED : LW   R3, 0(R3)
+00C3    // 94EE : TST  R3
+640F    // 94EF : BNE  x_sb_c
+4697    // 94F0 : LI   R3, X_SODD   ; LDV  R3, X_SODD
+567E    // 94F1 :   (suite)
+26C0    // 94F2 : LW   R3, 0(R3)
+00C3    // 94F3 : TST  R3
+6407    // 94F4 : BNE  x_sb_lo
+4601    // 94F5 : LLI  R3, 1              ; mode 0, 1er octet du mot : l'octet haut
+4497    // 94F6 : LI   R2, X_SODD   ; STV  R3, X_SODD, R2
+547E    // 94F7 :   (suite)
+3680    // 94F8 : SW   R3, 0(R2)
+4408    // 94F9 : LLI  R2, 8
+0256    // 94FA : SRL  R1, R1, R2
+81C0    // 94FB : RET
+4697    // 94FC : LI   R3, X_SODD   ; STV  R0, X_SODD, R3     ; mode 0, 2e octet : l'octet bas, puis mot suivant
+567E    // 94FD :   (suite)
+30C0    // 94FE : SW   R0, 0(R3)
+1481    // 94FF : x_sb_c: ADDI R2, R2, 1
+4695    // 9500 : LI   R3, X_SRC   ; STV  R2, X_SRC, R3
+567E    // 9501 :   (suite)
+34C0    // 9502 : SW   R2, 0(R3)
+44FF    // 9503 : LLI  R2, 0xFF
+0252    // 9504 : AND  R1, R1, R2
+81C0    // 9505 : RET
+1DBF    // 9506 : PUSH R7
+3F80    // 9507 :   (suite)
+1DBF    // 9508 : PUSH R4
+3980    // 9509 :   (suite)
+1DBF    // 950A : PUSH R5                 ; meme etat de pile que fs_wr quand il arrive a fw_ent
+3B80    // 950B :   (suite)
+4287    // 950C : LI   R1, X_WON   ; LDV  R1, X_WON
+527E    // 950D :   (suite)
+2240    // 950E : LW   R1, 0(R1)
+0043    // 950F : TST  R1
+6213    // 9510 : BEQ  x_wcl_st
+4287    // 9511 : LI   R1, X_WON   ; STV  R0, X_WON, R1
+527E    // 9512 :   (suite)
+3040    // 9513 : SW   R0, 0(R1)
+0800    // 9514 : MOV  R4, R0             ; le nom du fichier en cours d'ecriture revient dans FS_N (un op 1 a pu le changer)
+4288    // 9515 : LI   R1, X_WN
+527E    // 9516 :   (suite)
+0260    // 9517 : ADD  R1, R1, R4
+2440    // 9518 : LW   R2, 0(R1)
+42CB    // 9519 : LI   R1, FS_N
+527E    // 951A :   (suite)
+0260    // 951B : ADD  R1, R1, R4
+3440    // 951C : SW   R2, 0(R1)
+1901    // 951D : ADDI R4, R4, 1
+4406    // 951E : LLI  R2, 6
+0111    // 951F : CMP  R4, R2
+65F4    // 9520 : BNE  x_wcl_n
+4677    // 9521 : LI   R3, M_fw_ent       ; la fin de fs_wr : met a jour le dossier (nom, taille, 1er cluster), libere l'ancien contenu, rend R1
+560A    // 9522 :   (suite)
+80C0    // 9523 : JALR R0, R3, 0
+4209    // 9524 : LI   R1, E_STATE
+5210    // 9525 :   (suite)
+2B80    // 9526 : POP  R5
+1D81    // 9527 :   (suite)
+2980    // 9528 : POP  R4
+1D81    // 9529 :   (suite)
+2F80    // 952A : POP  R7
+1D81    // 952B :   (suite)
+81C0    // 952C : RET
+0500    // 952D : x_ls:   MOV  R2, R4
+2280    // 952E : x_ls_s: LW   R1, 0(R2)
+4620    // 952F : LLI  R3, 0x20
+0059    // 9530 : CMP  R1, R3
+6402    // 9531 : BNE  x_ls_c
+1481    // 9532 : ADDI R2, R2, 1
+61FA    // 9533 : J    x_ls_s
+4667    // 9534 : x_ls_c: LI   R3, x_ls_t         ; compare a  /usb  (majuscules et minuscules : OU 0x20)
+5695    // 9535 :   (suite)
+2AC0    // 9536 : x_ls_l: LW   R5, 0(R3)
+0143    // 9537 : TST  R5
+620E    // 9538 : BEQ  x_ls_e
+2280    // 9539 : LW   R1, 0(R2)
+1481    // 953A : ADDI R2, R2, 1
+16C1    // 953B : ADDI R3, R3, 1
+1DBF    // 953C : PUSH R3
+3780    // 953D :   (suite)
+4620    // 953E : LLI  R3, 0x20
+025B    // 953F : OR   R1, R1, R3
+2780    // 9540 : POP  R3
+1D81    // 9541 :   (suite)
+0069    // 9542 : CMP  R1, R5
+63F2    // 9543 : BEQ  x_ls_l
+467D    // 9544 : x_ls_d: LI   R3, M_cmd_ls       ; autre chose : la carte SD
+560B    // 9545 :   (suite)
+80C0    // 9546 : JALR R0, R3, 0
+2280    // 9547 : x_ls_e: LW   R1, 0(R2)          ; apres  /usb  : fin, espace ou  / 
+0043    // 9548 : TST  R1
+6206    // 9549 : BEQ  x_usb
+4620    // 954A : LLI  R3, 0x20
+0059    // 954B : CMP  R1, R3
+6203    // 954C : BEQ  x_usb
+462F    // 954D : LLI  R3, 0x2F
+0059    // 954E : CMP  R1, R3
+65F4    // 954F : BNE  x_ls_d
+426C    // 9550 : x_usb:  LI   R1, x_usb_n
+5295    // 9551 :   (suite)
+7063    // 9552 : CALL rl_fs_pname
+705C    // 9553 : CALL rl_fs_ens
+0043    // 9554 : TST  R1
+6409    // 9555 : BNE  x_us_g
+705C    // 9556 : CALL rl_fs_find
+4402    // 9557 : LI   R2, E_NOTF
+5410    // 9558 :   (suite)
+0051    // 9559 : CMP  R1, R2
+6404    // 955A : BNE  x_us_g
+4275    // 955B : LI   R1, x_usb_m
+5295    // 955C :   (suite)
+7B13    // 955D : CALL x_puts
+6005    // 955E : J    x_us_m
+486C    // 955F : x_us_g: LI   R4, x_usb_n
+5895    // 9560 :   (suite)
+460B    // 9561 : LI   R3, M_cmd_run
+560C    // 9562 :   (suite)
+80C0    // 9563 : JALR R0, R3, 0
+4687    // 9564 : x_us_m: LI   R3, M_main
+5601    // 9565 :   (suite)
+80C0    // 9566 : JALR R0, R3, 0
+002F    // 9567 : x_ls_t:  .string "/usb"
+0075    // 9568 :   (suite)
+0073    // 9569 :   (suite)
+0062    // 956A :   (suite)
+0000    // 956B :   (suite)
+0020    // 956C : x_usb_n: .string " usb.imx"
+0075    // 956D :   (suite)
+0073    // 956E :   (suite)
+0062    // 956F :   (suite)
+002E    // 9570 :   (suite)
+0069    // 9571 :   (suite)
+006D    // 9572 :   (suite)
+0078    // 9573 :   (suite)
+0000    // 9574 :   (suite)
+0069    // 9575 : x_usb_m: .string "il faut USB.IMX sur la carte SD\r"
+006C    // 9576 :   (suite)
+0020    // 9577 :   (suite)
+0066    // 9578 :   (suite)
+0061    // 9579 :   (suite)
+0075    // 957A :   (suite)
+0074    // 957B :   (suite)
+0020    // 957C :   (suite)
+0055    // 957D :   (suite)
+0053    // 957E :   (suite)
+0042    // 957F :   (suite)
+002E    // 9580 :   (suite)
+0049    // 9581 :   (suite)
+004D    // 9582 :   (suite)
+0058    // 9583 :   (suite)
+0020    // 9584 :   (suite)
+0073    // 9585 :   (suite)
+0075    // 9586 :   (suite)
+0072    // 9587 :   (suite)
+0020    // 9588 :   (suite)
+006C    // 9589 :   (suite)
+0061    // 958A :   (suite)
+0020    // 958B :   (suite)
+0063    // 958C :   (suite)
+0061    // 958D :   (suite)
+0072    // 958E :   (suite)
+0074    // 958F :   (suite)
+0065    // 9590 :   (suite)
+0020    // 9591 :   (suite)
+0053    // 9592 :   (suite)
+0044    // 9593 :   (suite)
+000D    // 9594 :   (suite)
+0000    // 9595 :   (suite)
+489B    // 9596 : x_gif:  LI   R4, x_gif_n
+5895    // 9597 :   (suite)
+460B    // 9598 : LI   R3, M_cmd_run
+560C    // 9599 :   (suite)
+80C0    // 959A : JALR R0, R3, 0
+0020    // 959B : x_gif_n: .string " gif.imx"
+0067    // 959C :   (suite)
+0069    // 959D :   (suite)
+0066    // 959E :   (suite)
+002E    // 959F :   (suite)
+0069    // 95A0 :   (suite)
+006D    // 95A1 :   (suite)
+0078    // 95A2 :   (suite)
+0000    // 95A3 :   (suite)
+46EA    // 95A4 : rl_alloc_one: LI   R3, M_alloc_one
+5608    // 95A5 :   (suite)
+80C0    // 95A6 : JALR R0, R3, 0
+46C5    // 95A7 : rl_clu2lba: LI   R3, M_clu2lba
+5605    // 95A8 :   (suite)
+80C0    // 95A9 : JALR R0, R3, 0
+460C    // 95AA : rl_fat_get: LI   R3, M_fat_get
+5606    // 95AB :   (suite)
+80C0    // 95AC : JALR R0, R3, 0
+4627    // 95AD : rl_fat_set: LI   R3, M_fat_set
+5606    // 95AE :   (suite)
+80C0    // 95AF : JALR R0, R3, 0
+46BB    // 95B0 : rl_fs_ens: LI   R3, M_fs_ens
+5605    // 95B1 :   (suite)
+80C0    // 95B2 : JALR R0, R3, 0
+469A    // 95B3 : rl_fs_find: LI   R3, M_fs_find
+5607    // 95B4 :   (suite)
+80C0    // 95B5 : JALR R0, R3, 0
+462E    // 95B6 : rl_fs_pname: LI   R3, M_fs_pname
+5607    // 95B7 :   (suite)
+80C0    // 95B8 : JALR R0, R3, 0
+46D4    // 95B9 : rl_fs_slot: LI   R3, M_fs_slot
+5607    // 95BA :   (suite)
+80C0    // 95BB : JALR R0, R3, 0
+46A1    // 95BC : rl_fsi_inv: LI   R3, M_fsi_inv
+5609    // 95BD :   (suite)
+80C0    // 95BE : JALR R0, R3, 0
+465E    // 95BF : rl_lba_rd: LI   R3, M_lba_rd
+5604    // 95C0 :   (suite)
+80C0    // 95C1 : JALR R0, R3, 0
+466D    // 95C2 : rl_lba_wr: LI   R3, M_lba_wr
+5604    // 95C3 :   (suite)
+80C0    // 95C4 : JALR R0, R3, 0
+46F6    // 95C5 : rl_m32addk: LI   R3, M_m32addk
+5603    // 95C6 :   (suite)
+80C0    // 95C7 : JALR R0, R3, 0
+46E1    // 95C8 : rl_m32cp: LI   R3, M_m32cp
+5603    // 95C9 :   (suite)
+80C0    // 95CA : JALR R0, R3, 0
+460E    // 95CB : rl_m32subk: LI   R3, M_m32subk
+5604    // 95CC :   (suite)
+80C0    // 95CD : JALR R0, R3, 0
+4659    // 95CE : rl_nxt_end: LI   R3, M_nxt_end
+5606    // 95CF :   (suite)
+80C0    // 95D0 : JALR R0, R3, 0
+4651    // 95D1 : rl_parse_hex: LI   R3, M_parse_hex
+5601    // 95D2 :   (suite)
+80C0    // 95D3 : JALR R0, R3, 0

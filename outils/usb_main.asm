@@ -4,8 +4,10 @@
 ;  FICHIER GENERE par outils/mk_usb.py a partir de outils/usb_main.asm (ce fichier-ci) et du code FAT32 du moniteur
 ;  (outils/fs_fragment.asm) : ne pas le modifier a la main.
 ;
-;  Lancer :  run usb.imx          (ou python3 outils/im1send.py exemples/usb.asm)
-;  Le programme a sa propre ligne de commande :
+;  Au prompt du moniteur (ROM du §21) :  ls /usb   |   cp /usb/A.EXT [/sd/B.EXT]   |   cp /sd/A.EXT [/usb/B.EXT]
+;     la ROM charge USB.IMX depuis la carte SD ; il relit la ligne tapee (BUF, 0x0F10), fait la commande et rend la main.
+;  Lancer a la main :  run usb.imx          (ou python3 outils/im1send.py exemples/usb.asm)
+;  Le programme a alors sa propre ligne de commande :
 ;       ls                              liste la racine de la cle (fichiers et dossiers, avec les tailles)
 ;       cp /usb/NOM.EXT /sd/NOM.EXT     copie un fichier de la cle vers la racine de la carte SD, puis le RELIT et le COMPARE
 ;       cp /usb/NOM.EXT                 idem, avec le meme nom sur la SD
@@ -25,6 +27,16 @@
 
 usb_main:
         PUSH R7
+        LI   R4, 0x0F10           ; ligne tapee au moniteur : « ls /usb » ou « cp ... » (commandes de la ROM, rapport 15 §21) : une seule commande,
+        CALL skipsp               ;   puis retour au moniteur. Autre chose (« run usb.imx », « g 1100 ») : l'invite « usb> ».
+        LI   R1, k_ls
+        CALL kw
+        TST  R1
+        BNE  um_1l
+        LI   R1, k_cp
+        CALL kw
+        TST  R1
+        BNE  um_1c
         LI   R1, m_titre
         CALL ps
 um_lp:  LI   R1, m_prompt
@@ -73,6 +85,9 @@ um_ls:  CALL do_ls
         J    um_lp
 um_cp:  CALL do_cp
         J    um_lp
+um_1l:  CALL do_ls
+        J    um_q
+um_1c:  CALL do_cp
 um_q:   POP  R7
         RET
 
@@ -244,9 +259,30 @@ pe_cr:  LLI  R1, 13
         RET
 
 ; ---- ls ----
+;      R4 = argument : rien, « /usb » ou « /usb/ » ; un sous-dossier est refuse (racine seulement)
 do_ls:  PUSH R7
         PUSH R4
         PUSH R5
+        LW   R1, 0(R4)
+        TST  R1
+        BEQ  dl_go
+        LI   R1, p_usb0
+        CALL pfx
+        TST  R1
+        BEQ  dl_syn
+        LW   R1, 0(R4)
+        LLI  R2, 0x2F
+        CMP  R1, R2
+        BNE  dl_sp
+        ADDI R4, R4, 1
+dl_sp:  CALL skipsp
+        LW   R1, 0(R4)
+        TST  R1
+        BEQ  dl_go
+dl_syn: LI   R1, m_lsx
+        CALL ps
+        JAL  dl_end
+dl_go:
         STV  R0, FS_OK, R2        ; on remonte la cle a chaque commande (elle a pu etre changee)
         CALL fs_ens
         TST  R1
@@ -781,11 +817,13 @@ k_help:  .string "help"
 k_qm:    .string "?"
 p_usb:   .string "/usb/"
 p_sd:    .string "/sd/"
+p_usb0:  .string "/usb"
 m_titre: .string "USB : cle FAT32 (racine, noms 8.3) : ls, cp /usb/.. /sd/.., cp /sd/.. /usb/.. ? = aide\r"
 m_prompt: .string "usb> "
 m_inc:   .string "commande inconnue\r"
 m_aide:  .string "ls | cp /usb/NOM /sd/NOM | cp /sd/NOM /usb/NOM | q\r"
 m_dir:   .string "<DIR>"
+m_lsx:   .string "ERREUR : syntaxe : ls /usb (la racine de la cle seulement, pas de dossier)\r"
 m_abort: .string "copie annulee : aucune entree n'a ete creee sur la cle\r"
 m_fuite: .string "copie annulee : aucune entree n'a ete creee, mais des clusters de la cle ont pu rester occupes : verifier la cle sur le Mac (fsck)\r"
 m_incert: .string "copie interrompue : l'etat de la cle est INCERTAIN (le dossier a peut-etre ete ecrit) : verifier la cle sur le Mac (fsck) avant de s'en servir\r"
