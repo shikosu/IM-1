@@ -14,12 +14,12 @@
 ;    une GRILLE de 5 x 5 sommets (25 VERTEX + 20 LINE_V = 40 segments), penchee, qui tourne autour de la verticale (3 degres par image) ;
 ;    soit 33 VERTEX et 26 LINE_V (52 lignes) par image : 254 mots envoyes par image (SET_TARGET 5, CLEAR 3, grille 178, cube 65, SWAP 3).
 ;
-;  La carte annonce qu'elle connait LINE_V par GFX_STAT[11] = 1 (rapport 04 §2). Sur une carte qui ne l'annonce pas, 0x17 serait un code inconnu et le
+;  La carte annonce qu'elle connait LINE_V par GFX_STAT[12] = 1 (rapport 04 §2). Sur une carte qui ne l'annonce pas, 0x17 serait un code inconnu et le
 ;  2e mot serait lu comme une commande : le programme NE L'ENVOIE PAS, ecrit un message et rend la main (GFX_ID reste 0x6F01 : les programmes existants le
 ;  comparent exactement).
 ;
 ;  Ce que fait le programme :
-;    1. carte presente ? (LINK_STAT[2], GFX_ID 0x6F01) ; GFX_STAT[11] = 1 ? sinon message et fin ; auto-test de la SDRAM fini (GFX_STAT[8]) ;
+;    1. carte presente ? (LINK_STAT[2], GFX_ID 0x6F01) ; GFX_STAT[12] = 1 ? sinon message et fin ; auto-test de la SDRAM fini (GFX_STAT[8]) ;
 ;    2. controle : une image fixe (image IT du cycle) dessinee dans le tampon 0, avec 3 LINE_V exprès : une ligne tracee (100 -> 101) et trois rejetees
 ;       (un sommet derriere la camera, un hors format). Le programme attend GFX_STAT[1] = 0, verifie GFX_REJ (RJT), GFX_CERR (0), GFX_LOST (0) et RELIT
 ;       par la fenetre 0xE000 (GWIN_BANK) NCHK pixels dont la valeur vient d'un rendu independant (outils/mk_gfx_fil.py) ;
@@ -30,7 +30,7 @@
 ;    5. « RESULTAT : OK » ou « RESULTAT : ECHEC (...) » a l'ecran (ligne 29) et sur l'UART ; une touche : GFX_DISP = 0 (la carte redevient un ecran de
 ;       texte), ecran efface, retour au moniteur.
 ;
-;  Carte graphique absente (LINK_STAT[2] = 0) ou ne connaissant pas LINE_V (GFX_STAT[11] = 0) : message, fin (rien ne se bloque).
+;  Carte graphique absente (LINK_STAT[2] = 0) ou ne connaissant pas LINE_V (GFX_STAT[12] = 0) : message, fin (rien ne se bloque).
 ;  Lancer : python3 outils/im1send.py exemples/gfx_fil.asm --follow     (ou « run gfx_fil.imx »)
 ;  Fabriquer GFX_FIL.IMX :  python3 outils/mkimx.py exemples/gfx_fil.asm exemples/GFX_FIL.IMX
 ;  Fabriquer ce fichier : python3 outils/mk_gfx_fil.py  (gabarit outils/gfx_fil.tpl + tables ; --check pour verifier)
@@ -126,8 +126,8 @@ c_pres: LW   R1, 0(R5)            ; GFX_ID
         CALL puts
         POP  R7
         RET
-c_id:   LW   R1, 1(R5)            ; GFX_STAT[11] : la carte connait-elle LINE_V ? (rapport 04 §2) : sinon 0x17 serait un code inconnu
-        LI   R3, 0x0800
+c_id:   LW   R1, 1(R5)            ; GFX_STAT[12] : la carte connait-elle LINE_V ? (rapport 04 §2) : sinon 0x17 serait un code inconnu
+        LI   R3, 0x1000
         AND  R1, R1, R3
         BNE  c_lv
         LI   R1, m_nolv
@@ -1096,8 +1096,8 @@ m_titre:  .string "gfx_fil : fil de fer avec LINE_V, la carte graphique trace le
 m_abs:    .string "Carte graphique ABSENTE (LINK_STAT[2] = 0) : rien a montrer. Verifier : carte graphique programmee,\rmasse commune, CLK, RST_N, fil RDY_N. Sans carte graphique, le reste d'IM-1 marche comme avant.\rfin du test\r"
 m_bad1:   .string "Carte graphique EN PANNE : GFX_ID = "
 m_bad2:   .string " au lieu de 6F01 (lancer gfx_link_test)\rRESULTAT : ECHEC (liaison)\rfin du test\r"
-m_nolv:   .string "La carte graphique ne connait pas LINE_V (GFX_STAT[11] = 0) : mettre a jour la carte (etape 10, rapport 04). Rien n'est envoye.\rfin du test\r"
-m_id:     .string "carte graphique : GFX_ID = 6F01, GFX_STAT[11] = 1 (LINE_V connu)\r"
+m_nolv:   .string "La carte graphique ne connait pas LINE_V (GFX_STAT[12] = 0) : mettre a jour la carte (etape 10, rapport 04). Rien n'est envoye.\rfin du test\r"
+m_id:     .string "carte graphique : GFX_ID = 6F01, GFX_STAT[12] = 1 (LINE_V connu)\r"
 m_nofin:  .string "L'auto-test de la SDRAM ne finit pas (GFX_STAT[8] reste a 0 apres 300 ms) : lancer gfx_sdram\r"
 m_f720:   .string "carte graphique en 1280x720 : image 640x360 montree en x2\r"
 m_f480:   .string "carte graphique en 640x480 : image 640x360 montree au centre en x1\r"

@@ -9,7 +9,7 @@ VERTEX et LINE_V) dans l'émulateur (outils/im1emu.py + outils/gfx_card.py GfxCa
       ces mots ne sont que SET_TARGET, CLEAR, SET_VIEW, SET_MATRIX, VERTEX, LINE_V et SWAP (aucun TRI, LINE, FILL_RECT…) ; GFX_VFRAME + NFR ; la SDRAM finale (les deux
       tampons) et l'ÉCRAN de la carte (scène de contrôle, puis dernière image, texte par-dessus) sont égaux à une image reconstruite INDÉPENDAMMENT (mk_gfx_fil.image_ref :
       projection en fractions exactes + Bresenham classique ; ni gfx_model.Moteur ni LINE) ;
-  (c) carte de l'étape 9 (GFX_STAT[11] = 0) : message, rien n'est envoyé dans GFX_CMD (0x17 n'est jamais écrit), retour à l'invite ; carte absente ;
+  (c) carte de l'étape 9 (GFX_STAT[12] = 0) : message, rien n'est envoyé dans GFX_CMD (0x17 n'est jamais écrit), retour à l'invite ; carte absente ;
   (d) mutants de la carte (2e ligne oubliée, arrondi au plus proche, GFX_REJ qui ne compte pas, GFX_FREE qui ment…) : tous doivent donner « RESULTAT : ECHEC ».
 Lancer : python3 outils/test_gfx_fil_emu.py      (dernière ligne : « ECHECS : 0 » ; environ 1 minute)
 Il faut numpy (PATH du venv).
@@ -156,7 +156,7 @@ def good_run_checks(tag, gfx, st, fmt):
     out = st['out']
     check(f'{tag} : RESULTAT : OK, aucune ligne ERREUR, retour à l\'invite du moniteur', 'RESULTAT : OK' in out and 'ERREUR' not in out and out.rstrip().endswith('>'), out[-900:])
     check(f'{tag} : {mk.NCHK} pixels de la scène de contrôle relus par la fenêtre 0xE000 : 0 faux (valeurs du rendu indépendant)', 'pixels relus : 0 points de controle faux' in out, out[:1200])
-    check(f'{tag} : le programme a vu GFX_STAT[11] = 1 (message « LINE_V connu »)', 'GFX_STAT[11] = 1 (LINE_V connu)' in out)
+    check(f'{tag} : le programme a vu GFX_STAT[12] = 1 (message « LINE_V connu »)', 'GFX_STAT[12] = 1 (LINE_V connu)' in out)
     mm = re.search(r'demo : (\d+) images dessinees, GFX_VFRAME \+ (\d+) en (\d+) ms : (\d+),(\d) images/s, (\d+) lignes/s tracees \(52 par image\), GFX_REJ = (\d+)', out)
     nf, nv, ms, fi, fd, lps, rej = (int(x) for x in mm.groups()) if mm else (0,) * 7
     check(f'{tag} : démo de {NFR} images : GFX_VFRAME + {NFR} exactement (une image de la carte par image dessinée) : {ms} ms, {fi},{fd} images/s, {lps} lignes/s, GFX_REJ = {rej}',
@@ -232,7 +232,7 @@ for e in (9, 7, 5):
     g9 = GfxCard(etape=e)
     s9 = run_prog(g9)
     o = s9['out']
-    check(f'carte de l\'étape {e} (GFX_STAT[11] = 0) : « ne connait pas LINE_V », AUCUN mot écrit dans GFX_CMD (0x17 n\'est jamais envoyé), pas de RESULTAT, retour à l\'invite',
+    check(f'carte de l\'étape {e} (GFX_STAT[12] = 0) : « ne connait pas LINE_V », AUCUN mot écrit dans GFX_CMD (0x17 n\'est jamais envoyé), pas de RESULTAT, retour à l\'invite',
           'ne connait pas LINE_V' in o and g9.cmd_log == [] and 'RESULTAT' not in o and o.rstrip().endswith('>') and s9['cpu'].cycles < 25_200_000 * 5, o[-300:] + str(len(g9.cmd_log)))
 for name, card in (('GfxCard(present=False)', GfxCard(etape=10, present=False)), ('pas de carte (gfx = None)', None)):
     s3 = run_prog(card)

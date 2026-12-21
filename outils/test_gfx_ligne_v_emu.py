@@ -11,9 +11,10 @@
   (c) des listes aléatoires (gfx_model.liste_aleatoire(ligne_v=True)) : le modèle = le modèle de l'étape 9 alimenté par des LINE que le TEST
       calcule d'après le cache (même SDRAM, mêmes compteurs) ; la carte (étape 10) = le modèle ; la carte rapide = la carte de référence (SDRAM,
       GFX_PIX, GFX_REJ, GFX_CERR, temps du moteur) ;
-  (d) la carte : GFX_ID inchangé (0x6F01), GFX_STAT[11] = 1 à partir de l'étape 10 et 0 avant, les autres bits inchangés, LINE_V par la FIFO,
+  (d) la carte : GFX_ID inchangé (0x6F01), GFX_STAT[12] = 1 (0x1000) à partir de l'étape 10 et 0 avant, les autres bits inchangés ; le bit 11 (late_flag de la
+      vraie carte, jamais à 1 dans l'émulateur) n'est PAS touché par l'annonce ni par LINE_V ; LINE_V par la FIFO,
       GFX_REJ / GFX_PIX / GFX_CERR, l'estimation du temps, le reset du bus (le cache redevient invalide), une carte de l'étape 9 saute 0x17 ;
-      GFX_STAT[11] lu par un programme sur le cœur de référence ET sur le cœur en C ;
+      GFX_STAT[12] lu par un programme sur le cœur de référence ET sur le cœur en C ;
   (e) mutants du modèle : chacun doit être vu par (b) ou (c).
 Lancer : python3 outils/test_gfx_ligne_v_emu.py      (dernière ligne : « ECHECS : 0 »)
 Il faut numpy (PATH du venv).
@@ -368,14 +369,14 @@ def test_carte():
         g = GfxCard(etape=e)
         g.now = 3_000_000
         s = g.reg_read(R_STAT)
-        check(f'(d) étape {e} : GFX_ID = 0x6F01 (inchangé), GFX_STAT[11] = {int(e >= 10)} (bit 11 annonce LINE_V à partir de l\'étape 10)',
-              g.reg_read(0) == 0x6F01 and ((s >> 11) & 1) == int(e >= 10), hex(s))
+        check(f'(d) étape {e} : GFX_ID = 0x6F01 (inchangé), GFX_STAT[12] = {int(e >= 10)} (le bit 12 annonce LINE_V à partir de l\'étape 10), bit 11 (late_flag) = 0, bits 15-13 = 0',
+              g.reg_read(0) == 0x6F01 and ((s >> 12) & 1) == int(e >= 10) and ((s >> 11) & 1) == 0 and (s >> 13) == 0, hex(s))
     ok = True
     for e, e2 in ((8, 10), (9, 10)):
         for t in (0, 1000, 500_000, 3_000_000, 40_000_000):
             ga, gb = GfxCard(etape=e), GfxCard(etape=e2)
             ga.now = gb.now = t
-            ok = ok and (ga.reg_read(R_STAT) | 0x800) == (gb.reg_read(R_STAT) | 0x800)
+            ok = ok and (ga.reg_read(R_STAT) | 0x1000) == (gb.reg_read(R_STAT) | 0x1000)
     check('(d) tous les autres bits de GFX_STAT sont ceux de l\'étape 9 (cartes de l\'étape 9 et 10 lues aux mêmes instants)', ok)
 
     # LINE_V par la FIFO : même SDRAM que le modèle, GFX_REJ, GFX_PIX (÷ 256), GFX_CERR
@@ -391,7 +392,10 @@ def test_carte():
         mo = gm.Moteur(mem, ligne_v=(e >= 10), geo=True, tex=True, transp=True)
         mo.execute(prog)
         same = (np.array(g.sdram_read(0, 640 * 360), dtype=np.uint16) == mem[:640 * 360]).all()
+        stat_apres = g.reg_read(R_STAT)
         rej, pix, cerr = g.reg_read(R_REJ), g.reg_read(R_PIX), g.reg_read(R_CERR)
+        check(f'(d) étape {e} : après des LINE_V (lignes tracées et rejetées) le bit 11 de GFX_STAT n\'a pas bougé (0) et le bit 12 vaut {int(e >= 10)} : {stat_apres:04X}',
+              ((stat_apres >> 11) & 1) == 0 and ((stat_apres >> 12) & 1) == int(e >= 10))
         if e >= 10:
             check('(d) GfxCard(etape=10) : la SDRAM de la carte = le modèle (5 LINE_V par la FIFO), GFX_REJ = 3 (0 → 3 et 3 → 1 ; 1 → 3), GFX_CERR = 0, GFX_PIX = pixels ÷ 256',
                   same and rej == 3 and cerr == 0 and pix == mo.compteurs['pix'] // 256 and mo.acces['lv'] == 5 and mo.acces['lv_court'] == 3,
@@ -511,9 +515,9 @@ def test_rapide():
             except Exception:
                 pass
             res.append((c.mem[0x2000], c.mem[0x2001], c.mem[0x2002]))
-        ok = ok and res[0] == res[1] and res[0][0] == 0x6F01 and ((res[0][1] >> 11) & 1) == int(etape >= 10) and ((res[0][2] >> 11) & 1) == int(etape >= 10)
+        ok = ok and res[0] == res[1] and res[0][0] == 0x6F01 and ((res[0][1] >> 12) & 1) == int(etape >= 10) and ((res[0][2] >> 12) & 1) == int(etape >= 10) and not (res[0][1] >> 11) & 1 and not (res[0][2] >> 11) & 1
         vus.append(res)
-    check('(d) un programme qui lit GFX_ID et GFX_STAT : cœur de référence et cœur en C lisent la même chose ; GFX_ID = 0x6F01 ; bit 11 = 0 (étape 9) puis 1 (étape 10)', ok, str(vus))
+    check('(d) un programme qui lit GFX_ID et GFX_STAT : cœur de référence et cœur en C lisent la même chose ; GFX_ID = 0x6F01 ; bit 12 = 0 (étape 9) puis 1 (étape 10), bit 11 toujours 0', ok, str(vus))
 
 
 # =====================================================================================================================
@@ -672,7 +676,20 @@ def fabrique_mutants():
                                       ('i2 = 0 : pas de 2e ligne', m_zero))]
 
 
+class CarteAnnonceBit11(GfxCard):
+    """Mutant : annonce LINE_V au bit 11 (celui de late_flag) au lieu du bit 12."""
+
+    def stat(self):
+        v = super().stat()
+        return (v & ~0x1000) | ((v >> 12 & 1) << 11)
+
+
 def test_mutants():
+    g = CarteAnnonceBit11(etape=10)
+    g.now = 3_000_000
+    s = g.reg_read(R_STAT)
+    vu = not (((s >> 12) & 1) == 1 and ((s >> 11) & 1) == 0)
+    check('(e) mutant « annonce au bit 11 » : vu par le contrôle du bit 12 / bit 11 (lu %04X)' % s, vu)
     n = 0
     mutants = fabrique_mutants()
     for nom, cls in mutants:

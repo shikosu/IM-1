@@ -171,7 +171,7 @@ static int gfx_read(Gfx *g, int rr, int64_t *pcyc, int *pval)
             int busy = g->cm_n > 0 || g->cur_end > (double)t;
             val |= (busy << 1) | ((g->cm_n == 0) << 2) | ((int)g->lost_flag << 10);
         }
-        if (g->etape >= 10) val |= 1 << 11;                              /* étape 10 : la carte connaît LINE_V (rapport 04 §2) */
+        if (g->etape >= 10) val |= 1 << 12;                              /* étape 10 : la carte connaît LINE_V (rapport 04 §2) */
         if (g->etape >= 8) {                                             /* bit 7 : image 4 bits affichée = demandée (valeur en cache jusqu'au blanking suivant) */
             if (nv != g->fb_vb) return 0;
             if (g->fb_val == g->vreg5) val |= 1 << 7;
