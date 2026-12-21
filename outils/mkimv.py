@@ -38,11 +38,11 @@ Usage :
   options : --debut 12.5  --duree 10  (extrait, en secondes)   --seuil 128   --tramage
             --trame bayer|ed|seuil   --melange 0.55,0.35,0.10   --contraste 1.2   --gamma 1.3   --couleurs 0:F
             --couleur-case   (16 couleurs : 2 couleurs par case de 8 × 8, rapport 11)   --saturation 1.3   --stabilite 1   --simplicite 0.3   --trame-case seuil|bayer
-            --couleur-pixel  (16 couleurs par pixel, 256 × 144, rapport 12)   --budget 2800   --tramage-pixel 0   --stabilite-pixel 0.3   --palette-auto (16 couleurs choisies d'après la vidéo)   --double-tampon
+            --couleur-pixel  (16 couleurs par pixel, 256 × 144, rapport 12)   --budget 2800   --tramage-pixel 0   --stabilite-pixel 0.3   --palette-auto (16 couleurs choisies d'après la vidéo)   --double-tampon   --palette 000,FFF,… (16 couleurs imposées)
             --sans-son   --dither   --gain -6 (dB)   --clair (graves coupés, son adapté au haut-parleur)   --passe-haut 200   --fps 30   --verifier (relit le .IMV et le compare image par image)
 Puis copie le .IMV sur la carte microSD (Finder) avec PLAY.IMX, et sur l'IM-1 :  run play.imx badapple.imv
 """
-import argparse, os, re, shutil, struct, subprocess, sys
+import argparse, array, hashlib, os, re, shutil, struct, subprocess, sys
 import numpy as np
 
 W, H = 256, 192
@@ -73,6 +73,40 @@ def probe_fps(src):
     if m and int(m.group(2)):
         return int(m.group(1)) / int(m.group(2))
     return None
+
+
+def probe_duree(src):
+    """Durée de la source en secondes (ffprobe), ou None."""
+    fp = shutil.which('ffprobe')
+    if not fp:
+        return None
+    r = subprocess.run([fp, '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', src],
+                       capture_output=True, text=True)
+    try:
+        return float(r.stdout.strip())
+    except ValueError:
+        return None
+
+
+def images_brutes(cmd, nb):
+    """Générateur : lance ffmpeg et rend ses images une par une (nb octets chacune). Si on arrête de lire avant la fin
+    (conversion annulée, erreur), ffmpeg est arrêté aussi."""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+    fini = False
+    try:
+        while True:
+            b = p.stdout.read(nb)
+            if len(b) < nb:
+                break
+            yield b
+        fini = True
+    finally:
+        if not fini:
+            p.kill()
+        p.stdout.close()
+        p.wait()
+    if p.returncode:
+        raise SystemExit('ffmpeg a échoué (image)')
 
 
 def filtre_image(fps, seuil, trame, melange=None, contraste=1.0, gamma=1.0):
@@ -111,15 +145,7 @@ def video_frames(src, fps, seuil, tramage, debut, duree, melange=None, contraste
     cmd = [ffmpeg_path(), '-v', 'error', *cut, '-i', src, '-an', '-vf', vf,
            '-f', 'rawvideo', '-pix_fmt', 'monob', '-']
     # monob : 1 bit par pixel, pixel de gauche dans le bit de poids fort, 1 = blanc
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
-    while True:
-        b = p.stdout.read(FBYTES)
-        if len(b) < FBYTES:
-            break
-        yield b
-    p.wait()
-    if p.returncode:
-        raise SystemExit('ffmpeg a échoué (image)')
+    yield from images_brutes(cmd, FBYTES)
 
 
 def audio_samples(src, debut, duree, dither=False, gain=0.0, passe_haut=0, limiter=False):
@@ -209,7 +235,7 @@ def decode_record_words(words, pos, screen, attr=None):
     """Décodeur de référence (Python) : applique un enregistrement à `screen` (et à `attr` si le fichier a des
     attributs), renvoie (pos suivant, son). `screen` de 3 072 mots = image 1 bit ; de 9 216 mots = image 4 bits (3 pages)."""
     na = words[pos]; pos += 1
-    audio = words[pos:pos + na]; pos += na
+    audio = list(words[pos:pos + na]); pos += na
     if attr is not None:
         pos = decode_tokens(words, pos, attr)
     if len(screen) == WORDS:
@@ -226,8 +252,11 @@ def read_imv(path, with_attr=False):
     """Lit un .IMV : (en-tête en mots, générateur d'(écran, son) image par image).
     with_attr=True : le générateur donne (écran, son, attributs) (attributs = liste de 384 mots, ou None si le fichier n'en a pas)."""
     data = open(path, 'rb').read()
-    words = list(struct.unpack(f'>{len(data) // 2}H', data[:len(data) // 2 * 2]))
-    hdr = words[:256]
+    words = array.array('H', data[:len(data) // 2 * 2])     # 2 octets par mot en mémoire (une liste Python en prendrait 40)
+    del data
+    if sys.byteorder == 'little':
+        words.byteswap()
+    hdr = list(words[:256])
     if tuple(hdr[:2]) != MAGIC:
         raise ValueError("ce n'est pas un .IMV")
     nf = hdr[7] | hdr[8] << 16
@@ -276,16 +305,8 @@ def video_frames_rgb(src, fps, debut, duree, contraste=1.0, gamma=1.0, saturatio
     cut = (['-ss', str(debut)] if debut else []) + (['-t', str(duree)] if duree else [])
     cmd = [ffmpeg_path(), '-v', 'error', *cut, '-i', src, '-an', '-vf', filtre_image_couleur(fps, contraste, gamma, saturation),
            '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
-    nb = W * H * 3
-    while True:
-        b = p.stdout.read(nb)
-        if len(b) < nb:
-            break
+    for b in images_brutes(cmd, W * H * 3):
         yield np.frombuffer(b, dtype=np.uint8).reshape(H, W, 3)
-    p.wait()
-    if p.returncode:
-        raise SystemExit('ffmpeg a échoué (image)')
 
 
 class QuantCase:
@@ -451,11 +472,12 @@ def header_palette(hdr):
     return pal12_to_rgb([hdr[16 + i] & 0xFFF for i in range(16)])
 
 
-def choose_palette(src, fps, debut, duree, contraste=1.0, gamma=1.0, saturation=1.0, echantillons=300_000, graine=1):
+def choose_palette(src, fps, debut, duree, contraste=1.0, gamma=1.0, saturation=1.0, echantillons=300_000, graine=1, progres=None):
     """Choisit les 16 couleurs de la palette : on lit une image par seconde de la vidéo (au plus 600), on tire au hasard
     `echantillons` pixels, puis on cherche 16 « centres » par k-moyennes (chaque centre = moyenne des pixels qui lui sont
     les plus proches ; on recommence jusqu'à ce que ça ne bouge plus). Les centres sont enfin arrondis à 4 bits par
-    couleur (ce que le matériel sait afficher). Renvoie la liste de 16 mots de 12 bits {R, V, B}."""
+    couleur (ce que le matériel sait afficher). Renvoie la liste de 16 mots de 12 bits {R, V, B}.
+    progres : fonction appelée avec le nombre d'images lues ; une exception levée par elle arrête tout."""
     rng = np.random.default_rng(graine)
     pix = []
     for k, rgb in enumerate(video_frames_rgb4(src, 1, debut, duree, contraste, gamma, saturation)):
@@ -463,6 +485,8 @@ def choose_palette(src, fps, debut, duree, contraste=1.0, gamma=1.0, saturation=
             break
         flat = rgb.reshape(-1, 3)
         pix.append(flat[rng.integers(0, len(flat), 2000)])
+        if progres:
+            progres(k + 1)
     if not pix:
         raise SystemExit('aucune image lue (palette)')
     X = np.concatenate(pix).astype(np.float32)
@@ -500,16 +524,8 @@ def video_frames_rgb4(src, fps, debut, duree, contraste=1.0, gamma=1.0, saturati
     cut = (['-ss', str(debut)] if debut else []) + (['-t', str(duree)] if duree else [])
     cmd = [ffmpeg_path(), '-v', 'error', *cut, '-i', src, '-an', '-vf', filtre_image_couleur4(fps, contraste, gamma, saturation),
            '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
-    nb = W * 144 * 3
-    while True:
-        b = p.stdout.read(nb)
-        if len(b) < nb:
-            break
+    for b in images_brutes(cmd, W * 144 * 3):
         yield np.frombuffer(b, dtype=np.uint8).reshape(144, W, 3)
-    p.wait()
-    if p.returncode:
-        raise SystemExit('ffmpeg a échoué (image)')
 
 
 def render_rgb(screen, attr):
@@ -524,17 +540,46 @@ def render_rgb(screen, attr):
     return PALETTE[col].astype(np.uint8)
 
 
+def palette_depuis_texte(t):
+    """« 000,FFF,… » (virgules ou espaces : ce qu'affiche --palette-auto) -> liste de 16 couleurs de 12 bits."""
+    try:
+        pal = [int(c, 16) for c in t.replace(',', ' ').split()]
+    except ValueError:
+        pal = []
+    if len(pal) != 16 or not all(0 <= c <= 0xFFF for c in pal):
+        raise SystemExit('--palette : 16 couleurs RVB de 3 chiffres hexa, ex. 000,00A,0A0,…')
+    return pal
+
+
 def build(src, dst, fps=30, seuil=128, tramage=False, son=True, debut=None, duree=None, verifier=False, quiet=False,
           dither=False, gain=0.0, passe_haut=0, limiter=False, melange=None, contraste=1.0, gamma=1.0, couleurs=0x0F,
           couleur_case=False, saturation=1.0, stabilite=1.0, simplicite=0.3, trame_case='seuil',
-          couleur_pixel=False, budget=None, tramage_pixel=0.0, stabilite_pixel=0.3, palette_auto=False, double_tampon=False):
+          couleur_pixel=False, budget=None, tramage_pixel=0.0, stabilite_pixel=0.3, palette_auto=False, double_tampon=False,
+          palette=None, progres=None):
+    """Convertit src en dst (.IMV) ; renvoie (nombre d'images, y a-t-il du son).
+
+    Les images sont lues, encodées et écrites une par une : la mémoire utilisée ne dépend pas de la durée de la vidéo.
+    Le fichier s'écrit sous le nom dst + '.part' et ne prend son vrai nom qu'une fois complet (et vérifié) : une conversion
+    ratée ou annulée ne laisse rien et n'abîme pas un ancien dst.
+      palette : 16 couleurs de 12 bits {R, V, B} imposées (avec couleur_pixel), par exemple celles que choose_palette a
+                trouvées sur la vidéo ENTIÈRE, pour qu'un extrait ait les mêmes couleurs que le film ;
+      progres : fonction appelée après chaque image avec (images faites, total estimé ou None). Pour annuler la
+                conversion, elle lève une exception, que build laisse passer."""
     sfps = probe_fps(src)
     if double_tampon and not couleur_pixel:
         raise SystemExit('--double-tampon demande --couleur-pixel')
     if budget is None:
         budget = 5500 if double_tampon else 2800            # double tampon : plus de course avec le balayage ; limite = le temps de lecture + dessin (~92 cycles par mot mesurés)
     pal12 = None
-    if palette_auto:
+    if palette is not None:
+        if not couleur_pixel:
+            raise SystemExit('--palette demande --couleur-pixel')
+        if palette_auto:
+            raise SystemExit('--palette et --palette-auto ne vont pas ensemble')
+        pal12 = list(palette)
+        if len(pal12) != 16:
+            raise SystemExit('la palette doit avoir 16 couleurs')
+    elif palette_auto:
         if not couleur_pixel:
             raise SystemExit('--palette-auto demande --couleur-pixel')
         pal12 = choose_palette(src, fps, debut, duree, contraste, gamma, saturation)
@@ -542,103 +587,131 @@ def build(src, dst, fps=30, seuil=128, tramage=False, son=True, debut=None, dure
             print('palette : ' + ' '.join(f'{c:03X}' for c in pal12))
     if not quiet and sfps and abs(sfps - fps) > 0.01:
         print(f'note : la source est à {sfps:g} img/s, convertie en {fps} img/s')
+    # source des images : un générateur de (mots de l'image, mots d'attributs ou None)
     if couleur_pixel:
         q4 = QuantFB4(budget, tramage_pixel, stabilite_pixel, pal12_to_rgb(pal12) if pal12 else None, double_tampon)
-        pframes = [q4.process(rgb) for rgb in video_frames_rgb4(src, fps, debut, duree, contraste, gamma, saturation)]
-        cframes = None
-        frames = [struct.pack(f'>{len(w)}H', *w) for w in pframes]
+        images = ((q4.process(rgb), None) for rgb in video_frames_rgb4(src, fps, debut, duree, contraste, gamma, saturation))
     elif couleur_case:
         q = QuantCase(simplicite, stabilite, trame_case)
-        cframes = [q.process(rgb) for rgb in video_frames_rgb(src, fps, debut, duree, contraste, gamma, saturation)]
-        frames = [struct.pack(f'>{WORDS}H', *w) for w, _ in cframes]
+        images = (q.process(rgb) for rgb in video_frames_rgb(src, fps, debut, duree, contraste, gamma, saturation))
     else:
-        cframes = None
-        frames = list(video_frames(src, fps, seuil, tramage, debut, duree, melange, contraste, gamma))
-    nf = len(frames)
-    if nf == 0:
-        raise SystemExit('aucune image lue')
+        images = ((list(struct.unpack(f'>{WORDS}H', b)), None)
+                  for b in video_frames(src, fps, seuil, tramage, debut, duree, melange, contraste, gamma))
     pcm = audio_samples(src, debut, duree, dither, gain, passe_haut, limiter) if son else b''
     has_audio = len(pcm) > 0
+
     # son découpé en tranches d'image : tranche k = échantillons [S(k), S(k+1)) avec S(k) = k*FS // fps,
     # mesurés en MOTS (2 échantillons) pour que le flux reste continu d'une image à l'autre
-    need = (nf + 1) * FS // fps + 2
-    pcm = (pcm + bytes([0x80]) * need)[:need]          # silence au bout si le son est plus court
-    if len(pcm) % 2:
-        pcm += b'\x80'
-    aw = list(struct.unpack(f'>{len(pcm) // 2}H', pcm))
-
     def wb(k):                                          # 1er mot de la tranche k
         return (k * FS // fps) // 2
 
-    hdr = [0] * 256
-    hdr[0], hdr[1] = MAGIC
-    hdr[2], hdr[3], hdr[4], hdr[5], hdr[6] = 1, W, (144 if couleur_pixel else H), fps, FS
-    hdr[7], hdr[8] = nf & 0xFFFF, nf >> 16
-    hdr[9] = (1 if has_audio else 0) | (2 if couleur_case else 0) | (4 if couleur_pixel else 0) | (8 if pal12 else 0) | (16 if double_tampon else 0)
-    hdr[10] = couleurs
-    hdr[11] = FS // 2
-    if pal12:
-        hdr[16:32] = pal12                                  # mots 16 à 31 : la palette (12 bits {R, V, B})
-    out = list(hdr)
-    prev = [0] * (3 * WORDS if couleur_pixel else WORDS)
-    hist = [prev, prev]                                 # double tampon : les images k-2 (les 2 tampons de la SDRAM)
+    def tranche(k0, k1):                                # mots de son des images k0 à k1 - 1 ; silence au bout si le son est plus court
+        a, b = 2 * wb(k0), 2 * wb(k1)
+        return struct.unpack(f'>{(b - a) // 2}H', pcm[a:b].ljust(b - a, b'\x80'))
+
+    total = None
+    if progres:
+        d = probe_duree(src)
+        if d is not None:
+            d = max(0.0, d - (debut or 0))
+            total = max(1, round(min(d, duree or d) * fps))
+        elif duree:
+            total = max(1, round(duree * fps))
+
+    nplans = 3 if couleur_pixel else 1
+    hist = [[0] * (nplans * WORDS)] * 2                 # double tampon : les images k-2 (les 2 tampons de la SDRAM)
+    prev = hist[0]
     prev_at = [0] * ATTRW
-    stats = []
-    for k, fb in enumerate(frames):
-        cur = list(struct.unpack(f'>{len(fb) // 2}H', fb))
-        if not has_audio:
-            a = []
-        elif k == 0:
-            a = aw[wb(0):wb(2)]
-        elif k + 1 < nf:
-            a = aw[wb(k + 1):wb(k + 2)]
-        else:
-            a = []
-        if double_tampon:
-            prev = hist[k & 1]                              # l'image k est dessinée dans le tampon qui montrait l'image k-2
-        if couleur_pixel:
-            tok = []
-            for p_ in range(3):
-                tok += encode_frame(cur[p_ * WORDS:(p_ + 1) * WORDS], prev[p_ * WORDS:(p_ + 1) * WORDS])
-        else:
-            tok = encode_frame(cur, prev)
-        if couleur_case:
-            at = cframes[k][1]
-            tok_a = encode_frame(at, prev_at, ATTRW)
-            out += [len(a)] + a + tok_a + tok          # les attributs d'abord : ils sont prêts avant que le balayage n'arrive
-            prev_at = at
-        else:
-            tok_a = []
-            out += [len(a)] + a + tok
-        stats.append((len(a), len(tok), len(tok_a)))
-        if double_tampon:
-            hist[k & 1] = cur
-        prev = cur
-    out.append(T_EOF)
-    data = struct.pack(f'>{len(out)}H', *out)
-    with open(dst, 'wb') as f:
-        f.write(data)
+    nf = size = vid = vid_at = pire = 0                 # images, octets écrits, mots de l'image et d'attributs (total), pire image
+    empreintes = []                                     # pour verifier : une empreinte de 16 octets par image, au lieu de l'image
+
+    def empreinte(mots, attr):
+        return hashlib.blake2b(np.array(mots + (attr or []), dtype='>u2').tobytes(), digest_size=16).digest()
+
+    part = dst + '.part'
+    try:
+        with open(part, 'wb') as f:
+            f.write(bytes(512))                         # place de l'en-tête, écrit à la fin (il contient le nombre d'images)
+            suivante = next(images, None)
+            if suivante is None:
+                raise SystemExit('aucune image lue')
+            while suivante is not None:
+                k = nf
+                cur, at = suivante
+                suivante = next(images, None)           # une image d'avance : la dernière ne porte pas de son
+                if not has_audio:
+                    a = ()
+                elif k == 0:
+                    a = tranche(0, 2)
+                elif suivante is not None:
+                    a = tranche(k + 1, k + 2)
+                else:
+                    a = ()
+                if double_tampon:
+                    prev = hist[k & 1]                  # l'image k est dessinée dans le tampon qui montrait l'image k-2
+                tok = []
+                for p_ in range(nplans):
+                    tok += encode_frame(cur[p_ * WORDS:(p_ + 1) * WORDS], prev[p_ * WORDS:(p_ + 1) * WORDS])
+                tok_a = []
+                if couleur_case:                        # les attributs d'abord : ils sont prêts avant que le balayage n'arrive
+                    tok_a = encode_frame(at, prev_at, ATTRW)
+                    prev_at = at
+                rec = [len(a), *a, *tok_a, *tok]
+                size += f.write(struct.pack(f'>{len(rec)}H', *rec))
+                vid += len(tok)
+                vid_at += len(tok_a)
+                pire = max(pire, len(tok) + len(tok_a))
+                if verifier:
+                    empreintes.append(empreinte(cur, at))
+                if double_tampon:
+                    hist[k & 1] = cur
+                prev = cur
+                nf += 1
+                if progres:
+                    progres(nf, max(total, nf) if total else None)
+            size += 512 + f.write(struct.pack('>H', T_EOF))
+
+            hdr = [0] * 256
+            hdr[0], hdr[1] = MAGIC
+            hdr[2], hdr[3], hdr[4], hdr[5], hdr[6] = 1, W, (144 if couleur_pixel else H), fps, FS
+            hdr[7], hdr[8] = nf & 0xFFFF, nf >> 16
+            hdr[9] = (1 if has_audio else 0) | (2 if couleur_case else 0) | (4 if couleur_pixel else 0) | (8 if pal12 else 0) | (16 if double_tampon else 0)
+            hdr[10] = couleurs
+            hdr[11] = FS // 2
+            if pal12:
+                hdr[16:32] = pal12                      # mots 16 à 31 : la palette (12 bits {R, V, B})
+            f.seek(0)
+            f.write(struct.pack('>256H', *hdr))
+        if verifier:
+            _, it = read_imv(part, with_attr=True)
+            for k, (screen, _, at) in enumerate(it):
+                if empreinte(screen, at) != empreintes[k]:
+                    raise SystemExit(f'VERIFICATION : image {k} différente')
+        os.replace(part, dst)
+    finally:
+        images.close()                                  # arrête ffmpeg si on sort avant la fin
+        if os.path.exists(part):
+            os.remove(part)
     if not quiet:
-        size = len(data)
-        vid = sum(t for _, t, _ in stats)
-        worst = max(stats, key=lambda s: s[1] + s[2])
         print(f'{dst} : {nf} images à {fps} img/s ({nf / fps:.1f} s), {size / 1e6:.2f} Mo'
               f' ({size / (nf / fps) / 1000:.1f} Ko/s en moyenne), son : {"oui" if has_audio else "non"}')
-        print(f'  image : {vid * 2 / nf:.0f} octets par image en moyenne (brut : {len(frames[0])}), pire image : {(worst[1] + worst[2]) * 2} octets')
+        print(f'  image : {vid * 2 / nf:.0f} octets par image en moyenne (brut : {nplans * FBYTES}), pire image : {pire * 2} octets')
         if couleur_case:
-            print(f'  couleur par case : {sum(t for _, _, t in stats) * 2 / nf:.0f} octets d\'attributs par image en moyenne (inclus ci-dessus pour la pire image)')
+            print(f'  couleur par case : {vid_at * 2 / nf:.0f} octets d\'attributs par image en moyenne (inclus ci-dessus pour la pire image)')
         name = os.path.basename(dst)
         if not re.fullmatch(r'[A-Za-z0-9_\-]{1,8}\.[A-Za-z0-9]{1,3}', name):
             print(f'  attention : « {name} » n\'est pas un nom 8.3 ; sur l\'IM-1 utilise l\'alias que donne « ls »')
-    if verifier:
-        _, it = read_imv(dst, with_attr=True)
-        for k, (screen, audio, at) in enumerate(it):
-            ref = list(struct.unpack(f'>{len(frames[k]) // 2}H', frames[k]))
-            if screen != ref or (couleur_case and at != cframes[k][1]):
-                raise SystemExit(f'VERIFICATION : image {k} différente')
-        if not quiet:
+        if verifier:
             print('  vérifié : le décodage redonne exactement chaque image')
     return nf, has_audio
+
+
+def progres_terminal(fait, total):
+    """Progression sur une ligne du terminal (sortie d'erreur)."""
+    if fait % 10 == 0 or fait == total:
+        # « \r » à la fin : le message suivant s'écrit par-dessus
+        sys.stderr.write(f'\033[K{fait} images' + (f' sur {total} environ ({100 * fait // total} %)' if total else '') + '\r')
+        sys.stderr.flush()
 
 
 def main():
@@ -661,6 +734,7 @@ def main():
     ap.add_argument('--tramage-pixel', type=float, default=0.0, help='couleur par pixel : amplitude du tramage de Bayer (0 = aucun : le plus net ; 85 = un cran de palette : nuances, mais texte moins lisible)')
     ap.add_argument('--stabilite-pixel', type=float, default=0.3, help='couleur par pixel : un pixel garde sa couleur tant qu\'elle ne perd pas plus que ce nombre de « pixels faux » (défaut 0,3)')
     ap.add_argument('--palette-auto', action='store_true', help='couleur par pixel : choisit les 16 couleurs d\'après la vidéo (k-moyennes) au lieu de la palette CGA ; le lecteur la charge dans la palette programmable (rapport 12, v3)')
+    ap.add_argument('--palette', default=None, help='couleur par pixel : 16 couleurs RVB imposées (3 chiffres hexa chacune, ex. 000,00A,…), par exemple celles affichées par --palette-auto')
     ap.add_argument('--saturation', type=float, default=1.0, help='saturation avant conversion (1 = inchangée ; 1,3 renforce les couleurs)')
     ap.add_argument('--simplicite', type=float, default=0.3, help='couleur par case : pixels « faux » tolérés pour garder UNE couleur dans une case (défaut 0,3 ; plus grand = plus d\'aplats, texte fin perdu)')
     ap.add_argument('--stabilite', type=float, default=1.0, help='couleur par case : pixels « faux » tolérés pour garder la paire de l\'image précédente (défaut 1 ; 0 = toujours la meilleure)')
@@ -684,11 +758,13 @@ def main():
     if a.couleurs:
         f_, e_ = a.couleurs.split(':')
         coul = (int(f_, 16) << 4) | int(e_, 16)
+    suivi = progres_terminal if sys.stderr.isatty() else None
     build(a.source, dst, a.fps, a.seuil, a.trame or ('ed' if a.tramage else 'seuil'), not a.sans_son, a.debut, a.duree, a.verifier,
           dither=a.dither or a.clair, gain=a.gain, passe_haut=a.passe_haut or (200 if a.clair else 0), limiter=a.clair,
           melange=mel, contraste=a.contraste, gamma=a.gamma, couleurs=coul,
           couleur_pixel=a.couleur_pixel, palette_auto=a.palette_auto, double_tampon=a.double_tampon, budget=a.budget, tramage_pixel=a.tramage_pixel, stabilite_pixel=a.stabilite_pixel,
-          couleur_case=a.couleur_case, saturation=a.saturation, stabilite=a.stabilite, simplicite=a.simplicite, trame_case=a.trame_case)
+          couleur_case=a.couleur_case, saturation=a.saturation, stabilite=a.stabilite, simplicite=a.simplicite, trame_case=a.trame_case,
+          palette=palette_depuis_texte(a.palette) if a.palette else None, progres=suivi)
 
 
 if __name__ == '__main__':

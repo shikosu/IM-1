@@ -1,0 +1,100 @@
+# Vue d'ensemble de la carte graphique {#ch:vue}
+
+## Ce que fait cette carte
+
+L'IM-1 tenait au départ sur une seule Tang Nano 20K. Il en compte maintenant trois : la **carte CPU** (le processeur et sa mémoire), la **carte E/S** (clavier, clé USB, console série) et la **carte graphique**, sujet de ce document. Elles sont reliées par un petit bus de 11 fils.
+
+{{fig f_cartes fig:cartes|Les trois cartes de l'IM-1. La carte CPU est le seul maître du bus : les deux autres répondent, elles ne prennent jamais la parole d'elles-mêmes. Chaque carte fille a ses trois fils à elle (REQ, ACK, RDY_N).}}
+
+La carte graphique fait trois choses :
+
+- elle **affiche** : une image de 1280 × 720 points, 60 fois par seconde, sur son propre connecteur HDMI ;
+- elle **dessine** : rectangles, lignes, copies d'images, triangles en 3D, dans sa propre mémoire de 8 Mo ;
+- elle **imite** l'ancien écran de la carte CPU : le moniteur, l'éditeur et les anciens programmes s'y affichent sans avoir été modifiés.
+
+::: vert Analogie
+Sans carte graphique, le processeur est un peintre qui pose lui-même chaque point sur la toile. Avec elle, il devient architecte : il envoie un plan (« un triangle ici, rouge à gauche, bleu à droite ») et une équipe peint à sa place, pendant qu'il prépare le plan suivant.
+:::
+
+## Chiffres clés
+
+|= 30 70
+| Grandeur | Valeur |
+| FPGA | Gowin GW2AR-LV18QN88C8/I7 (Tang Nano 20K) |
+| Sortie vidéo | HDMI 1280 × 720 à 60 Hz (640 × 480 en version de repli) |
+| Surface de dessin | 640 × 360 points, 65 536 couleurs (RGB565), agrandie deux fois |
+| Profondeur | plan Z de 16 bits par point, séparé de la couleur |
+| Mémoire d'images | SDRAM de 8 Mo, intégrée au boîtier du FPGA |
+| Horloge du moteur | 74,25 MHz (le CPU tourne à 25,2 MHz) |
+| Commandes | 17 commandes, envoyées dans une file de 1 024 mots |
+| Cadence mesurée | 60 images par seconde (cube texturé, deux cubes) |
+| Débit 3D mesuré | 181 800 triangles par seconde (petits cubes) |
+| Place occupée | 13 035 cellules logiques sur 20 736 (62,9 %), 22 blocs mémoire sur 46 |
+| Code | environ 4 600 lignes de Verilog, sans bloc IP du fabricant |
+
+## Le schéma d'ensemble
+
+{{fig f_schema fig:schema|Schéma général de la carte graphique. Les trois cadres sont les trois domaines d'horloge. En vert : la liaison ; en bleu : les registres et les files ; en violet : le dessin ; en orange : la mémoire et l'affichage ; en rouge : la sortie HDMI.}}
+
+Le schéma se lit de haut en bas. Une écriture du CPU arrive par le bus, traverse une file qui change d'horloge, puis devient soit un réglage (un registre), soit une lettre (la VRAM miroir), soit un mot de commande. Les commandes font travailler le moteur, qui écrit dans la SDRAM. Tout en bas, un circuit indépendant relit la SDRAM sans jamais s'arrêter et fabrique l'image.
+
+::: bleu À retenir
+Dessiner et afficher sont deux métiers séparés. L'affichage ne s'arrête jamais, même si le CPU est arrêté ; le dessin avance à son rythme. Ils ne se rencontrent qu'à un endroit : l'arbitre de la SDRAM.
+:::
+
+## Le principe directeur : envoyer des ordres, pas des pixels
+
+Le bus entre les cartes a 8 fils de données. Une écriture d'un mot de 16 bits l'occupe 12 cycles à 25,2 MHz, soit 2,1 millions de mots par seconde au mieux. Une image de 640 × 360 points fait 230 400 mots : l'envoyer point par point prendrait
+
+$$ 230 400 × 12 / 25 200 000 = 0,110 s,   soit 9 images par seconde au plus.
+
+Un triangle, lui, tient en 13 mots, quelle que soit sa taille. Et si la carte sait aussi tourner et projeter les objets, un cube entier tient en 77 mots. Toute l'architecture en découle : la carte fait elle-même la géométrie, le remplissage et le test de profondeur.
+
+{{fig f_ordres fig:ordres|Nombre de mots à envoyer pour une image, et temps pris sur le bus. L'échelle est logarithmique : la première barre représente en réalité 3 000 fois plus de mots que la dernière.}}
+
+## Le voyage d'un triangle, du CPU au pixel {#sec:voyage}
+
+|= 5 24 71
+| # | Bloc | Ce qui se passe |
+| 1 | CPU | `SW R1,3(R5)` écrit un mot de commande à l'adresse 0xF0A3. L'instruction dure 3 cycles : le mot part dans une file de 8 écritures. |
+| 2 | Pont de la carte CPU | Il envoie un paquet de 4 octets sur le bus : deux octets d'adresse, deux octets de donnée. |
+| 3 | Esclave du bus | La carte graphique vérifie la longueur du paquet et répond `ACK`. |
+| 4 | FIFO asynchrone | Le mot passe de l'horloge du bus (25,2 MHz) à celle du moteur (74,25 MHz). |
+| 5 | FIFO de commandes | Il attend son tour derrière les commandes déjà envoyées. |
+| 6 | Setup | Les 13 mots du triangle sont là : la carte calcule les trois arêtes et les pentes de couleur (81 à 96 cycles). |
+| 7 | Parcours | Un point est testé à chaque cycle : dedans ou dehors ? |
+| 8 | Test Z | L'ancienne profondeur est lue dans la SDRAM ; les points cachés sont abandonnés. |
+| 9 | Écriture | La couleur et la profondeur sont écrites par rafales dans le tampon caché. |
+| 10 | `SWAP` | Pendant le retour du balayage, le tampon caché devient le tampon affiché. |
+| 11 | Balayage | 60 fois par seconde, chaque ligne est lue dans la SDRAM et mise dans un tampon de ligne. |
+| 12 | TMDS et HDMI | Chaque couleur de 8 bits devient un symbole de 10 bits, envoyé à 742,5 Mbit/s sur sa paire de fils. |
+
+## Statut de validation (en toute honnêteté) {#sec:statut}
+
+::: violet Statut au 21 décembre 2026
+**Essayé sur les trois vraies cartes, avec succès** : la liaison, la SDRAM, les images, le texte par-dessus, le moteur 2D, le cube 3D, les textures, le tramage, la transparence, l'affichage d'une photo venue de la microSD.
+
+**Vérifié en simulation et dans l'émulateur, pas encore sur les cartes** : la version 640 × 480, la carte CPU sans vidéo (`CPU_VIDEO = 0`), `play.imx`, `gif.imx`, `vi` et `arcenciel` avec la carte graphique.
+
+**Pas noté** : l'aspect des animations à l'œil (déchirure, scintillement). Les programmes prouvent les pixels relus et la cadence, pas ce que voit un spectateur.
+:::
+
+Les débits mesurés sont de 7 à 14 % plus bas que ceux de la simulation. Une cause est soupçonnée, elle n'est pas prouvée. Le chapitre [[ch:valid]] donne le détail, ainsi que les quatre pannes trouvées sur les vraies cartes.
+
+## Organisation du dépôt
+
+|= 40 60
+| Fichier | Rôle |
+| `gfx/gfx_ref.v` | liaison, registres, resets, sommet de la carte |
+| `gfx/video_gfx.v` | balayage, texte, modes hérités, tampons de ligne |
+| `gfx/tmds_gfx.v` | encodeur HDMI (copie de celui de la carte CPU) |
+| `gfx/sdram_gfx.v` | contrôleur SDRAM en rafales, arbitre, auto-test |
+| `gfx/moteur_gfx.v` | lecture des commandes, moteur 2D |
+| `gfx/geo_gfx.v` | matrice, projection, cache de sommets |
+| `gfx/tri_gfx.v` | triangles, profondeur, textures, tramage, transparence |
+| `gfx/gfx_ref.cst`, `gfx_ref.sdc` | broches et contraintes de temps |
+| `im1_ref.v` (module `im1r_gbridge`) | le pont, du côté de la carte CPU |
+| `outils/gfx_model.py` | le modèle de référence, au pixel près |
+| `outils/gfx_card.py` | la carte graphique dans l'émulateur |
+| `exemples/gfx_*.asm` | les démos |
+| `rapports/16_carte_graphique.md` | le rapport technique complet, source de ce document |

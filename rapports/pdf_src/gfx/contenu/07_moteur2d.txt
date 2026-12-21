@@ -1,0 +1,60 @@
+# Les commandes et le moteur 2D {#ch:cmd}
+
+## Une file de 1 024 mots
+
+Le programme écrit ses commandes, mot par mot, toujours à la même adresse : `GFX_CMD`, 0xF0A3. Elles attendent dans une file que le moteur les lise. Le CPU et le moteur travaillent ainsi en même temps, chacun à sa vitesse.
+
+{{fig f_entete fig:entete|Le premier mot d'une commande donne son code et un petit paramètre. Le code fixe la longueur : la carte sait toujours combien de mots lire ensuite.}}
+
+Un code inconnu est sauté et compté dans `GFX_CERR`. Un mot écrit dans une file pleine est perdu et compté dans `GFX_LOST`. Dans un programme correct, ces deux compteurs restent à 0 : toutes les démos le vérifient.
+
+## Où dessiner : les surfaces
+
+Une **surface** est un rectangle en mémoire : une adresse de départ, une largeur et une hauteur. `SET_TARGET` en règle trois :
+
+|= 18 82
+| p | Surface |
+| 0 | la **cible** : là où l'on dessine |
+| 1 | le **plan Z** qui va avec (mêmes dimensions que la cible) |
+| 2 | la **source** des copies (`BLIT`) |
+
+Rien n'oblige la cible à être l'image affichée, et c'est tout l'intérêt : on peut dessiner dans l'image cachée, ou préparer un lutin dans un coin de la mémoire.
+
+## Remplir : `CLEAR` et `FILL_RECT`
+
+Le remplissage est le cas idéal pour la SDRAM : des adresses qui se suivent, donc de longues rafales, et deux points par mot de 32 bits. Mesure sur la vraie carte : **123 millions de points par seconde**, soit 1,9 ms pour effacer une image.
+
+Un rectangle qui dépasse de la cible est **découpé** : seuls les points visibles sont écrits, quelle que soit la commande. Un objet peut donc sortir de l'écran sans précaution.
+
+## Tracer : `LINE`
+
+Les lignes suivent l'algorithme de **Bresenham** (1962) : avancer d'un point à la fois, avec des additions seulement, en gardant l'erreur accumulée par rapport à la droite idéale.
+
+```
+dx = |x1 - x0|     dy = -|y1 - y0|     err = dx + dy
+répéter :
+    écrire le point (x, y)                    // s'il est dans la cible
+    si (x, y) est l'arrivée : fini
+    e2 = 2 × err
+    si e2 ≥ dy : err = err + dy, avancer x d'un pas
+    si e2 ≤ dx : err = err + dx, avancer y d'un pas
+```
+
+Les lignes sont lentes : 11 millions de points par seconde, dix fois moins que le remplissage. La cause est la SDRAM : dès que la ligne descend, chaque point tombe dans une autre zone de la mémoire, et chaque rafale ne sert qu'à quelques points.
+
+## Copier : `BLIT`
+
+`BLIT` copie un rectangle de la source vers la cible, à 57 millions de points par seconde. Son paramètre ajoute deux effets :
+
+- p[0] = 1 : la couleur `KEY` est transparente. C'est la façon classique de poser un personnage découpé (un **lutin**, ou *sprite*) sur un décor ;
+- p[1] = 1 : le résultat est la moyenne de la source et de la cible (transparence à 50 %).
+
+::: orange Copier une zone sur elle-même
+Faire défiler une image, c'est la copier sur elle-même, un peu décalée. Dans le mauvais ordre, on écrase des lignes pas encore lues. Le moteur choisit donc l'ordre : de bas en haut si l'image descend, de droite à gauche si elle va vers la droite.
+:::
+
+{{img demo_2d 240 fig:demo2d|La scène de contrôle de gfx_2d.asm : rectangles, lignes, copies et lutins. Le programme relit 93 points et les compare au modèle. Image calculée par l'émulateur.}}
+
+## Se synchroniser avec l'écran
+
+`SWAP` échange les images (§[[sec:double]]). `WAIT_VBL` attend le prochain blanking vertical. Comme elles passent par la file, le CPU envoie plusieurs images d'avance sans surveiller l'écran.

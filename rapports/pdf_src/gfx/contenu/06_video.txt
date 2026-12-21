@@ -1,0 +1,81 @@
+# La vidéo : fabriquer l'image {#ch:vid}
+
+## Le balayage
+
+Un écran HDMI se remplit comme on lit une page : de gauche à droite, puis de haut en bas. Entre deux lignes et entre deux images, il y a des temps morts, le **blanking**, hérités des tubes cathodiques.
+
+{{fig f_balayage fig:balayage|Le balayage en 1280 × 720 à 60 Hz. Les zones grises ne sont pas affichées, mais elles prennent du temps.}}
+
+Le circuit est un simple couple de compteurs, `x` de 0 à 1 649 et `y` de 0 à 749. Le blanking vertical, 667 µs, est le moment précieux : l'écran ne montre rien, on peut donc changer d'image sans que cela se voie.
+
+## Les couches
+
+{{fig f_couches fig:couches|Les couches de l'affichage. Le texte ne coûte rien à l'image : il est ajouté au dernier moment, point par point, sans être écrit dans la SDRAM.}}
+
+Le registre `GFX_DISP` choisit ce que l'on voit :
+
+|= 18 82
+| Bits | Effet |
+| [1:0] | 0 : modes hérités (texte ou anciens modes graphiques) ; 1 : image F16 ; 2 : mire |
+| [2] | 1 : l'image est agrandie deux fois |
+| [3] | 1 : le texte est dessiné par-dessus l'image |
+
+{{img moniteur 430 fig:moniteur|Le moniteur de l'IM-1 sur la carte graphique : 80 × 30 caractères en 1280 × 720. Image calculée par l'émulateur du projet.}}
+
+## Le texte agrandi une fois et demie {#sec:texte}
+
+En 720p, chaque lettre de 8 × 16 points doit remplir une case de 16 × 24. En largeur, on double. En hauteur, il faut multiplier par 1,5, et 1,5 n'est pas entier.
+
+La solution naïve répète une ligne sur deux. Un trait horizontal fait alors 1 ou 2 points d'épaisseur selon l'endroit où il tombe, et les lettres semblent bancales. La solution retenue combine deux lignes de la police par un **OU** :
+
+$$ ligne k affichée = police[⌊2k / 3⌋] OU police[⌊(2k + 1) / 3⌋]
+
+{{duo txt_proche txt_ou fig:texte|Répétition d'une ligne sur deux : épaisseurs inégales.|OU de deux lignes : tous les traits font 2 points.|Les mêmes lettres avec les deux méthodes, agrandies. Calculé avec la police du projet.}}
+
+Il faut donc lire deux lignes de la police pour chaque point affiché. Cela ne demande pas de seconde mémoire : comme chaque point de la police dure 2 cycles en largeur, on lit la première ligne au cycle pair et la seconde au cycle impair.
+
+{{code gfx/video_gfx.v 450 454 v|Le OU des deux lignes de la police, puis le choix du bit à afficher.}}
+
+## L'image et ses tampons de ligne
+
+La SDRAM répond par rafales, à des moments qui dépendent des autres clients. L'écran, lui, veut un point toutes les 13,5 ns, sans exception. Entre les deux, on place **deux tampons de ligne** en BSRAM : l'un se remplit depuis la SDRAM pendant que l'autre se vide vers l'écran, puis ils échangent leurs rôles.
+
+Ces tampons font deux autres métiers en même temps :
+
+- ils assurent le passage de `clk_core` à `clk_pix`, puisqu'une BSRAM a deux ports aux horloges indépendantes ;
+- ils agrandissent l'image : chaque ligne lue sert à deux lignes de l'écran. La SDRAM n'est donc lue qu'une fois sur deux.
+
+Si une ligne arrive malgré tout en retard, le bit 11 de `GFX_STAT` le retient. C'est le premier endroit où regarder quand une image a des défauts.
+
+## Le double tampon {#sec:double}
+
+Si l'on dessine dans l'image affichée, le spectateur voit l'effacement, puis les objets apparaître un par un : l'image clignote. Et si l'on change d'image en plein balayage, le haut de l'écran montre l'ancienne et le bas la nouvelle : c'est la **déchirure**.
+
+{{fig f_swap fig:swap|Le double tampon. Pendant que l'écran montre une image, le moteur prépare l'autre. L'échange se fait pendant le blanking vertical (VBL).}}
+
+La commande `SWAP` donne l'adresse de la nouvelle image ; la carte ne l'applique qu'au blanking vertical suivant. Avec le paramètre p = 1, le moteur attend cet échange avant d'exécuter la commande d'après : il ne peut donc jamais dessiner dans l'image visible.
+
+::: orange Un détail qui compte : tout copier d'un coup
+L'adresse de l'image tient sur deux registres. Si le balayage lisait le premier avant sa modification et le second après, il afficherait une adresse absurde. Tous les registres d'affichage sont donc copiés ensemble, pendant le blanking vertical. La commande `SWAP`, elle, écrit les deux moitiés d'un seul coup.
+:::
+
+## Du point au câble HDMI
+
+Le HDMI transporte chaque couleur sur sa paire de fils, avec le codage **TMDS** : 8 bits deviennent un symbole de 10 bits, choisi pour limiter les changements d'état et équilibrer les 0 et les 1. L'encodeur est celui de la carte CPU, expliqué en détail dans *IM-1, architecture complète* (chapitre 5). Le fichier `tmds_gfx.v` en est une copie générée automatiquement, jamais modifiée à la main.
+
+Le dernier étage est une primitive du FPGA, `OSER10`, qui reçoit 10 bits en parallèle à 74,25 MHz et les envoie un par un, deux par cycle de l'horloge à 371,25 MHz. Quatre exemplaires suffisent : rouge, vert, bleu et l'horloge.
+
+## La mire et les LEDs : voir sans programme
+
+{{img mire 300 fig:mire|La mire de démarrage : huit bandes et un cadre blanc d'un point. Si le cadre est coupé, c'est l'écran qui agrandit l'image.}}
+
+La mire ne dépend ni du bus, ni de la SDRAM, ni du CPU. Si elle s'affiche, l'alimentation, le quartz, les deux PLL et le HDMI fonctionnent. Les six LEDs complètent le diagnostic :
+
+|= 12 88
+| LED | Allumée quand |
+| 0 | clignote une fois par seconde : l'horloge bat |
+| 1 | la PLL de la vidéo est verrouillée |
+| 2 | la PLL du moteur est verrouillée |
+| 3 | l'auto-test de la SDRAM a réussi |
+| 4 | le bus est actif : la carte CPU est là et sortie du reset |
+| 5 | un paquet vient d'arriver |

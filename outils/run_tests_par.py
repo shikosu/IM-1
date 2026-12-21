@@ -33,7 +33,7 @@ DUREES = os.path.join(RACINE, "build", "par_durees.txt")
 # Un test Python qui ÉCRIT dans build/ un fichier relu par un banc Verilog ou un autre test (ex. test_av_prog écrit
 # build/av_prog.hex, sdw_prog.hex, attr_prog.hex, pal_prog.hex, fb4_prog.hex) est un PRODUCTEUR : trouvé tout seul
 # (producteurs()), il est aussi rejoué comme une préparation (sortie jetée) par les travailleurs qui n'ont pas son test.
-EXCLUS = [".git", "build", "backup", "datasheets", "Claude outputs", "__pycache__"]
+EXCLUS = [".git", "build", "backup", "datasheets", "Claude outputs", "__pycache__", ".build", "convertis"]
 
 OUVRE = re.compile(r"^\s*(if|for|while)\b|^\s*\w+\s*\(\)\s*\{")
 FERME = re.compile(r"^\s*(fi|done)\b|^\s*\}")

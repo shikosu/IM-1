@@ -1,0 +1,49 @@
+# Les limites de la puce et le choix de l'image {#ch:lim}
+
+Avant de dessiner un circuit, il faut savoir ce que la puce permet. Ce chapitre part des limites et montre comment elles ont imposé presque tous les choix.
+
+## Ce que la puce contient
+
+|= 24 28 48
+| Ressource | Quantité | Conséquence |
+| Logique | 20 736 LUT4, 15 552 bascules | assez pour un moteur 3D, à condition de compter |
+| Blocs mémoire (BSRAM) | 46 blocs de 18 Kbit | trop peu pour une image : il faudrait 75 blocs pour un plan Z de 320 × 240 |
+| Multiplieurs | 48 de 18 × 18 bits | ne limitent rien |
+| PLL | 2 sur ce boîtier | une pour la vidéo, une pour le moteur : aucune de reste |
+| SDRAM | 64 Mbit, bus de 32 bits, 166 MHz au plus | toutes les images y vivent |
+
+Sources : Gowin DS226 v1.9.1, tableaux 2-1 et 2-2, p. 5 et 6 ; §3.2.1, p. 8 et 9 pour la SDRAM.
+
+## Pourquoi pas le 1080p {#sec:1080}
+
+Le HDMI envoie, pour chaque point, 10 bits par couleur sur une paire de fils. L'image de 1920 × 1080 à 60 Hz demande 148,5 millions de points par seconde, donc 1 485 Mbit/s par paire. Le sérialiseur `OSER10` envoie 2 bits par cycle : il lui faudrait une horloge de 742,5 MHz. Or la PLL de cette puce ne dépasse pas **625 MHz** en sortie (DS226, p. 50, tableau 4-18). Le 1080p est donc impossible, quel que soit le circuit.
+
+En 1280 × 720, l'horloge série vaut 371,25 MHz, et cette fréquence s'obtient exactement à partir du quartz :
+
+$$ 27 MHz × 55 / 4 = 371,25 MHz
+$$ 371,25 MHz / 5 = 74,25 MHz, un point par cycle
+
+::: orange Ce que la fiche technique ne dit pas
+La fiche DS226 v1.9.1 ne donne **aucun** débit maximal pour `OSER10` et la sortie `TLVDS` dans ce grade de vitesse, et l'outil Gowin n'analyse pas l'horloge à 371,25 MHz. Deux sources ont permis d'y croire : un livre blanc de Gowin (1,1 à 1,2 Gbit/s pour un GW2A en grade C8) et l'exemple HDMI officiel de Sipeed, en 720p sur cette carte. La preuve est venue de l'écran : la mire s'affiche en 720p sur la vraie carte.
+:::
+
+## Pourquoi dessiner en 640 × 360
+
+L'écran reçoit 1280 × 720 points, mais le moteur dessine une image de 640 × 360, que le balayage agrandit deux fois dans chaque sens. Il y a deux raisons.
+
+- **La mémoire doit suivre.** La SDRAM sert à la fois à afficher et à dessiner. Relire une image de 640 × 360 prend 9,8 % de son temps ; en 1280 × 720, ce serait quatre fois plus, et le dessin serait lui aussi quatre fois plus long.
+- **Le facteur 2 tombe juste.** Chaque point dessiné devient un carré de 2 × 2 points à l'écran, tous égaux. Aucun calcul, aucun flou.
+
+Une image en pleine résolution (1280 × 720) reste affichable, par exemple pour une photo : c'est un simple réglage du registre `GFX_DISP`.
+
+## Deux versions du même circuit
+
+Un seul paramètre Verilog, `VIDEO_720P`, choisit entre deux circuits :
+
+| | 720p (par défaut) | 480p (repli) |
+| Horloge par point | 74,25 MHz | 25,2 MHz |
+| Balayage total | 1650 × 750 | 800 × 525 |
+| Surface de dessin | 640 × 360, doublée | 640 × 480, ou 320 × 240 doublée |
+| Synchronisations | positives | négatives |
+
+Le programme sait laquelle il pilote en lisant le bit 5 de `GFX_STAT`. La version 480p sert aussi de juge : son image doit être **identique, pixel par pixel**, à celle de la carte CPU, qui fonctionnait déjà.

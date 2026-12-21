@@ -363,7 +363,8 @@ def choose_port():
                        '        - sinon, choisis le port à la main : -p /dev/cu.usbserial-XXXX1')
 
 
-def upload(link, addr, words, window, show):
+def upload(link, addr, words, window, show, progres=None):
+    """progres(mots envoyés, total) est appelée à chaque mot ; pour annuler, elle lève une exception."""
     n = len(words)
     link.clear()
     link.send(b'e %04X\r' % addr)
@@ -377,6 +378,8 @@ def upload(link, addr, words, window, show):
             raise LinkError(f'le moniteur ne répond plus au mot {i} (adresse {addr + i:04X})')
         link.send(b'%04X\r' % w)
         sent += 1
+        if progres:
+            progres(sent, n)
         if show and (i % 16 == 0 or i == n - 1):
             sys.stderr.write(f'\r  envoi : {i + 1}/{n} mots')
             sys.stderr.flush()

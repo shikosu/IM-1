@@ -1,0 +1,110 @@
+# La 3D : du sommet au point {#ch:3d}
+
+Ce chapitre suit un triangle à travers toute la chaîne. Les calculs sont donnés avec des nombres réels, vérifiés avec le modèle du projet, pour pouvoir les refaire à la main.
+
+## La chaîne complète
+
+{{fig f_pipeline fig:pipeline|La chaîne 3D. Première ligne : un passage par sommet. Deuxième ligne : un passage par triangle. Troisième ligne : un passage par point ou par groupe de points.}}
+
+L'ordre a une raison. Un cube a 8 sommets, 12 triangles et des dizaines de milliers de points. Plus on descend dans la chaîne, plus un calcul est répété : on place donc les multiplications et les divisions en haut, et l'on ne garde en bas que des additions.
+
+## Tourner et déplacer : la matrice {#sec:geo}
+
+`SET_MATRIX` donne 9 coefficients et une translation. Chaque sommet (x, y, z) de l'objet devient :
+
+$$ x~e~ = (m~00~·x + m~01~·y + m~02~·z) + t~x~      et de même pour y~e~ et z~e~
+
+Le FPGA ne connaît que les entiers. Les coefficients, compris entre −2 et +2, sont donc multipliés par 16 384 (2^14^) : c'est le format **Q2.14**, 2 bits pour la partie entière et 14 pour la partie décimale. Après le calcul, on décale de 14 bits vers la droite.
+
+::: vert Exemple : une rotation de 30 degrés autour de l'axe vertical
+cos 30° = 0,8660 devient 14 189 et sin 30° = 0,5 devient 8 192. La matrice s'écrit donc : 14189, 0, 8192 ; 0, 16384, 0 ; −8192, 0, 14189.
+:::
+
+## La perspective : diviser par la distance
+
+{{fig f_projection fig:projection|La projection. Les deux triangles rectangles ont les mêmes angles, donc leurs côtés sont proportionnels : c'est le théorème de Thalès.}}
+
+Un objet deux fois plus loin paraît deux fois plus petit : il faut diviser par la profondeur. Voici un sommet du cube en (150, 150, −150), placé à 700 devant l'œil, avec une focale f = 400 et le centre de l'écran en (320, 180) :
+
+|= 34 40 26
+| Étape | Calcul | Résultat |
+| Profondeur | z~e~ = −150 + 700 | 550 |
+| Écart horizontal | 400 × 150 / 550 | 109,06 points |
+| Colonne à l'écran | 320 + 109,06 | **429,06** |
+| Ligne à l'écran | 180 − 109,06 | **70,94** |
+| Profondeur rangée | K × 65 536 / 550, avec K = 320 | **38 130** |
+
+Les coordonnées gardent 4 bits après la virgule (format S12.4, au seizième de point). Sans cela, un objet qui tourne lentement avancerait par saccades d'un point entier.
+
+::: bleu Pourquoi ranger 1/z et non z ?
+À l'écran, la profondeur z d'un plan incliné ne varie pas en ligne droite, mais 1/z, si. On peut donc l'interpoler avec de simples additions, et le résultat est juste. Conséquence : une grande valeur veut dire « près ».
+:::
+
+La division est faite par un circuit qui trouve un bit du quotient par cycle, comme une division posée à la main. Il est lent mais petit, et il donne le résultat exact : le modèle Python et le circuit tombent sur les mêmes entiers.
+
+## Le cache de sommets
+
+Un cube a 8 sommets mais 12 triangles, donc 36 coins. Recalculer chaque coin serait du gaspillage : `VERTEX` calcule un sommet une fois et le range dans un cache de 256 cases ; `TRI` donne seulement trois numéros. Un cube complet demande 13 mots de matrice, 40 de sommets et 24 de triangles : 77 mots.
+
+## Les triangles que l'on ne dessine pas {#sec:rejet}
+
+Quatre cas sont rejetés, et comptés dans `GFX_REJ` :
+
+- un sommet est **derrière l'œil** (z~e~ ≤ `NEAR`) : la division n'aurait pas de sens ;
+- un sommet sort du **format** : au-delà de ± 2 048 points ;
+- le triangle est **plat** : ses trois sommets sont alignés ;
+- il est vu **de dos**, si le programme l'a demandé.
+
+Le dernier cas est le plus utile. Sur un objet fermé, une face tournée vers l'arrière est toujours cachée. À l'écran, ses sommets tournent dans le sens inverse des autres, et cela se lit dans le signe de l'aire D : la moitié des triangles disparaît avant d'avoir coûté un seul point.
+
+::: orange Une simplification assumée
+Un triangle dont un seul sommet passe derrière l'œil est rejeté en entier, alors qu'une partie en est visible. Une carte du commerce le découperait. Ici, c'est au programme de ne pas approcher la caméra trop près des grandes faces.
+:::
+
+## Dedans ou dehors ? Les fonctions d'arête {#sec:arete}
+
+Pour chaque côté du triangle, on calcule un nombre E : positif d'un côté de la droite, négatif de l'autre. Un point est dans le triangle si les trois nombres sont positifs.
+
+{{fig f_aretes fig:aretes|Le triangle du programme d'exemple (chapitre 10) et un point intérieur. E0, E1 et E2 sont proportionnels aux aires des trois petits triangles ; leur somme vaut D, l'aire totale. Unités : seizièmes de point.}}
+
+Ces trois nombres servent deux fois. Leur signe dit si le point est dedans ; leur proportion dit de quel sommet il est proche. Le point (320, 200) est à 42,7 % rouge, 28,8 % vert et 28,6 % bleu.
+
+Mieux encore : en avançant d'un point vers la droite, E change toujours de la même quantité. Il suffit donc d'une **addition** par arête et par point, sans aucune multiplication.
+
+{{code gfx/tri_gfx.v 325 333 v|Le test « dedans » : trois comparaisons et la règle haut-gauche.}}
+
+## La règle haut-gauche : ni trou, ni doublon
+
+Que faire d'un point situé exactement sur l'arête commune à deux triangles ? S'il appartient aux deux, il est écrit deux fois, et une transparence y ferait une ligne foncée. S'il n'appartient à aucun, il reste un trou. La règle est arbitraire mais complète : un point posé sur une arête appartient au triangle si cette arête est en **haut** ou à **gauche**.
+
+{{img arete 330 fig:hautgauche|Deux triangles qui partagent une diagonale, dessinés par le modèle dans une petite image. Les 188 points du quadrilatère sont écrits, chacun une seule fois.}}
+
+## Mélanger les couleurs : l'ombrage de Gouraud
+
+{{img ombrage 400 fig:ombrage|Le même triangle en ombrage plat (couleur du premier sommet) et en Gouraud (mélange des trois). Image calculée par le modèle.}}
+
+La couleur varie régulièrement d'un sommet à l'autre. On calcule une fois, au setup, de combien elle change par point vers la droite (gx) et par ligne vers le bas (gy). Ensuite, tout se fait par additions, avec 16 bits après la virgule pour que l'erreur ne s'accumule pas.
+
+Le setup demande une division par D pour chaque pente. Pour aller vite, **12 diviseurs** travaillent en parallèle : deux pentes pour chacune des six grandeurs (profondeur, rouge, vert, bleu et les deux coordonnées de texture). C'est, de loin, la partie la plus gourmande de la carte.
+
+## Qui est devant ? Le tampon de profondeur {#sec:z}
+
+Quand deux objets se croisent, l'ordre de dessin ne suffit pas à dire lequel cache l'autre. On garde donc, pour chaque point de l'écran, la profondeur de ce qui y est déjà dessiné :
+
+$$ si z du point > z enregistré :  écrire la couleur et le z ;  sinon : ne rien faire
+
+{{duo z_sans z_avec fig:z|Sans test Z : le dernier objet dessiné couvre tout.|Avec test Z : chaque point garde l'objet le plus proche.|Deux cubes qui se touchent, dessinés dans le même ordre. Images calculées par le modèle.}}
+
+{{img z_plan 330 fig:zplan|Le plan Z de la même scène : clair = proche. Ces nombres vivent dans la SDRAM et ne sont jamais affichés. Les nuances ont été étalées pour être visibles.}}
+
+## Le parcours, tel que le circuit le fait
+
+Le circuit balaie le rectangle qui entoure le triangle, ligne par ligne. Il s'arrête dès qu'il ressort du triangle : un triangle n'a pas de creux, il ne peut pas y rentrer à nouveau.
+
+{{code gfx/tri_gfx.v 695 712 v|Une ligne du triangle : une addition par arête (ec) et par grandeur interpolée (ucur), à chaque cycle.}}
+
+Les points trouvés sont rangés dans un tampon jusqu'à former une **travée** de 254 points au plus. La travée est ensuite traitée par rafales :
+
+{{fig f_travee fig:travee|Les rafales d'une travée. Un point qui échoue au test Z est masqué pendant l'écriture : la rafale garde sa longueur, mais la mémoire garde l'ancienne valeur.}}
+
+Un point avec test Z coûte donc trois passages en mémoire. C'est pour cette raison qu'un grand triangle avance à environ 35 millions de points par seconde sans profondeur et à 18 millions avec (mesures en simulation).

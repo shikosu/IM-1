@@ -1,0 +1,45 @@
+# Les commandes
+
+Premier mot : code dans les bits 15 à 8, paramètre p dans les bits 7 à 0. « Mots » compte le premier. Coordonnées 2D en points ; coordonnées des triangles en seizièmes de point.
+
+|= 9 18 9 64
+| Code | Nom | Mots | Paramètres et effet |
+| 0x00 | `NOP` | 1 | rien |
+| 0x01 | `SET_TARGET` | 5 | p : 0 cible, 1 plan Z, 2 source ; base haute, base basse, largeur, hauteur |
+| 0x02 | `CLEAR` | 3 | p[0] couleur, p[1] profondeur ; couleur, z |
+| 0x03 | `FILL_RECT` | 6 | x, y, largeur, hauteur, couleur |
+| 0x04 | `LINE` | 6 | x0, y0, x1, y1, couleur |
+| 0x05 | `BLIT` | 7 | p[0] couleur transparente, p[1] moyenne à 50 % ; sx, sy, largeur, hauteur, dx, dy |
+| 0x06 | `SET_KEY` | 2 | la couleur transparente des copies |
+| 0x07 | `SWAP` | 3 | p = 1 : attendre l'échange ; base haute, base basse |
+| 0x08 | `WAIT_VBL` | 1 | attendre le prochain blanking vertical |
+| 0x09 | `SET_STATE` | 2 | mot d'état (ci-dessous) |
+| 0x10 | `TRI_2D` | 13 | 3 fois : x, y, z, couleur |
+| 0x11 | `SET_MATRIX` | 13 | 9 coefficients Q2.14, ligne par ligne, puis tx, ty, tz |
+| 0x12 | `SET_VIEW` | 6 | cx, cy (seizièmes), focale, K, `NEAR` |
+| 0x13 | `VERTEX` | 5 | p = numéro ; x, y, z, couleur |
+| 0x14 | `TRI` | 2 | p = premier sommet ; les deux autres, un par octet |
+| 0x15 | `LOAD_TEX` | 3 | p[1:0] et p[3:2] : largeur et hauteur (8, 16, 32 ou 64) ; base haute, base basse |
+| 0x16 | `TRI_TEX` | 19 | 3 fois : x, y, z, couleur, u, v (u et v en 1/256 de case) |
+
+## Le mot d'état (`SET_STATE`)
+
+|= 12 88
+| Bit | Effet à 1 |
+| 0 | test de profondeur |
+| 1 | écriture de la profondeur |
+| 2 | ombrage de Gouraud |
+| 3 | rejet des faces arrière |
+| 4 | tramage |
+| 5 | transparence à 50 % |
+
+Après un reset, il vaut 0x0003 : profondeur active, ombrage plat.
+
+## Valeurs utiles
+
+|= 23 33 24 20
+| Couleur RGB565 | Valeur | Réglage | Valeur |
+| noir, blanc | 0x0000, 0xFFFF | 3D habituelle | état 0x000F |
+| rouge, vert, bleu | 0xF800, 0x07E0, 0x001F | 3D avec tramage | état 0x001F |
+| jaune, cyan, magenta | 0xFFE0, 0x07FF, 0xF81F | image ×2 | `GFX_DISP` = 5 |
+| gris moyen | 0x8410 | image ×2 et texte | `GFX_DISP` = 13 |

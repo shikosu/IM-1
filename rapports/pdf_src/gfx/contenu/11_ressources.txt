@@ -1,0 +1,52 @@
+# Ressources et performances {#ch:res}
+
+## Ce que la carte occupe
+
+|= 26 22 22 30
+| Ressource | 720p | 480p | Disponible |
+| Logique | 13 035 (62,9 %) | 13 118 (63,3 %) | 20 736 |
+| Registres | 7 644 | 7 598 | 15 552, plus ceux des broches |
+| BSRAM | 22 | 22 | 46 |
+| Blocs DSP | 15 | 15 | 24 |
+| PLL | 2 | 2 | 2 |
+
+Le plafond fixé au départ était de 65 % de la logique. Au-delà de 70 à 75 %, l'outil a de plus en plus de mal à placer les cellules près les unes des autres : les fils s'allongent et la fréquence tombe.
+
+{{fig f_blocs fig:blocs|Qui consomme quoi ? Cellules LUT et additionneurs par bloc, à la sortie de la synthèse (12 599 en tout). Le total définitif, 13 035, est un peu plus élevé : le placement ajoute quelques cellules et compte aussi les petites mémoires.}}
+
+Deux enseignements :
+
+- **les triangles prennent presque la moitié de la carte** (45 %), dont plus d'un quart pour les seuls diviseurs ;
+- **l'affichage est petit** : balayage, texte, modes hérités et encodeurs HDMI tiennent dans 924 cellules. Montrer une image est facile ; la calculer coûte cher.
+
+## Les fréquences
+
+|= 22 20 24 34
+| Horloge | Demandée | Atteinte (720p) | Marge |
+| `clk_core` | 74,25 MHz | 90,47 MHz | + 2,414 ns |
+| `clk_pix` | 74,25 MHz | 99,90 MHz | |
+| `bus_clk` | 25,2 MHz | 107,7 MHz | |
+| `clk_ser` | 371,25 MHz | non analysée par l'outil | prouvée par l'écran |
+
+::: orange Ne pas se fier à une bonne marge
+Avant l'ajout du petit filtre de reset (8 bascules), la marge était de 0,837 ns. Après, 2,414 ns. Le filtre n'accélère rien : en changeant un détail, on a changé le placement de tout le circuit. D'une synthèse à l'autre, la marge bouge ainsi au hasard. Il faut donc refaire la synthèse et relire le rapport après **chaque** modification.
+:::
+
+## Les débits mesurés
+
+{{fig f_debits fig:debits|Débits en simulation et sur la vraie carte (21 décembre 2026, 720p). La copie a été mesurée entre 57 et 58 Mpx/s.}}
+
+La vraie carte est de 7 à 14 % plus lente que la simulation. L'affichage de l'image, qui prend environ 10 % du temps de la SDRAM pendant les mesures, est un suspect sérieux. Pour le prouver, il faudrait refaire les mesures avec l'affichage coupé [À VÉRIFIER].
+
+|= 46 54
+| Autre mesure sur la vraie carte | Résultat |
+| Démo du cube, 300 images | 4 993 ms, soit 60,0 images par seconde |
+| Démo des textures, 300 images | 4 992 ms, soit 60,0 images par seconde |
+| Deux cubes, sans attendre l'écran | 139 images par seconde |
+| Petit cube (8 sommets, 12 triangles) | 66 µs, soit 181 800 triangles par seconde |
+| Écriture d'une image par la fenêtre 0xE000 | 190 ms |
+| Relecture de cette image | 436 ms, 0 mot faux sur 230 400 |
+
+## Alléger la carte CPU
+
+Puisque la carte graphique affiche tout, la carte CPU peut se passer de sa vidéo : c'est le paramètre `CPU_VIDEO = 0`. Sa logique passe alors de 2 897 à 2 459 cellules, sa mémoire de 44 à **40 blocs sur 46**, et les 8 broches du HDMI se libèrent. Quatre blocs gagnés, là où il n'en restait que deux. Cette version passe tous les bancs de test, mais n'a pas encore tourné sur la vraie carte.

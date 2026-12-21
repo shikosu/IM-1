@@ -103,8 +103,9 @@ def quant_floyd(rgb):
 
 def convert(path_or_image, w=W0, h=H0, cadrage='cadrer', tramage='aucun'):
     """Image (chemin ou PIL.Image) -> tableau uint16 (h, w) de mots RGB565."""
-    from PIL import Image
+    from PIL import Image, ImageOps
     im = Image.open(path_or_image) if isinstance(path_or_image, (str, os.PathLike)) else path_or_image
+    im = ImageOps.exif_transpose(im)                       # photo de téléphone : remise dans le bon sens
     if im.mode in ('RGBA', 'LA', 'P'):
         im = im.convert('RGBA')
         fond = Image.new('RGBA', im.size, (0, 0, 0, 255))

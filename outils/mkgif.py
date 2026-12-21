@@ -237,10 +237,8 @@ def rendre_rgb(idx, pal):
 
 
 # ------------------------------------------------------------------------------------------------ programme
-def convertir(src, dst, cadrage='zoom', marge=0.03, reduc='boite', fond=None, apercu=None, verifier=False, quiet=False):
-    def say(*a):
-        if not quiet:
-            print(*a)
+def calculer(src, cadrage='zoom', marge=0.03, reduc='boite', fond=None, say=lambda *a: None):
+    """Tout le calcul, sans rien écrire -> dict(n, pal, bord, scans, frames (indices), fen, reduites (images avant palette))"""
     imgs, dur, fond = read_gif(src, fond)
     n = len(imgs)
     if n > MAXN:
@@ -252,7 +250,15 @@ def convertir(src, dst, cadrage='zoom', marge=0.03, reduc='boite', fond=None, ap
     q = choisir_palette(frames, fond)
     pal, bord = trier_palette(q)
     idx = [appliquer_palette(f, pal) for f in frames]
-    scans = durees_balayages(dur)
+    return dict(n=n, pal=pal, bord=bord, scans=durees_balayages(dur), frames=idx, fen=fen, reduites=frames)
+
+
+def convertir(src, dst, cadrage='zoom', marge=0.03, reduc='boite', fond=None, apercu=None, verifier=False, quiet=False):
+    def say(*a):
+        if not quiet:
+            print(*a)
+    c = calculer(src, cadrage, marge, reduc, fond, say)
+    n, pal, bord, scans, idx, frames = c['n'], c['pal'], c['bord'], c['scans'], c['frames'], c['reduites']
     size = ecrire_ima(dst, idx, pal, bord, scans)
     say(f'{dst} : {size} octets, {n} images, durées en balayages {scans} (boucle de {sum(scans)} balayages = {sum(scans) * 1000 / 60:.0f} ms)')
     say('palette : ' + ' '.join(f'{int(r):X}{int(g):X}{int(b):X}' for r, g, b in pal) + f' ; bordure = couleur n° {bord}')
@@ -273,7 +279,7 @@ def convertir(src, dst, cadrage='zoom', marge=0.03, reduc='boite', fond=None, ap
             sheet[(k // cols) * H:(k // cols + 1) * H, (k % cols) * W:(k % cols + 1) * W] = rendre_rgb(idx[k], pal)
         Image.fromarray(sheet).save(apercu)
         say(f'aperçu (planche des {n} images telles que l\'IM-1 les affichera) : {apercu}')
-    return dict(n=n, pal=pal, bord=bord, scans=scans, frames=idx, fen=fen)
+    return dict(n=n, pal=pal, bord=bord, scans=scans, frames=idx, fen=c['fen'])
 
 
 def main():

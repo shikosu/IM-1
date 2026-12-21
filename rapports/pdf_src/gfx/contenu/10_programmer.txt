@@ -1,0 +1,83 @@
+# Programmer la carte graphique {#ch:prog}
+
+Les deux programmes de ce chapitre sont complets. Ils ont été assemblés et lancés dans l'émulateur du projet ; ils se trouvent dans `rapports/pdf_src/gfx/`. Ils n'ont pas été essayés sur les vraies cartes.
+
+## Le premier triangle
+
+La recette tient en quatre temps : vérifier que la carte est là, attendre que sa mémoire soit prête, envoyer une liste de mots, attendre la fin.
+
+{{code rapports/pdf_src/gfx/triangle.asm 1 33 asm|Le programme.}}
+
+{{code rapports/pdf_src/gfx/triangle.asm 35 41 asm|La liste de commandes. Les coordonnées sont en seizièmes de point : 5120 = 320 × 16.}}
+
+{{img triangle 320 fig:triangle|Le résultat. Le point (320, 200) vaut 0x6A49 : c'est le mélange calculé à la figure [[fig:aretes]]. Image calculée par l'émulateur.}}
+
+## Décoder une commande à la main
+
+Prenons les trois mots `0x0201, 0x0008, 0` :
+
+|= 18 32 50
+| Mot | Découpage | Sens |
+| 0x0201 | code 0x02, p = 0x01 | `CLEAR` ; p[0] = 1 : effacer la couleur ; p[1] = 0 : ne pas toucher au Z |
+| 0x0008 | 00000 000000 01000 | rouge 0, vert 0, bleu 8 sur 31 : un bleu très sombre |
+| 0x0000 | | valeur du Z, ignorée ici |
+
+Et le mot d'état `0x0014` de `SET_STATE` : en binaire 01 0100, donc le bit 2 (Gouraud) et le bit 4 (tramage) sont à 1. Le bit 0 (test Z) est à 0 : inutile avec un seul triangle.
+
+## Ne jamais déborder de la file
+
+La carte ne fait pas attendre le CPU quand sa file est pleine : elle perd le mot. Le programme doit donc demander la place **avant** d'écrire. C'est ce que fait l'exemple suivant, un carré qui traverse l'écran.
+
+Trois idées à y chercher :
+
+- **une seule lecture de `GFX_FREE` suffit pour toute l'image** : on demande 17 places, puis on écrit 17 mots sans revérifier ;
+- **le CPU prend de l'avance** : la file contient jusqu'à 60 images de 17 mots. Dans l'émulateur, le programme se termine alors qu'il reste une soixantaine d'images à montrer ;
+- **c'est la commande `SWAP` qui donne le rythme** : avec p = 1, le moteur attend l'écran. Une image dessinée, un blanking, une image dessinée.
+
+{{code rapports/pdf_src/gfx/animation.asm 1 40 asm|Une animation en double tampon : 140 images, aucune attente de l'écran écrite par le programme.}}
+
+## Une image de 3D
+
+|= 30 12 58
+| Commande | Mots | Rôle |
+| `SET_VIEW`, `SET_STATE` | 8 | une seule fois : focale, centre, profondeur, mode |
+| `SET_TARGET` | 5 | le tampon caché |
+| `CLEAR` (p = 3) | 3 | couleur et profondeur |
+| `SET_MATRIX` | 13 | la position de l'objet pour cette image |
+| 8 × `VERTEX` | 40 | les sommets |
+| 12 × `TRI` | 24 | les faces |
+| `SWAP` (p = 1) | 3 | montrer le résultat |
+
+Soit 88 mots par image, 5 280 par seconde à 60 images : 0,25 % de la capacité du bus. Le CPU a tout le reste de son temps pour le jeu lui-même.
+
+Le CPU de l'IM-1 n'a ni sinus ni nombres à virgule. Dans la démo `gfx_cube.asm`, les 120 matrices d'un tour complet sont donc calculées à l'avance par un outil Python et rangées dans une table.
+
+{{img demo_cube 320 fig:democube|La scène de contrôle de gfx_cube.asm. Le petit cube est en partie caché par le grand : c'est le test Z qui travaille. Image calculée par l'émulateur.}}
+
+## Afficher une photo
+
+L'outil `mkgfximg.py` convertit une image en 640 × 360, au format de la carte :
+
+```sh
+python3 outils/mkgfximg.py photo.jpg PHOTO.F16
+```
+
+On copie `PHOTO.F16` et `GFX_IMG.IMX` sur la carte microSD, puis on tape `run gfx_img.imx photo.f16` au moniteur. Essayé sur les vraies cartes.
+
+## Les pièges connus
+
+::: orange Attendre avec `BLT` : la panne des 65 secondes
+Pour savoir si une échéance est passée, on calcule `TIMER_MS` moins l'échéance et on regarde le signe. Mais `BLT` ne regarde pas le signe : il regarde N ⊕ V. Si l'échéance tombe juste après 0x8000, la soustraction déborde et le délai paraît écoulé tout de suite. Remède : ajouter un `TST` après la soustraction, qui remet V à 0.
+:::
+
+::: orange Une surface vide au démarrage
+Après un reset, la cible mesure 0 × 0 : tout ce que l'on dessine avant le premier `SET_TARGET` disparaît sans erreur.
+:::
+
+::: orange Une texture jamais chargée
+Un `TRI_TEX` sans `LOAD_TEX` ne provoque pas d'erreur : il montre ce qui traînait dans la mémoire de texture.
+:::
+
+::: orange `GFX_PIX` à une unité près
+Ce registre compte les points par paquets de 256 et garde le reste pour la lecture suivante. Le résultat peut donc varier de 1 selon ce qui a été dessiné avant.
+:::

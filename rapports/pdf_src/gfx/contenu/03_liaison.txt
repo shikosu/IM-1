@@ -1,0 +1,76 @@
+# La liaison avec la carte CPU {#ch:bus}
+
+## Les fils
+
+|= 18 20 24 38
+| Fil | Carte CPU | Carte graphique | Rôle |
+| `CLK` | 77 | 77 | horloge à 25,2 MHz, donnée par la carte CPU |
+| `RST_N` | 73 | 73 | remise à zéro, active à 0 |
+| `WE` | 74 | 74 | 1 = écriture |
+| `AD[0]` à `AD[7]` | 75, 27, 28, 25, 26, 29, 30, 31 | les mêmes | adresses et données, dans les deux sens |
+| `REQ` | **72** | **80** | la carte CPU parle à la carte graphique |
+| `ACK` | **71** | **86** | la carte graphique répond |
+| `RDY_N` | **41** | **48** | 0 = carte présente et prête |
+| GND | au moins 3 fils | | dont un le long de `CLK` |
+
+Les 11 premiers fils sont partagés avec la carte E/S. Les trois derniers signaux sont propres à chaque carte fille : c'est grâce à eux que deux cartes peuvent vivre sur le même bus sans se confondre.
+
+::: orange Jamais de 5 V entre les cartes
+Chaque carte a sa propre alimentation par son câble USB. On relie les **masses**, jamais les 5 V. Et les fils `REQ`, `ACK` de la carte graphique ne vont jamais sur les broches 71 et 72 de la carte **E/S** : elles y servent au second port USB.
+:::
+
+## Le paquet
+
+Le bus n'a que 8 fils pour faire passer 16 bits d'adresse et 16 bits de donnée. On envoie donc les octets l'un après l'autre : c'est un bus **multiplexé dans le temps**.
+
+{{fig f_paquet fig:paquet|Les deux transactions. En bleu : octets envoyés par la carte CPU ; en vert : octets renvoyés par la carte graphique. A↑ et A↓ sont les octets haut et bas de l'adresse, D↑ et D↓ ceux de la donnée. Dessiné d'après la machine d'états de im1gfx_link ; la durée du silence varie.}}
+
+- **Écriture** : 4 octets pendant que `REQ` vaut 1, puis la carte répond par un `ACK` de 2 cycles.
+- **Lecture** : 2 octets d'adresse, un silence pendant lequel le bus change de main, puis les 2 octets de la réponse, tenus 2 cycles chacun.
+
+C'est la **longueur** du paquet qui le valide : 4 octets avec `WE = 1`, ou 2 octets avec `WE = 0`. Toute autre longueur est comptée dans le registre `GFX_ERR` et ne reçoit pas de réponse. Voici la réception, telle qu'elle est écrite :
+
+{{code gfx/gfx_ref.v 221 242 v|Réception d'un paquet et vérification de sa longueur.}}
+
+## Écritures postées : le CPU n'attend pas
+
+Un `SW` vers la carte graphique dure 3 cycles, comme un `SW` en mémoire. Le pont (`im1r_gbridge`, dans `im1_ref.v`) range l'écriture dans une FIFO de 8 cases et la livre plus tard. Le CPU n'est arrêté que si les 8 cases sont pleines.
+
+::: vert Analogie : la boîte aux lettres
+Poster une lettre prend une seconde ; la livrer prend une journée. L'expéditeur n'attend pas le facteur. Il attend seulement si la boîte est pleine.
+:::
+
+Une lecture, elle, est **bloquante** : le CPU a besoin de la réponse. Elle part toujours après les écritures déjà postées, donc elle voit leurs effets. Une lecture prend environ 17 cycles.
+
+## Et si la carte est absente ou en panne ?
+
+Une panne de la carte graphique ne doit jamais figer l'ordinateur. Trois règles le garantissent :
+
+1. **Carte absente** : la broche 41 est tirée vers le haut par une résistance interne. Sans carte, `RDY_N` lit donc 1 : les écritures sont jetées sans attendre et les lectures rendent 0x0000.
+2. **Carte muette** : au bout de 1 023 cycles (40 µs), le pont abandonne le paquet, vide sa file et lève le bit 3 de `LINK_STAT`.
+3. **Carte occupée** : la carte ne retient jamais l'`ACK` d'une commande. File pleine : le mot est perdu et compté. Au programme de surveiller la place libre (chapitre [[ch:prog]]).
+
+::: orange Un défaut trouvé à la relecture
+Dans la première version, la carte retenait l'`ACK` tant que sa file était pleine, avec un délai de 2,6 ms. Mais un seul effacement d'écran peut durer 3,1 ms : le délai pouvait tomber au milieu, perdre un mot en silence et décaler toutes les commandes suivantes. D'où la règle actuelle : ne jamais bloquer, et **compter** ce qui est perdu.
+:::
+
+## Le miroir : garder les anciens programmes
+
+Quand le CPU écrit dans la VRAM ou dans un registre vidéo, l'écriture est faite deux fois : tout de suite dans la carte CPU, et par le bus dans la carte graphique.
+
+{{fig f_miroir fig:miroir|Une lettre écrite en VRAM arrive sur les deux écrans. Les lectures restent locales : le moniteur, qui relit la VRAM pour faire défiler l'écran, n'est pas ralenti.}}
+
+Le moniteur, `vi`, le cube en caractères et les autres programmes s'affichent donc sur les deux écrans, sans une ligne modifiée. Seuls `play.asm` et `gif.asm` ont changé : ils attendent aussi que la carte graphique ait fini de montrer une image avant d'écrire dans la suivante.
+
+## Les adresses vues par la carte graphique
+
+|= 21 12 67
+| Adresses | Sens | Rôle |
+| 0x8000 à 0x8BFF | écriture | VRAM miroir : texte 80 × 30 ou image 1 bit |
+| 0x8C00 à 0x8D7F | écriture | couleurs par case (lisibles si la carte CPU n'a plus sa vidéo) |
+| 0xA000 à 0xDFFF | écriture | image 4 bits, si la banque choisie est l'une de ses quatre banques |
+| 0xE000 à 0xEFFF | les deux | fenêtre de 4 096 mots sur la SDRAM, choisie par `GWIN_BANK` |
+| 0xF010 à 0xF017 | écriture | registres vidéo hérités (curseur, mode, palette) |
+| 0xF0A0 à 0xF0BF | les deux | registres de la carte graphique (annexe A) |
+
+La **fenêtre 0xE000** est la seule porte directe vers les images : le CPU y écrit une photo ou y relit un pixel pour le vérifier. Sur les vraies cartes, une image entière de 230 400 mots s'y écrit en 190 ms et s'y relit en 436 ms.
