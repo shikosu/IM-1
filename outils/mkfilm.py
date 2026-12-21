@@ -15,8 +15,11 @@ drapeaux [0] = son), puis un enregistrement par image. Mots de 16 bits, octet ha
   place = rangée [15:11], colonne [10:5], longueur de la suite − 1 [4:0] (suites seulement, sinon 0)
 
 Usage : python3 outils/mkfilm.py video.mp4 FILM.IMV [--debut s] [--duree s]
+Environ 90 images par seconde sur un Mac M5 : 3 fois plus vite que la vidéo.
 """
-import os, sys
+import os, sys, time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 import mkimv
@@ -32,6 +35,7 @@ INCHANGE, DEPLACE, UNI, DEUX, QUATRE, BRUT = range(6)
 MOTS = np.array([0, 2, 2, 7, 13, 65])
 COUT = np.array([0, 320, 280, 1300, 1890, 5520])      # cycles du CPU par bloc (ou par suite), MESURÉS dans l'émulateur (test_film_emu.py)
 BUDGET, MOTS_MAX = 520_000, 5500         # par image, sur 840 000 cycles à 30 images par seconde
+LAMBDA_MIN = 0.05                        # prix d'un cycle, en erreur, quand la place ne manque pas
 LIGNE, COLONNE = np.mgrid[0:BY, 0:BX].reshape(2, -1)
 OY, OX = np.mgrid[0:8, 0:8].reshape(2, -1)
 
@@ -64,18 +68,23 @@ def carres(b):                           # bloc de 64 pixels ↔ 4 carrés de 16
 
 
 def erreur(b, r):
-    return (((b - r) ** 2) * WC).sum((-1, -2))
+    d = b - r
+    d *= d
+    return (d @ WC).sum(-1)
 
 
 def deux_couleurs(b):
     """-> (c0, c1, masque) : les 2 couleurs et, pour chaque pixel, laquelle."""
     l = b @ GRIS
     m = l > l.mean(1, keepdims=True)
+    tout = b.sum(1)
     for _ in range(4):
         n = m.sum(1)[:, None]
-        c1 = q565((b * m[..., None]).sum(1) / np.maximum(n, 1))
-        c0 = q565((b * ~m[..., None]).sum(1) / np.maximum(b.shape[1] - n, 1))
-        m = (((b - c1[:, None]) ** 2) * WC).sum(-1) < (((b - c0[:, None]) ** 2) * WC).sum(-1)
+        s1 = (m[:, None].astype(np.float32) @ b)[:, 0]
+        c1 = q565(s1 / np.maximum(n, 1))
+        c0 = q565((tout - s1) / np.maximum(b.shape[1] - n, 1))
+        # plus près de c1 que de c0 (carrés développés : le terme en b² est le même des deux côtés)
+        m = (b @ (2 * WC * (c1 - c0))[..., None])[..., 0] > ((c1 * c1 - c0 * c0) @ WC)[:, None]
     return c0, c1, m
 
 
@@ -83,28 +92,41 @@ def peindre(c0, c1, m):
     return np.where(m[..., None], c1[:, None], c0[:, None])
 
 
-def mouvement(t, ref):
-    """-> (erreur, vecteurs (2, N), blocs copiés) : recherche à demi-taille sur ± 16 pixels, puis ± 1 pixel."""
-    t2, r2 = (a.reshape(HP // 2, 2, W // 2, 2, 3).mean((1, 3)) @ GRIS for a in (t, ref))
-    best = np.full(N, 1e18)
-    mv = np.zeros((2, N), int)
+def demi(t):                             # gris, à demi-taille
+    g = t @ GRIS
+    return (g[::2, ::2] + g[::2, 1::2] + g[1::2, ::2] + g[1::2, 1::2]) / 4
+
+
+def chercher(t2, r2):
+    """-> vecteurs (2, N), pairs, à ± 16 pixels : le carré de 4 × 4 de l'image à demi-taille t2 qui ressemble le plus dans r2."""
+    best, mv = np.full(N, 1e18, np.float32), np.zeros((2, N), int)
     pad = np.pad(r2, 8, constant_values=1e4)
     for dy in range(-8, 9):
         for dx in range(-8, 9):
-            d = (t2 - pad[8 + dy:8 + dy + HP // 2, 8 + dx:8 + dx + W // 2]) ** 2
-            s = d.reshape(BY, 4, BX, 4).sum((1, 3)).reshape(-1) + (abs(dx) + abs(dy)) * 2
+            d = t2 - pad[8 + dy:8 + dy + HP // 2, 8 + dx:8 + dx + W // 2]
+            d *= d
+            d = d[:, ::4] + d[:, 1::4] + d[:, 2::4] + d[:, 3::4]
+            s = (d[::4] + d[1::4] + d[2::4] + d[3::4]).reshape(-1) + (abs(dx) + abs(dy)) * 2
             m = s < best
             best[m] = s[m]
             mv[0, m], mv[1, m] = 2 * dy, 2 * dx
-    b = blocs(t)
-    bd, bm, br = np.full(N, 1e18), mv.copy(), np.zeros_like(b)
+    return mv
+
+
+def mouvement(b, mv, ref, i):
+    """-> (erreur, vecteurs (2, N), blocs copiés de ref) : les vecteurs mv à ± 1 pixel près, et les 4 plus fréquents de l'image.
+    Seulement pour les blocs i."""
     v, nb = np.unique(mv, axis=1, return_counts=True)
     glob = v[:, nb.argsort()[::-1][:4]]
-    cands = [mv + np.array([[a], [c]]) for a in (-1, 0, 1) for c in (-1, 0, 1)] + [np.repeat(glob[:, i:i + 1], N, 1) for i in range(glob.shape[1])]
+    b, mv, n = b[i], mv[:, i], len(i)
+    ligne, colonne = LIGNE[i] * 8, COLONNE[i] * 8
+    bd, bm, br = np.full(n, 1e18, np.float32), mv.copy(), np.zeros_like(b)
+    cands = [mv + np.array([[a], [c]]) for a in (-1, 0, 1) for c in (-1, 0, 1)] + [np.repeat(glob[:, j:j + 1], n, 1) for j in range(glob.shape[1])]
+    plat = ref.reshape(-1, 3)
     for c in cands:
-        y0, x0 = LIGNE * 8 + c[0], COLONNE * 8 + c[1]
+        y0, x0 = ligne + c[0], colonne + c[1]
         ok = (y0 >= 0) & (x0 >= 0) & (y0 <= H - 8) & (x0 <= W - 8)
-        r = ref[np.clip(y0, 0, HP - 8)[:, None] + OY, np.clip(x0, 0, W - 8)[:, None] + OX]
+        r = plat[(np.clip(y0, 0, HP - 8) * W + np.clip(x0, 0, W - 8))[:, None] + OY * W + OX]
         d = np.where(ok, erreur(b, r), 1e18)
         m = d < bd
         bd[m], br[m] = d[m], r[m]
@@ -112,24 +134,33 @@ def mouvement(t, ref):
     return bd, bm, br
 
 
-def encoder(t, prev, budget=BUDGET, mots_max=MOTS_MAX):
-    """Une image (HP, W, 3) d'après la précédente telle que l'IM-1 l'a → (mots, image obtenue, statistiques)."""
+def preparer(t, avant):
+    """Tout ce qui ne dépend que de la vidéo d'origine (l'image t et celle d'avant) : peut se calculer en parallèle."""
     b = blocs(t)
-    dm, mv, rm = mouvement(t, prev)
-    uni = q565(b.mean(1))
+    uni, brut = q565(b.mean(1)), q565(b)
     d8, d4 = deux_couleurs(b), deux_couleurs(carres(b))
-    brut = q565(b)
+    r8 = peindre(*d8)
     r4 = peindre(*d4).reshape(N, 2, 2, 4, 4, 3).swapaxes(2, 3).reshape(N, 64, 3)
-    R = np.stack([blocs(prev), rm, np.repeat(uni[:, None], 64, 1), peindre(*d8), r4, brut])
-    D = np.stack([erreur(b, r) for r in R])
-    D[DEPLACE] = np.where(dm > 1e17, 1e18, D[DEPLACE])
+    D = [erreur(b, r) for r in (uni[:, None], r8, r4, brut)]
+    return b, chercher(demi(t), demi(avant)), uni, d8, d4, r8, r4, brut, D
+
+
+def encoder(prep, prev, budget=BUDGET, mots_max=MOTS_MAX):
+    """Une image (préparée) d'après la précédente telle que l'IM-1 l'a → (mots, image obtenue, statistiques)."""
+    b, mv, uni, d8, d4, r8, r4, brut, D = prep
+    ancien = blocs(prev)
+    d0 = erreur(b, ancien)
+    i = np.flatnonzero(d0 > LAMBDA_MIN * COUT[DEPLACE])            # les autres : ne rien changer est toujours mieux que déplacer
+    dm, rm = np.full(N, 1e18, np.float32), np.zeros_like(b)
+    dm[i], mv[:, i], rm[i] = mouvement(b, mv, prev, i)
+    D = np.stack([d0, dm, *D])
     gauche = np.arange(N) - 1
 
     def essai(lam):
         k = (D + lam * COUT[:, None]).argmin(0)
         suite = (COLONNE > 0) & (k == k[gauche]) & (((k == DEPLACE) & (mv == mv[:, gauche]).all(0)) | ((k == UNI) & (uni == uni[gauche]).all(1)))
         return k, suite, int(COUT[k][~suite].sum()), int(MOTS[k][~suite].sum())
-    lo = hi = 0.05
+    lo = hi = LAMBDA_MIN
     e = essai(lo)
     if e[2] > budget or e[3] > mots_max:
         while e[2] > budget or e[3] > mots_max:
@@ -143,6 +174,10 @@ def encoder(t, prev, budget=BUDGET, mots_max=MOTS_MAX):
             else:
                 hi, e = mid, r
     k, suite, cycles, mots = e
+    R = ancien.copy()
+    for type_, r in ((DEPLACE, rm), (UNI, np.broadcast_to(uni[:, None], b.shape)), (DEUX, r8), (QUATRE, r4), (BRUT, brut)):
+        i = k == type_
+        R[i] = r[i]
     place = LIGNE << 11 | COLONNE << 5
     out = []
 
@@ -168,7 +203,7 @@ def encoder(t, prev, budget=BUDGET, mots_max=MOTS_MAX):
                 l.append((place[j + n], val[j]))
                 n += 1
         groupe(l)
-    return np.concatenate(out).astype(np.uint16), image(R[k, np.arange(N)]), dict(cycles=cycles, mots=mots, blocs=np.bincount(k, minlength=6))
+    return np.concatenate(out).astype(np.uint16), image(R), dict(cycles=cycles, mots=mots, blocs=np.bincount(k, minlength=6))
 
 
 def images_video(src, debut=None, duree=None, fps=30):
@@ -178,23 +213,42 @@ def images_video(src, debut=None, duree=None, fps=30):
         yield np.pad(np.frombuffer(x, np.uint8).reshape(H, W, 3), ((0, HP - H), (0, 0), (0, 0)), 'edge').astype(np.float32)
 
 
-def ecrire(dst, images, pcm=b'', fps=30, **reglages):
-    """images : itérable de tableaux (HP, W, 3) ; pcm : échantillons de 8 bits à 15 750 Hz. → liste des statistiques."""
-    def son(k0, k1):
-        a, z = (k * FS // fps // 2 * 2 for k in (k0, k1))
-        return np.frombuffer(pcm[a:z].ljust(z - a, b'\x80'), '>u2')
-    prev = np.zeros((HP, W, 3), np.float32)
-    st, recs = [], []
-    images = list(images)
-    for k, t in enumerate(images):
-        v, prev, s = encoder(t, prev, **reglages)
-        a = son(k, k + 1) if pcm else np.zeros(0, '>u2')
-        recs.append(np.concatenate([[len(a)], a, v]).astype('>u2'))
-        st.append(dict(s, son=len(a)))
-    h = np.zeros(256, '>u2')
-    h[:10] = [*MAGIC, 1, W, H, fps, FS, len(recs) & 0xFFFF, len(recs) >> 16, 1 if pcm else 0]
-    data = b''.join(x.tobytes() for x in [h, *recs])
-    open(dst, 'wb').write(data.ljust(-(-len(data) // 512) * 512, b'\0'))
+def ecrire(dst, images, pcm=b'', fps=30, progres=None, **reglages):
+    """images : itérable de tableaux (HP, W, 3), lues au fur et à mesure ; pcm : échantillons de 8 bits à 15 750 Hz.
+    progres(images faites) est appelée après chaque image ; pour annuler, elle lève une exception. → liste des statistiques.
+    Le fichier ne prend son nom qu'une fois complet."""
+    def son(k):
+        a, z = (i * FS // fps // 2 * 2 for i in (k, k + 1))
+        return np.frombuffer(pcm[a:z].ljust(z - a, b'\x80'), '>u2') if pcm else np.zeros(0, '>u2')
+    prev, st = np.zeros((HP, W, 3), np.float32), []
+    part = dst + '.part'
+    pool = ThreadPoolExecutor(1)        # un fil prépare les images suivantes ; mesuré : 2 fils ou plus se gênent et ralentissent
+    try:
+        with open(part, 'wb') as f:
+            f.write(bytes(512))
+            images, avant, file = iter(images), prev, deque()
+            while True:
+                while len(file) < 8 and (t := next(images, None)) is not None:
+                    file.append(pool.submit(preparer, t, avant))
+                    avant = t
+                if not file:
+                    break
+                v, prev, s = encoder(file.popleft().result(), prev, **reglages)
+                a = son(len(st))
+                f.write(np.concatenate([[len(a)], a, v]).astype('>u2').tobytes())
+                st.append(dict(s, son=len(a)))
+                if progres:
+                    progres(len(st))
+            f.write(bytes(-f.tell() % 512))
+            h = np.zeros(256, '>u2')
+            h[:10] = [*MAGIC, 1, W, H, fps, FS, len(st) & 0xFFFF, len(st) >> 16, 1 if pcm else 0]
+            f.seek(0)
+            f.write(h.tobytes())
+        os.replace(part, dst)
+    finally:
+        pool.shutdown(cancel_futures=True)
+        if os.path.exists(part):
+            os.unlink(part)
     return st
 
 
@@ -249,5 +303,11 @@ if __name__ == '__main__':
     p.add_argument('source'); p.add_argument('sortie')
     p.add_argument('--debut', type=float); p.add_argument('--duree', type=float)
     a = p.parse_args()
-    st = ecrire(a.sortie, images_video(a.source, a.debut, a.duree), mkimv.audio_samples(a.source, a.debut, a.duree))
-    print(f'{a.sortie} : {len(st)} images, {os.path.getsize(a.sortie)} octets, {np.mean([s["mots"] for s in st]):.0f} mots par image en moyenne')
+    total = int((a.duree or max((mkimv.probe_duree(a.source) or 0) - (a.debut or 0), 0)) * 30)
+    t0 = time.monotonic()
+
+    def montrer(n):
+        if sys.stderr.isatty() and n % 15 == 0:
+            print(f'\r  {n} / {total} images, {n / (time.monotonic() - t0):.0f} par seconde ', end='', file=sys.stderr, flush=True)
+    st = ecrire(a.sortie, images_video(a.source, a.debut, a.duree), mkimv.audio_samples(a.source, a.debut, a.duree), progres=montrer)
+    print(f'{a.sortie} : {len(st)} images, {os.path.getsize(a.sortie)} octets, {np.mean([s["mots"] for s in st]):.0f} mots par image en moyenne, {time.monotonic() - t0:.0f} s')
