@@ -7,14 +7,14 @@
 ;    SET_VIEW   (6 mots)  : centre de l'ecran (320, 180), focale f = 400, K = 256, NEAR = 1 ;
 ;    SET_MATRIX (13 mots) : rotation 3 x 3 en Q2.14 + translation : une matrice par objet et par image (tables calculees par outils/mk_gfx_fil.py) ;
 ;    VERTEX     (5 mots)  : un sommet : la carte le transforme, le projette et le garde dans son cache de 256 sommets ;
-;    LINE_V     (2 mots)  : {0x17, i0} {i1, i2} : trace i0 -> i1 (couleur de i0) puis, si i2 est different de i1, i1 -> i2 (couleur de i1) : deux aretes
+;    LINE_V     (2 mots)  : {0x1F, i0} {i1, i2} : trace i0 -> i1 (couleur de i0) puis, si i2 est different de i1, i1 -> i2 (couleur de i1) : deux aretes
 ;                           pour deux mots. Une ligne dont un sommet est derriere la camera, hors format ou jamais ecrit n'est pas tracee : GFX_REJ + 1.
 ;  Ce que la demo dessine (surface de 640 x 360 montree en x2, double tampon, 60 images/s) :
 ;    un CUBE en fil de fer (8 VERTEX + 6 LINE_V = 12 aretes) qui tourne sur ses trois axes (6, 9 et 3 degres par image) ;
 ;    une GRILLE de 5 x 5 sommets (25 VERTEX + 20 LINE_V = 40 segments), penchee, qui tourne autour de la verticale (3 degres par image) ;
 ;    soit 33 VERTEX et 26 LINE_V (52 lignes) par image : 254 mots envoyes par image (SET_TARGET 5, CLEAR 3, grille 178, cube 65, SWAP 3).
 ;
-;  La carte annonce qu'elle connait LINE_V par GFX_STAT[12] = 1 (rapport 04 §2). Sur une carte qui ne l'annonce pas, 0x17 serait un code inconnu et le
+;  La carte annonce qu'elle connait LINE_V par GFX_STAT[12] = 1 (rapport 04 §2). Sur une carte qui ne l'annonce pas, 0x1F serait un code inconnu et le
 ;  2e mot serait lu comme une commande : le programme NE L'ENVOIE PAS, ecrit un message et rend la main (GFX_ID reste 0x6F01 : les programmes existants le
 ;  comparent exactement).
 ;
@@ -129,7 +129,7 @@ c_pres: LW   R1, 0(R5)            ; GFX_ID
         CALL puts
         POP  R7
         RET
-c_id:   LW   R1, 1(R5)            ; GFX_STAT[12] : la carte connait-elle LINE_V ? (rapport 04 §2) : sinon 0x17 serait un code inconnu
+c_id:   LW   R1, 1(R5)            ; GFX_STAT[12] : la carte connait-elle LINE_V ? (rapport 04 §2) : sinon 0x1F serait un code inconnu
         LI   R3, 0x1000
         AND  R1, R1, R3
         BNE  c_lv
@@ -1135,26 +1135,26 @@ T_TEST:
         .word 0x1326, 0, 0, 0x00DC, 0x3618                         ; VERTEX 38
         .word 0x1327, 0x006E, 0, 0x00DC, 0x3618                    ; VERTEX 39
         .word 0x1328, 0x00DC, 0, 0x00DC, 0x3618                    ; VERTEX 40
-        .word 0x1710, 0x1112                                       ; LINE_V 16 17 18
-        .word 0x1715, 0x1617                                       ; LINE_V 21 22 23
-        .word 0x171A, 0x1B1C                                       ; LINE_V 26 27 28
-        .word 0x171F, 0x2021                                       ; LINE_V 31 32 33
-        .word 0x1724, 0x2526                                       ; LINE_V 36 37 38
-        .word 0x1712, 0x1314                                       ; LINE_V 18 19 20
-        .word 0x1717, 0x1819                                       ; LINE_V 23 24 25
-        .word 0x171C, 0x1D1E                                       ; LINE_V 28 29 30
-        .word 0x1721, 0x2223                                       ; LINE_V 33 34 35
-        .word 0x1726, 0x2728                                       ; LINE_V 38 39 40
-        .word 0x1710, 0x151A                                       ; LINE_V 16 21 26
-        .word 0x1711, 0x161B                                       ; LINE_V 17 22 27
-        .word 0x1712, 0x171C                                       ; LINE_V 18 23 28
-        .word 0x1713, 0x181D                                       ; LINE_V 19 24 29
-        .word 0x1714, 0x191E                                       ; LINE_V 20 25 30
-        .word 0x171A, 0x1F24                                       ; LINE_V 26 31 36
-        .word 0x171B, 0x2025                                       ; LINE_V 27 32 37
-        .word 0x171C, 0x2126                                       ; LINE_V 28 33 38
-        .word 0x171D, 0x2227                                       ; LINE_V 29 34 39
-        .word 0x171E, 0x2328                                       ; LINE_V 30 35 40
+        .word 0x1F10, 0x1112                                       ; LINE_V 16 17 18
+        .word 0x1F15, 0x1617                                       ; LINE_V 21 22 23
+        .word 0x1F1A, 0x1B1C                                       ; LINE_V 26 27 28
+        .word 0x1F1F, 0x2021                                       ; LINE_V 31 32 33
+        .word 0x1F24, 0x2526                                       ; LINE_V 36 37 38
+        .word 0x1F12, 0x1314                                       ; LINE_V 18 19 20
+        .word 0x1F17, 0x1819                                       ; LINE_V 23 24 25
+        .word 0x1F1C, 0x1D1E                                       ; LINE_V 28 29 30
+        .word 0x1F21, 0x2223                                       ; LINE_V 33 34 35
+        .word 0x1F26, 0x2728                                       ; LINE_V 38 39 40
+        .word 0x1F10, 0x151A                                       ; LINE_V 16 21 26
+        .word 0x1F11, 0x161B                                       ; LINE_V 17 22 27
+        .word 0x1F12, 0x171C                                       ; LINE_V 18 23 28
+        .word 0x1F13, 0x181D                                       ; LINE_V 19 24 29
+        .word 0x1F14, 0x191E                                       ; LINE_V 20 25 30
+        .word 0x1F1A, 0x1F24                                       ; LINE_V 26 31 36
+        .word 0x1F1B, 0x2025                                       ; LINE_V 27 32 37
+        .word 0x1F1C, 0x2126                                       ; LINE_V 28 33 38
+        .word 0x1F1D, 0x2227                                       ; LINE_V 29 34 39
+        .word 0x1F1E, 0x2328                                       ; LINE_V 30 35 40
         .word 0x1100, 0xF44A, 0x2FAE, 0x290E, 0xD44A, 0xDBCC, 0x1D93, 0x2D41, 0xE95F, 0x2731, 0, 0, 0x02BC ; SET_MATRIX
         .word 0x1300, 0xFF6A, 0xFF6A, 0xFF6A, 0x41C8               ; VERTEX 0
         .word 0x1301, 0xFF6A, 0xFF6A, 0x0096, 0x41DF               ; VERTEX 1
@@ -1164,20 +1164,20 @@ T_TEST:
         .word 0x1305, 0x0096, 0xFF6A, 0x0096, 0xF9DF               ; VERTEX 5
         .word 0x1306, 0x0096, 0x0096, 0xFF6A, 0xFFA8               ; VERTEX 6
         .word 0x1307, 0x0096, 0x0096, 0x0096, 0xFFBF               ; VERTEX 7
-        .word 0x1701, 2                                            ; LINE_V 1 0 2
-        .word 0x1700, 0x0406                                       ; LINE_V 0 4 6
-        .word 0x1704, 0x0507                                       ; LINE_V 4 5 7
-        .word 0x1705, 0x0103                                       ; LINE_V 5 1 3
-        .word 0x1702, 0x0607                                       ; LINE_V 2 6 7
-        .word 0x1707, 0x0302                                       ; LINE_V 7 3 2
+        .word 0x1F01, 2                                            ; LINE_V 1 0 2
+        .word 0x1F00, 0x0406                                       ; LINE_V 0 4 6
+        .word 0x1F04, 0x0507                                       ; LINE_V 4 5 7
+        .word 0x1F05, 0x0103                                       ; LINE_V 5 1 3
+        .word 0x1F02, 0x0607                                       ; LINE_V 2 6 7
+        .word 0x1F07, 0x0302                                       ; LINE_V 7 3 2
         .word 0x1100, 0x4000, 0, 0, 0, 0x4000, 0, 0, 0, 0x4000, 0, 0, 0 ; SET_MATRIX
         .word 0x1364, 0xFF88, 0x0064, 0x0190, 0xFFFF               ; VERTEX 100
         .word 0x1365, 0x0096, 0x0064, 0x0190, 0xFFE0               ; VERTEX 101
         .word 0x1366, 0, 0xFF9C, 0xFFCE, 0xF800                    ; VERTEX 102
         .word 0x1367, 0x7530, 0, 0x0064, 0x07E0                    ; VERTEX 103
-        .word 0x1764, 0x6566                                       ; LINE_V 100 101 102
-        .word 0x1766, 0x6464                                       ; LINE_V 102 100 100
-        .word 0x1764, 0x6767                                       ; LINE_V 100 103 103
+        .word 0x1F64, 0x6566                                       ; LINE_V 100 101 102
+        .word 0x1F66, 0x6464                                       ; LINE_V 102 100 100
+        .word 0x1F64, 0x6767                                       ; LINE_V 100 103 103
 T_TESTE:
 ; sommets et LINE_V constants de la grille (25 VERTEX, 20 LINE_V) et du cube (8 VERTEX, 6 LINE_V)
 T_VG:
@@ -1208,26 +1208,26 @@ T_VG:
         .word 0x1328, 0x00DC, 0, 0x00DC, 0x3618                    ; VERTEX 40
 T_VGE:
 T_LG:
-        .word 0x1710, 0x1112                                       ; LINE_V 16 17 18
-        .word 0x1715, 0x1617                                       ; LINE_V 21 22 23
-        .word 0x171A, 0x1B1C                                       ; LINE_V 26 27 28
-        .word 0x171F, 0x2021                                       ; LINE_V 31 32 33
-        .word 0x1724, 0x2526                                       ; LINE_V 36 37 38
-        .word 0x1712, 0x1314                                       ; LINE_V 18 19 20
-        .word 0x1717, 0x1819                                       ; LINE_V 23 24 25
-        .word 0x171C, 0x1D1E                                       ; LINE_V 28 29 30
-        .word 0x1721, 0x2223                                       ; LINE_V 33 34 35
-        .word 0x1726, 0x2728                                       ; LINE_V 38 39 40
-        .word 0x1710, 0x151A                                       ; LINE_V 16 21 26
-        .word 0x1711, 0x161B                                       ; LINE_V 17 22 27
-        .word 0x1712, 0x171C                                       ; LINE_V 18 23 28
-        .word 0x1713, 0x181D                                       ; LINE_V 19 24 29
-        .word 0x1714, 0x191E                                       ; LINE_V 20 25 30
-        .word 0x171A, 0x1F24                                       ; LINE_V 26 31 36
-        .word 0x171B, 0x2025                                       ; LINE_V 27 32 37
-        .word 0x171C, 0x2126                                       ; LINE_V 28 33 38
-        .word 0x171D, 0x2227                                       ; LINE_V 29 34 39
-        .word 0x171E, 0x2328                                       ; LINE_V 30 35 40
+        .word 0x1F10, 0x1112                                       ; LINE_V 16 17 18
+        .word 0x1F15, 0x1617                                       ; LINE_V 21 22 23
+        .word 0x1F1A, 0x1B1C                                       ; LINE_V 26 27 28
+        .word 0x1F1F, 0x2021                                       ; LINE_V 31 32 33
+        .word 0x1F24, 0x2526                                       ; LINE_V 36 37 38
+        .word 0x1F12, 0x1314                                       ; LINE_V 18 19 20
+        .word 0x1F17, 0x1819                                       ; LINE_V 23 24 25
+        .word 0x1F1C, 0x1D1E                                       ; LINE_V 28 29 30
+        .word 0x1F21, 0x2223                                       ; LINE_V 33 34 35
+        .word 0x1F26, 0x2728                                       ; LINE_V 38 39 40
+        .word 0x1F10, 0x151A                                       ; LINE_V 16 21 26
+        .word 0x1F11, 0x161B                                       ; LINE_V 17 22 27
+        .word 0x1F12, 0x171C                                       ; LINE_V 18 23 28
+        .word 0x1F13, 0x181D                                       ; LINE_V 19 24 29
+        .word 0x1F14, 0x191E                                       ; LINE_V 20 25 30
+        .word 0x1F1A, 0x1F24                                       ; LINE_V 26 31 36
+        .word 0x1F1B, 0x2025                                       ; LINE_V 27 32 37
+        .word 0x1F1C, 0x2126                                       ; LINE_V 28 33 38
+        .word 0x1F1D, 0x2227                                       ; LINE_V 29 34 39
+        .word 0x1F1E, 0x2328                                       ; LINE_V 30 35 40
 T_LGE:
 T_VC:
         .word 0x1300, 0xFF6A, 0xFF6A, 0xFF6A, 0x41C8               ; VERTEX 0
@@ -1240,12 +1240,12 @@ T_VC:
         .word 0x1307, 0x0096, 0x0096, 0x0096, 0xFFBF               ; VERTEX 7
 T_VCE:
 T_LC:
-        .word 0x1701, 2                                            ; LINE_V 1 0 2
-        .word 0x1700, 0x0406                                       ; LINE_V 0 4 6
-        .word 0x1704, 0x0507                                       ; LINE_V 4 5 7
-        .word 0x1705, 0x0103                                       ; LINE_V 5 1 3
-        .word 0x1702, 0x0607                                       ; LINE_V 2 6 7
-        .word 0x1707, 0x0302                                       ; LINE_V 7 3 2
+        .word 0x1F01, 2                                            ; LINE_V 1 0 2
+        .word 0x1F00, 0x0406                                       ; LINE_V 0 4 6
+        .word 0x1F04, 0x0507                                       ; LINE_V 4 5 7
+        .word 0x1F05, 0x0103                                       ; LINE_V 5 1 3
+        .word 0x1F02, 0x0607                                       ; LINE_V 2 6 7
+        .word 0x1F07, 0x0302                                       ; LINE_V 7 3 2
 T_LCE:
 ; SET_MATRIX de la grille, une ligne de 13 mots par image
 T_MG:

@@ -7,14 +7,14 @@
 ;    SET_VIEW   (6 mots)  : centre de l'ecran (320, 180), focale f = 400, K = 256, NEAR = 1 ;
 ;    SET_MATRIX (13 mots) : rotation 3 x 3 en Q2.14 + translation : une matrice par objet et par image (tables calculees par outils/mk_gfx_fil.py) ;
 ;    VERTEX     (5 mots)  : un sommet : la carte le transforme, le projette et le garde dans son cache de 256 sommets ;
-;    LINE_V     (2 mots)  : {0x17, i0} {i1, i2} : trace i0 -> i1 (couleur de i0) puis, si i2 est different de i1, i1 -> i2 (couleur de i1) : deux aretes
+;    LINE_V     (2 mots)  : {0x1F, i0} {i1, i2} : trace i0 -> i1 (couleur de i0) puis, si i2 est different de i1, i1 -> i2 (couleur de i1) : deux aretes
 ;                           pour deux mots. Une ligne dont un sommet est derriere la camera, hors format ou jamais ecrit n'est pas tracee : GFX_REJ + 1.
 ;  Ce que la demo dessine (surface de 640 x 360 montree en x2, double tampon, 60 images/s) :
 ;    un CUBE en fil de fer (8 VERTEX + 6 LINE_V = 12 aretes) qui tourne sur ses trois axes (6, 9 et 3 degres par image) ;
 ;    une GRILLE de 5 x 5 sommets (25 VERTEX + 20 LINE_V = 40 segments), penchee, qui tourne autour de la verticale (3 degres par image) ;
 ;    soit 33 VERTEX et 26 LINE_V (52 lignes) par image : 254 mots envoyes par image (SET_TARGET 5, CLEAR 3, grille 178, cube 65, SWAP 3).
 ;
-;  La carte annonce qu'elle connait LINE_V par GFX_STAT[12] = 1 (rapport 04 §2). Sur une carte qui ne l'annonce pas, 0x17 serait un code inconnu et le
+;  La carte annonce qu'elle connait LINE_V par GFX_STAT[12] = 1 (rapport 04 §2). Sur une carte qui ne l'annonce pas, 0x1F serait un code inconnu et le
 ;  2e mot serait lu comme une commande : le programme NE L'ENVOIE PAS, ecrit un message et rend la main (GFX_ID reste 0x6F01 : les programmes existants le
 ;  comparent exactement).
 ;
@@ -126,7 +126,7 @@ c_pres: LW   R1, 0(R5)            ; GFX_ID
         CALL puts
         POP  R7
         RET
-c_id:   LW   R1, 1(R5)            ; GFX_STAT[12] : la carte connait-elle LINE_V ? (rapport 04 §2) : sinon 0x17 serait un code inconnu
+c_id:   LW   R1, 1(R5)            ; GFX_STAT[12] : la carte connait-elle LINE_V ? (rapport 04 §2) : sinon 0x1F serait un code inconnu
         LI   R3, 0x1000
         AND  R1, R1, R3
         BNE  c_lv

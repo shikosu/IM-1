@@ -66,11 +66,11 @@ diff_images (nombre de pixels différents et le premier).
   (défaut) le bit 5 de SET_STATE et p[1] de BLIT sont SANS EFFET : comportement strictement celui de l'étape 9a-9b. Générateurs : le paramètre
   transp de liste_aleatoire et avec_transp de triangles_tex_aleatoires.
 
-Étape 10 (rapport 04 §2, Irchystem) : dans la classe Moteur(…, ligne_v=True) : LINE_V (0x17, 2 mots {0x17, i0} {i1, i2}) : la ligne i0 → i1 de la
+Étape 10 (rapport 04 §2, Irchystem) : dans la classe Moteur(…, ligne_v=True) : LINE_V (0x1F, 2 mots {0x1F, i0} {i1, i2}) : la ligne i0 → i1 de la
   couleur de i0, puis (si i2 ≠ i1) i1 → i2 de la couleur de i1, entre les pixels des sommets du cache (xs >> 4, ys >> 4), avec le trait et le
   découpage de LINE. Une ligne dont un sommet est invalide, derrière ou hors format n'est pas tracée : compteurs['rej'] + 1 (GFX_REJ). ligne_v=True
   impose geo=True (le cache de sommets). acces gagne 'lv' (lignes tracées) et 'lv_court' (lignes rejetées) : seulement avec ligne_v. Avec
-  ligne_v=False (défaut) 0x17 reste un code INCONNU : strictement le comportement de l'étape 9 (compteurs et acces compris). Générateur :
+  ligne_v=False (défaut) 0x1F reste un code INCONNU : strictement le comportement de l'étape 9 (compteurs et acces compris). Générateur :
   liste_aleatoire(ligne_v=True) ; mots : line_v_mots.
 
 Ligne de commande :
@@ -486,8 +486,8 @@ C_TRI_2D = 0x10
 C_LOAD_TEX, C_TRI_TEX = 0x15, 0x16                    # étape 9b (§15.2) : seulement avec Moteur(tex=True)
 CODES_TEX = (C_LOAD_TEX, C_TRI_TEX)
 LONGUEURS_TEX = {**LONGUEURS, C_LOAD_TEX: 3, C_TRI_TEX: 19}   # LONGUEURS de l'étape 9 (0x15 et 0x16 cessent d'être inconnus)
-C_LINE_V = 0x17                                       # étape 10 (rapport 04 §2) : seulement avec Moteur(ligne_v=True)
-LONGUEURS_LV = {**LONGUEURS_TEX, C_LINE_V: 2}         # LONGUEURS de l'étape 10 (0x17 cesse d'être inconnu : 2 mots)
+C_LINE_V = 0x1F                                       # étape 10 (rapport 04 §2) : seulement avec Moteur(ligne_v=True)
+LONGUEURS_LV = {**LONGUEURS_TEX, C_LINE_V: 2}         # LONGUEURS de l'étape 10 (0x1F cesse d'être inconnu : 2 mots)
 TEX_MOTS = 4096                                       # mémoire de texture : 4 096 texels RGB565 (4 BSRAM, §15.2)
 # matrice de Bayer 4 × 4 du tramage (§15.1) : BAYER[py & 3][px & 3]
 BAYER = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
@@ -696,14 +696,14 @@ class Moteur:
 
     def __init__(self, mem, tri_2d=False, geo=False, tex=False, tex_mem=None, transp=False, ligne_v=False):
         self.mem = mem
-        self.ligne_v = ligne_v          # étape 10 (rapport 04 §2) : LINE_V (0x17) ; impose geo=True (il lit le cache de sommets)
+        self.ligne_v = ligne_v          # étape 10 (rapport 04 §2) : LINE_V (0x1F) ; impose geo=True (il lit le cache de sommets)
         geo = geo or ligne_v
         self.transp = transp            # étape 9e (§15.3) : SET_STATE[5] et BLIT p[1] ; sinon sans effet (R43)
         self.geo = geo
         self.tex = tex
         self.tri_2d = tri_2d or geo or tex
         self.longueurs = LONGUEURS_TEX if tex else LONGUEURS
-        if ligne_v:                     # 0x17 : 2 mots ; sans ligne_v il reste un code INCONNU (cerr + 1, en-tête seul sauté), comme avant
+        if ligne_v:                     # 0x1F : 2 mots ; sans ligne_v il reste un code INCONNU (cerr + 1, en-tête seul sauté), comme avant
             self.longueurs = {**self.longueurs, C_LINE_V: 2}
         self.tex_mem = tex_mem if tex_mem is not None else [0] * TEX_MOTS          # R33 : mémoire de texture, vidée seulement à la construction
         self._tex_tab = None            # tables R8, V8, B8 des 4 096 texels (numpy), refaites après un LOAD_TEX
@@ -1365,7 +1365,7 @@ def liste_aleatoire(rng, n, surfaces, avec_swap=True, avec_vbl=True, avec_3d=Tru
     SET_STATE ont 5 bits (tramage). Avec tex = avec_tex = False (défaut) la suite de nombres tirés est celle de l'étape 8.
     Étape 9e : transp = True : les SET_STATE ont 6 bits (bit 5 = transparence) et les BLIT ont p[1] au hasard (p ∈ 0-3) ; avec transp = False
     (défaut) la suite de nombres tirés est celle de l'étape 9a-9b.
-    Étape 10 : ligne_v = True : 0x17 n'est plus tiré comme code INCONNU (il est connu) ; la liste commence par une scène (SET_VIEW centré sur la
+    Étape 10 : ligne_v = True : 0x1F n'est plus tiré comme code INCONNU (il est connu) ; la liste commence par une scène (SET_VIEW centré sur la
     cible, SET_MATRIX presque identité avec une translation en z parfois derrière la caméra, VERTEX 0-7 autour de la cible, quelquefois très
     loin) et 20 % des commandes sont des LINE_V sur les numéros 0-7 (quelquefois un numéro quelconque, i2 = i1 une fois sur trois), ou (15 %
     d'entre elles) une nouvelle scène. Avec ligne_v = False (défaut) aucun nombre de plus n'est tiré : la suite est celle de l'étape 9."""
@@ -1492,7 +1492,7 @@ def liste_aleatoire(rng, n, surfaces, avec_swap=True, avec_vbl=True, avec_3d=Tru
             words.append(_hdr(C_NOP, rng.randrange(256)))
         elif r < 0.95:
             if avec_inconnus:
-                code = rng.choice([c for c in range(0x0A, 0x10)] + [c for c in range(0x18 if ligne_v else 0x17 if tex else 0x15, 0x100)])
+                code = rng.choice([c for c in range(0x0A, 0x10)] + [c for c in range(0x17 if ligne_v or tex else 0x15, 0x100) if not (ligne_v and c == C_LINE_V)])
                 words.append(_hdr(code, rng.randrange(256)))
         else:
             if avec_tex and rng.random() < 0.5:                # étape 9b : LOAD_TEX ou TRI_TEX

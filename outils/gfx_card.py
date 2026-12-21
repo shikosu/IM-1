@@ -92,9 +92,9 @@ GFX_FREE et le moment des SWAP en dépendent.]
     p[1] : une rafale de plus par segment de ligne (lecture de la destination), COST_BLIT_TRANSP_BURST = 25 cycles par rafale de destination EN PLUS
     de COST_BURST et des mots (R46). Les chiffres sont dans les commentaires des constantes. Écart connu, qui ne vient pas de la 9e : le BLIT p[1] = 0
     du modèle reste sous les cycles mesurés (voir COST_BLIT_TRANSP_BURST).
-Étape 10 (GfxCard(etape=10) ; Irchystem rapport 04 §2) : gfx_model.Moteur(ligne_v=True) : la commande LINE_V (0x17, 2 mots : lignes entre sommets du cache,
+Étape 10 (GfxCard(etape=10) ; Irchystem rapport 04 §2) : gfx_model.Moteur(ligne_v=True) : la commande LINE_V (0x1F, 2 mots : lignes entre sommets du cache,
   rejet par ligne dans GFX_REJ). ANNONCE : GFX_STAT[12] = 1 (masque 0x1000 ; les bits 15-12 lisaient 0 jusqu'ici ; le bit 11 est late_flag de la vraie carte (gfx_ref.v, rapport 16) : LINE_V n'y touche pas ; GFX_ID reste 0x6F01 : les programmes existants le comparent
-  exactement). Sur une carte plus ancienne le bit lit 0 et 0x17 est un code inconnu (en-tête seul sauté). Temps : ESTIMATION (rien n'est mesuré au RTL) :
+  exactement). Sur une carte plus ancienne le bit lit 0 et 0x1F est un code inconnu (en-tête seul sauté). Temps : ESTIMATION (rien n'est mesuré au RTL) :
   le trait de LINE (COST_LINE_STEP, COST_LINE_WRITE) + COST_LV_LINE par ligne tracée ou COST_LV_REJ par ligne rejetée.
 Le paramètre `etape` dit jusqu'où le RTL est arrivé : ce qui n'existe pas encore sur la vraie carte lit 0 (§6.2, §12.2). Défaut : 5
 (l'étape 6 est demandée par GfxCard(etape=6) : avant, les codes 3D sont sautés et GFX_REJ lit 0 ; l'étape 7 par GfxCard(etape=7)).
@@ -250,7 +250,7 @@ class SdramVue:
 
 
 def longueurs_etape(etape):
-    """Table des longueurs de commande (en-tête compris) de la carte à cette étape : 0x15 et 0x16 depuis l'étape 9, 0x17 (LINE_V) depuis l'étape 10."""
+    """Table des longueurs de commande (en-tête compris) de la carte à cette étape : 0x15 et 0x16 depuis l'étape 9, 0x1F (LINE_V) depuis l'étape 10."""
     return LONGUEURS_LV if etape >= 10 else LONGUEURS_TEX if etape >= 9 else LONGUEURS
 
 

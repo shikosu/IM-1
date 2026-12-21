@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Rapport 04 §2 (Irchystem) : la commande LINE_V (0x17, 2 mots) dans le modèle (outils/gfx_model.py, Moteur(ligne_v=True)), dans la carte émulée
+"""Rapport 04 §2 (Irchystem) : la commande LINE_V (0x1F, 2 mots) dans le modèle (outils/gfx_model.py, Moteur(ligne_v=True)), dans la carte émulée
 (outils/gfx_card.py, GfxCard(etape=10)) et dans le cœur en C (outils/im1rapide.py, GfxCardRapide).
 
-  (a) sans ligne_v rien ne change : 0x17 reste un code INCONNU (cerr + 1, en-tête seul sauté, le 2e mot est lu comme une commande), les clés de
+  (a) sans ligne_v rien ne change : 0x1F reste un code INCONNU (cerr + 1, en-tête seul sauté, le 2e mot est lu comme une commande), les clés de
       `compteurs` et `acces` sont celles d'avant, les listes aléatoires par défaut sont celles d'avant (empreintes) ;
   (b) cas faits à la main (commentaires : les chiffres) : deux lignes, i2 = i1, i0 = i1 (un point), i2 ≠ i1 (couleur de i1), sommets derrière /
       hors format / jamais écrits, un rejet par LIGNE (l'autre ligne de la commande est tracée), GFX_REJ et GFX_PIX, les quatre bords de la cible,
@@ -13,7 +13,7 @@
       GFX_PIX, GFX_REJ, GFX_CERR, temps du moteur) ;
   (d) la carte : GFX_ID inchangé (0x6F01), GFX_STAT[12] = 1 (0x1000) à partir de l'étape 10 et 0 avant, les autres bits inchangés ; le bit 11 (late_flag de la
       vraie carte, jamais à 1 dans l'émulateur) n'est PAS touché par l'annonce ni par LINE_V ; LINE_V par la FIFO,
-      GFX_REJ / GFX_PIX / GFX_CERR, l'estimation du temps, le reset du bus (le cache redevient invalide), une carte de l'étape 9 saute 0x17 ;
+      GFX_REJ / GFX_PIX / GFX_CERR, l'estimation du temps, le reset du bus (le cache redevient invalide), une carte de l'étape 9 saute 0x1F ;
       GFX_STAT[12] lu par un programme sur le cœur de référence ET sur le cœur en C ;
   (e) mutants du modèle : chacun doit être vu par (b) ou (c).
 Lancer : python3 outils/test_gfx_ligne_v_emu.py      (dernière ligne : « ECHECS : 0 »)
@@ -137,7 +137,7 @@ def ref_traduit(mots, **kw):
         code = mots[i] >> 8
         n = gm.LONGUEURS_LV.get(code, 1)
         seg = mots[i:i + n]
-        if code == 0x17:
+        if code == 0x1F:
             i0, i1, i2 = seg[0] & 255, seg[1] >> 8, seg[1] & 255
             for a, b in ((i0, i1),) if i1 == i2 else ((i0, i1), (i1, i2)):
                 ea, eb = r.cache[a], r.cache[b]
@@ -264,8 +264,8 @@ def suite(Moteur, verbeux=True):
     # ---- commande coupée en deux envois, deux commandes de suite ----
     arr, m = monte()
     m.execute(VX(0, -4, -3, 0, ROUGE) + VX(1, 4, -3, 0, VERT) + VX(2, 4, 3, 0, BLEU))
-    m.execute([H(0x17, 0)])
-    check('(b) 0x17 coupé après son en-tête : rien n\'est exécuté, rien n\'est compté comme erreur', m.compteurs['pix'] == 0 and m.compteurs['cerr'] == 0 and m.acces['lv'] == 0)
+    m.execute([H(0x1F, 0)])
+    check('(b) 0x1F coupé après son en-tête : rien n\'est exécuté, rien n\'est compté comme erreur', m.compteurs['pix'] == 0 and m.compteurs['cerr'] == 0 and m.acces['lv'] == 0)
     m.execute([(1 << 8) | 2])
     check('(b) le 2e mot arrive : la commande s\'exécute (2 lignes)', m.compteurs['pix'] == 16 and m.acces['lv'] == 2)
     arr, m = monte()
@@ -280,7 +280,7 @@ def suite(Moteur, verbeux=True):
     check('(b) indices 255 et 0 (8 bits de p et de chaque octet du 2e mot)', (vue_pixels(arr) == attendu).all() and m.acces['lv'] == 2)
 
     # ---- p[7:0] du 1er mot = i0 en entier, et le 2e mot = {i1, i2} : i1 = poids fort ----
-    check('(b) mots : line_v_mots(3, 0x12, 0x34) = [0x1703, 0x1234]', LV(3, 0x12, 0x34) == [0x1703, 0x1234])
+    check('(b) mots : line_v_mots(3, 0x12, 0x34) = [0x1F03, 0x1234]', LV(3, 0x12, 0x34) == [0x1F03, 0x1234])
 
     # ---- (c) des listes aléatoires : comparaison avec le modèle de l'étape 9 + des LINE déduites du cache ----
     surf = [(0, 64, 48), (0x4000, 64, 48), (0x8000, 32, 32)]
@@ -327,15 +327,15 @@ def test_inchange():
         c, a = CLES[etape]
         check(f'(a) Moteur de l\'étape {etape} sans ligne_v : mêmes clés de compteurs et d\'acces qu\'avant (aucune clé « lv »)', set(m.compteurs) == c and set(m.acces) == a and not m.ligne_v)
     m = gm.Moteur(arr, geo=True, tex=True, transp=True)
-    check('(a) sans ligne_v : 0x17 absent de la table des longueurs (LONGUEURS, LONGUEURS_TEX inchangées)', 0x17 not in m.longueurs and 0x17 not in gm.LONGUEURS and 0x17 not in gm.LONGUEURS_TEX
-          and gm.LONGUEURS_LV[0x17] == 2 and {k: v for k, v in gm.LONGUEURS_LV.items() if k != 0x17} == gm.LONGUEURS_TEX)
-    m.execute(cadre() + [H(0x17, 3), 0x0000])
+    check('(a) sans ligne_v : 0x1F absent de la table des longueurs (LONGUEURS, LONGUEURS_TEX inchangées)', 0x1F not in m.longueurs and 0x1F not in gm.LONGUEURS and 0x1F not in gm.LONGUEURS_TEX
+          and gm.LONGUEURS_LV[0x1F] == 2 and {k: v for k, v in gm.LONGUEURS_LV.items() if k != 0x1F} == gm.LONGUEURS_TEX)
+    m.execute(cadre() + [H(0x1F, 3), 0x0000])
     c0 = m.compteurs['cerr']
-    check('(a) sans ligne_v : [0x1703, 0x0000] = un code inconnu (cerr + 1, en-tête seul sauté), puis le 2e mot est lu comme un NOP', c0 == 1)
-    m.execute([H(0x17, 3), 0x1800])
-    check('(a) sans ligne_v : [0x1703, 0x1800] = deux codes inconnus (le 2e mot est lu comme une commande : c\'est le piège du rapport 04 §2)', m.compteurs['cerr'] == c0 + 2)
+    check('(a) sans ligne_v : [0x1F03, 0x0000] = un code inconnu (cerr + 1, en-tête seul sauté), puis le 2e mot est lu comme un NOP', c0 == 1)
+    m.execute([H(0x1F, 3), 0x1800])
+    check('(a) sans ligne_v : [0x1F03, 0x1800] = deux codes inconnus (le 2e mot est lu comme une commande : c\'est le piège du rapport 04 §2)', m.compteurs['cerr'] == c0 + 2)
     m2 = gm.Moteur(arr, geo=True, tex=True, transp=True, ligne_v=True)
-    check('(a) avec ligne_v : clés = celles de l\'étape 9 + lv, lv_court ; ligne_v impose geo', set(m2.acces) == CLES[9][1] | {'lv', 'lv_court'} and m2.geo and m2.tri_2d and m2.longueurs[0x17] == 2)
+    check('(a) avec ligne_v : clés = celles de l\'étape 9 + lv, lv_court ; ligne_v impose geo', set(m2.acces) == CLES[9][1] | {'lv', 'lv_court'} and m2.geo and m2.tri_2d and m2.longueurs[0x1F] == 2)
     m3 = gm.Moteur(arr, ligne_v=True)
     check('(a) ligne_v seul : geo implicite (VERTEX, SET_VIEW connus), pas de texture (0x15, 0x16 restent inconnus)', m3.geo and 0x15 not in m3.longueurs and 0x16 not in m3.longueurs)
 
@@ -347,8 +347,27 @@ def test_inchange():
         w = gm.liste_aleatoire(random.Random(3), 300, surf, **kw)
         check(f'(a) liste_aleatoire(graine 3, 300 commandes, {kw}) : la suite d\'avant (empreinte {h})', emp(w) == h, emp(w))
     w = gm.liste_aleatoire(random.Random(3), 300, surf, ligne_v=True)
-    check('(a) liste_aleatoire(ligne_v=True) contient des LINE_V et aucun 0x17 « inconnu » ; sans ligne_v : plus rien ne change (empreinte ci-dessus)',
-          any((w[i] >> 8) == 0x17 for i in range(len(w))) and gm.liste_aleatoire(random.Random(3), 300, surf, ligne_v=False) == gm.liste_aleatoire(random.Random(3), 300, surf))
+    check('(a) liste_aleatoire(ligne_v=True) contient des LINE_V et aucun 0x1F « inconnu » ; sans ligne_v : plus rien ne change (empreinte ci-dessus)',
+          any((w[i] >> 8) == 0x1F for i in range(len(w))) and gm.liste_aleatoire(random.Random(3), 300, surf, ligne_v=False) == gm.liste_aleatoire(random.Random(3), 300, surf))
+
+    # 0x17 (réservé à CALL par le rapport 17 §5) reste un code INCONNU, avec ligne_v comme sans : en-tête seul sauté, le 2e mot est lu comme une commande
+    check('(a) avec ligne_v : 0x17 n\'est PAS dans la table des longueurs (inconnu), 0x1F y est', 0x17 not in m2.longueurs and 0x17 not in gm.LONGUEURS_LV and m2.longueurs[0x1F] == 2)
+    m2.compteurs['cerr'] = 0
+    m2.execute(cadre() + [H(0x17, 3), 0x1800])
+    check('(a) avec ligne_v : [0x1703, 0x1800] = deux codes inconnus (cerr + 2), aucune ligne tracée ni rejetée (le piège du 2e mot)',
+          m2.compteurs['cerr'] == 2 and m2.acces['lv'] == 0 and m2.acces['lv_court'] == 0 and m2.compteurs['rej'] == 0 and m2.compteurs['pix'] == 0)
+    inconnus = set()
+    for g in range(80):                 # codes inconnus tirés : en-têtes (mot >> 8) hors des codes connus, vus par la lecture de la liste avec la table des longueurs
+        w = gm.liste_aleatoire(random.Random(g), 300, surf, ligne_v=True, avec_tex=True)
+        i = 0
+        while i < len(w):
+            c = w[i] >> 8
+            n = m2.longueurs.get(c)
+            if n is None:
+                inconnus.add(c)
+            i += n or 1
+    check('(a) liste_aleatoire(ligne_v=True) : 0x17 est tiré comme code inconnu, 0x1F ne l\'est jamais (il est lu comme une LINE_V de 2 mots)',
+          0x17 in inconnus and 0x1F not in inconnus and all(c >= 0x0A for c in inconnus), str(sorted(inconnus)))
 
 
 # =====================================================================================================================
@@ -401,7 +420,7 @@ def test_carte():
                   same and rej == 3 and cerr == 0 and pix == mo.compteurs['pix'] // 256 and mo.acces['lv'] == 5 and mo.acces['lv_court'] == 3,
                   f"rej {rej} cerr {cerr} pix {pix} {mo.acces}")
         else:
-            check('(d) GfxCard(etape=9) : 0x17 est un code inconnu : même résultat que le modèle de l\'étape 9, GFX_CERR > 0, aucune clé « lv »',
+            check('(d) GfxCard(etape=9) : 0x1F est un code inconnu : même résultat que le modèle de l\'étape 9, GFX_CERR > 0, aucune clé « lv »',
                   same and cerr > 0 and rej == mo.compteurs['rej'] and 'lv' not in mo.acces, f'rej {rej} cerr {cerr}')
 
     # estimation du temps : une LINE_V = COST_CMD + 2 mots + trait de LINE + COST_LV_LINE par ligne (ou COST_LV_REJ par ligne rejetée)
@@ -436,13 +455,21 @@ def test_carte():
     g.now = g.eng_t + 10
     check('(d) après un reset du bus : cache invalide (R22) : LINE_V rejetée, GFX_REJ = 1 ; avant : 11 pixels', p1 == 11 and g.reg_read(R_REJ) == 1 and g.model.compteurs['pix'] == 0)
 
-    # un mot de commande 0x17 envoyé à une carte de l'étape 5 : code inconnu
+    # un mot de commande 0x1F envoyé à une carte de l'étape 5 : code inconnu
     g = GfxCard(etape=5)
+    push(g, [H(0x1F, 0), 0x0100])
+    g.settle()
+    g.now = g.eng_t + 10
+    check('(d) étape 5 : 0x1F est un code inconnu (GFX_CERR = 1 ; le 2e mot 0x0100 est lu comme un en-tête SET_TARGET qui attend ses 4 mots)',
+          g.reg_read(R_CERR) == 1)
+
+    # carte de l'étape 10 : 0x17 est un code inconnu, le 2e mot est lu comme une commande
+    g = GfxCard(etape=10)
     push(g, [H(0x17, 0), 0x0100])
     g.settle()
     g.now = g.eng_t + 10
-    check('(d) étape 5 : 0x17 est un code inconnu (GFX_CERR = 1 ; le 2e mot 0x0100 est lu comme un en-tête SET_TARGET qui attend ses 4 mots)',
-          g.reg_read(R_CERR) == 1)
+    check('(d) étape 10 : 0x17 est un code inconnu (GFX_CERR = 1 ; le 2e mot 0x0100 est lu comme un en-tête SET_TARGET qui attend ses 4 mots), aucune ligne (GFX_REJ = 0)',
+          g.reg_read(R_CERR) == 1 and g.reg_read(R_REJ) == 0)
 
 
 def px_(x, y):

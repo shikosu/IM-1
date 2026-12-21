@@ -284,7 +284,7 @@ NCOL = len({v for (_, _, v) in CHK})
 # ----------------------------------------------------------------------------------------------------------------------
 #  Mise en forme du gabarit
 # ----------------------------------------------------------------------------------------------------------------------
-NAMES = {1: 'SET_TARGET', 2: 'CLEAR', 7: 'SWAP', 0x12: 'SET_VIEW', 0x11: 'SET_MATRIX', 0x13: 'VERTEX', 0x17: 'LINE_V'}
+NAMES = {1: 'SET_TARGET', 2: 'CLEAR', 7: 'SWAP', 0x12: 'SET_VIEW', 0x11: 'SET_MATRIX', 0x13: 'VERTEX', 0x1F: 'LINE_V'}
 LONG = gm.LONGUEURS_LV
 
 
@@ -299,7 +299,7 @@ def cmdlines(words):
         com = NAMES.get(code, 'code 0x%02X' % code)
         if code == 0x13:
             com += ' %d' % (seg[0] & 255)
-        elif code == 0x17:
+        elif code == 0x1F:
             com += ' %d %d %d' % (seg[0] & 255, seg[1] >> 8, seg[1] & 255)
         out.append('        .word %-52s ; %s' % (txt, com))
         i += n

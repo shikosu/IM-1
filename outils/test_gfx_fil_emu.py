@@ -9,7 +9,7 @@ VERTEX et LINE_V) dans l'émulateur (outils/im1emu.py + outils/gfx_card.py GfxCa
       ces mots ne sont que SET_TARGET, CLEAR, SET_VIEW, SET_MATRIX, VERTEX, LINE_V et SWAP (aucun TRI, LINE, FILL_RECT…) ; GFX_VFRAME + NFR ; la SDRAM finale (les deux
       tampons) et l'ÉCRAN de la carte (scène de contrôle, puis dernière image, texte par-dessus) sont égaux à une image reconstruite INDÉPENDAMMENT (mk_gfx_fil.image_ref :
       projection en fractions exactes + Bresenham classique ; ni gfx_model.Moteur ni LINE) ;
-  (c) carte de l'étape 9 (GFX_STAT[12] = 0) : message, rien n'est envoyé dans GFX_CMD (0x17 n'est jamais écrit), retour à l'invite ; carte absente ;
+  (c) carte de l'étape 9 (GFX_STAT[12] = 0) : message, rien n'est envoyé dans GFX_CMD (0x1F n'est jamais écrit), retour à l'invite ; carte absente ;
   (d) mutants de la carte (2e ligne oubliée, arrondi au plus proche, GFX_REJ qui ne compte pas, GFX_FREE qui ment…) : tous doivent donner « RESULTAT : ECHEC ».
 Lancer : python3 outils/test_gfx_fil_emu.py      (dernière ligne : « ECHECS : 0 » ; environ 1 minute)
 Il faut numpy (PATH du venv).
@@ -145,7 +145,7 @@ def expected_screen(img, x2, fmt, vram):
 
 
 FLUX = mk.flux(NFR)
-CODES_OK = {1: 'SET_TARGET', 2: 'CLEAR', 7: 'SWAP', 0x11: 'SET_MATRIX', 0x12: 'SET_VIEW', 0x13: 'VERTEX', 0x17: 'LINE_V'}
+CODES_OK = {1: 'SET_TARGET', 2: 'CLEAR', 7: 'SWAP', 0x11: 'SET_MATRIX', 0x12: 'SET_VIEW', 0x13: 'VERTEX', 0x1F: 'LINE_V'}
 F = gm.FRAME_CYCLES
 IMG_T = mk._IMG_T
 IMG_FIN = mk.image_ref(NFR - 1)[0]
@@ -173,7 +173,7 @@ def good_run_checks(tag, gfx, st, fmt):
         i += gm.LONGUEURS_LV.get(c, 1)
     img_cnt = {CODES_OK[c]: n for c, n in codes.items() if c in CODES_OK}
     check(f'{tag} : seulement {sorted(CODES_OK.values())} : {img_cnt} (aucun TRI, LINE, FILL_RECT, BLIT, VERTEX hors cache…) ; par image : 2 SET_MATRIX, 33 VERTEX, 26 LINE_V',
-          set(codes) <= set(CODES_OK) and codes[0x11] == 2 * (NFR + 1) + 1 and codes[0x13] == 33 * (NFR + 1) + 4 and codes[0x17] == 26 * (NFR + 1) + 3, str(codes))
+          set(codes) <= set(CODES_OK) and codes[0x11] == 2 * (NFR + 1) + 1 and codes[0x13] == 33 * (NFR + 1) + 4 and codes[0x1F] == 26 * (NFR + 1) + 3, str(codes))
     # SDRAM finale : les deux tampons = le rendu indépendant
     b_fin = mk.B1 if (NFR - 1) % 2 == 0 else mk.B0
     b_av = mk.B0 if b_fin == mk.B1 else mk.B1
@@ -232,7 +232,7 @@ for e in (9, 7, 5):
     g9 = GfxCard(etape=e)
     s9 = run_prog(g9)
     o = s9['out']
-    check(f'carte de l\'étape {e} (GFX_STAT[12] = 0) : « ne connait pas LINE_V », AUCUN mot écrit dans GFX_CMD (0x17 n\'est jamais envoyé), pas de RESULTAT, retour à l\'invite',
+    check(f'carte de l\'étape {e} (GFX_STAT[12] = 0) : « ne connait pas LINE_V », AUCUN mot écrit dans GFX_CMD (0x1F n\'est jamais envoyé), pas de RESULTAT, retour à l\'invite',
           'ne connait pas LINE_V' in o and g9.cmd_log == [] and 'RESULTAT' not in o and o.rstrip().endswith('>') and s9['cpu'].cycles < 25_200_000 * 5, o[-300:] + str(len(g9.cmd_log)))
 for name, card in (('GfxCard(present=False)', GfxCard(etape=10, present=False)), ('pas de carte (gfx = None)', None)):
     s3 = run_prog(card)
