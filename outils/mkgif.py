@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""mkgif.py : GIF animé -> fichier .IMA pour le lecteur GIF.IMX de l'IM-1 (rapport 14).
+"""mkgif.py : GIF animé, ou extrait de vidéo, -> fichier .IMA pour le lecteur GIF.IMX de l'IM-1 (rapport 14).
 
 Un .IMA contient TOUTES les images du GIF, brutes (4 bits par pixel, 256 x 144, une palette de 16 couleurs commune).
 Le lecteur les charge une fois dans la SDRAM puis les rejoue en boucle sans plus toucher à la carte.
 
 Ce que fait l'outil, dans l'ordre :
-  1. lit les images du GIF (Pillow) ; une image transparente est posée sur la couleur de fond ;
+  1. lit les images du GIF (Pillow) ; une image transparente est posée sur la couleur de fond. Pour une vidéo, ffmpeg donne
+     un extrait (--debut, --duree) à --fps images par seconde ; le son est ignoré ;
   2. cadrage : « zoom » = fenêtre 16:9 FIXE autour de la zone où le dessin bouge (le personnage remplit la hauteur),
      « entier » = toute l'image ;
   3. réduction à 256 x 144 ;
@@ -31,14 +32,16 @@ Taille du fichier = 512 + N x 18 432 octets.
 Usage :
   python3 outils/mkgif.py animation.gif FEMME.IMA
   python3 outils/mkgif.py animation.gif FEMME.IMA --cadrage entier --apercu apercu.png --verifier
+  python3 outils/mkgif.py film.mp4 FILM.IMA --cadrage entier --debut 12 --duree 5 --fps 15 --fond 0,0,0
 """
 import argparse
 import os
 import struct
+import subprocess
 import sys
 
 import numpy as np
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
 W, H = 256, 144
 WORDS = W * H // 4                 # 9 216 mots par image
@@ -70,20 +73,59 @@ def read_gif(path, fond=None):
     return np.clip(np.rint(rgb), 0, 255).astype(np.uint8), dur, fond
 
 
+def read_video(path, debut=0.0, duree=5.0, fps=15, fond=None, suivi=lambda n: None):
+    """Comme read_gif, pour un extrait de vidéo (duree 0 = jusqu'à la fin). Images réduites à 960 pixels de côté au plus :
+    assez pour un zoom, et 224 images tiennent en mémoire. `suivi` reçoit le nombre d'images lues."""
+    import mkimv
+    voulu = max(1, round(duree * fps)) if duree else MAXN + 1
+    vf = (f"fps={fps},scale='min(960,iw)':'min(960,ih)':force_original_aspect_ratio=decrease:flags=area")
+    cmd = [mkimv.ffmpeg_path(), '-v', 'error', '-nostdin', *(['-ss', str(debut)] if debut else []), '-i', path, '-an', '-vf', vf,
+           '-frames:v', str(min(voulu, MAXN + 1)), '-f', 'image2pipe', '-c:v', 'ppm', '-']
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    imgs = []
+    try:
+        while p.stdout.readline() == b'P6\n':                           # PPM : « P6 », « largeur hauteur », « 255 », puis les octets RVB
+            w, h = map(int, p.stdout.readline().split())
+            p.stdout.readline()
+            imgs.append(np.frombuffer(p.stdout.read(w * h * 3), np.uint8).reshape(h, w, 3))
+            suivi(len(imgs))
+            if len(imgs) > MAXN:
+                raise SystemExit(f"une animation a {MAXN} images au plus, soit {MAXN / fps:.1f} s à {fps} images par seconde : ".replace('.', ',') +
+                                 "raccourcis l'extrait ou baisse les images par seconde")
+        if p.wait():
+            raise SystemExit('ffmpeg a échoué (lecture de la vidéo)')
+    finally:
+        if p.poll() is None:
+            p.kill()
+        p.stdout.close()
+        p.wait()
+    if not imgs:
+        raise SystemExit('aucune image à cet endroit de la vidéo')
+    if fond is None:                                    # comme pour un GIF, mais à 4 bits près : la compression fait varier un peu la couleur
+        edge = nib(np.concatenate([b for a in imgs for b in (a[0], a[-1], a[:, 0], a[:, -1])]))
+        vals, cnt = np.unique(edge, axis=0, return_counts=True)
+        fond = tuple(int(x) * 17 for x in vals[cnt.argmax()])
+    return imgs, [1000 / fps] * len(imgs), fond
+
+
 # ------------------------------------------------------------------------------------------------ cadrage
 def boite_mouvement(imgs, fond, seuil=30):
     """Rectangle (x0, y0, x1, y1) (x1, y1 exclus) qui contient tout ce qui n'est pas du fond, sur toutes les images."""
-    diff = np.abs(imgs.astype(np.int16) - np.array(fond, np.int16)).sum(axis=3) > seuil
-    ys = np.where(diff.any(axis=(0, 2)))[0]
-    xs = np.where(diff.any(axis=(0, 1)))[0]
+    h, w = imgs[0].shape[:2]
+    lignes, colonnes = np.zeros(h, bool), np.zeros(w, bool)
+    for im in imgs:                                                     # une par une : 224 images de vidéo d'un coup prendraient des Go
+        diff = np.abs(im.astype(np.int16) - np.array(fond, np.int16)).sum(axis=2) > seuil
+        lignes |= diff.any(axis=1)
+        colonnes |= diff.any(axis=0)
+    ys, xs = np.where(lignes)[0], np.where(colonnes)[0]
     if len(xs) == 0:
-        return 0, 0, imgs.shape[2], imgs.shape[1]
+        return 0, 0, w, h
     return int(xs[0]), int(ys[0]), int(xs[-1]) + 1, int(ys[-1]) + 1
 
 
 def fenetre(imgs, fond, cadrage, marge):
     """Fenêtre de découpe 16:9 (x0, y0, largeur, hauteur) dans l'image source, la même pour toutes les images."""
-    h, w = imgs.shape[1:3]
+    h, w = imgs[0].shape[:2]
     if cadrage == 'entier':
         # toute l'image, ramenée au 16:9 en ajoutant du fond si elle ne l'est pas
         if w * 9 >= h * 16:
@@ -237,27 +279,37 @@ def rendre_rgb(idx, pal):
 
 
 # ------------------------------------------------------------------------------------------------ programme
-def calculer(src, cadrage='zoom', marge=0.03, reduc='boite', fond=None, say=lambda *a: None):
-    """Tout le calcul, sans rien écrire -> dict(n, pal, bord, scans, frames (indices), fen, reduites (images avant palette))"""
-    imgs, dur, fond = read_gif(src, fond)
+def calculer(src, cadrage='zoom', marge=0.03, reduc='boite', fond=None, say=lambda *a: None, video=None, progres=None):
+    """Tout le calcul, sans rien écrire -> dict(n, pal, bord, scans, frames (indices), fen, reduites (images avant palette)).
+    video : None pour un GIF, sinon dict(debut, duree, fps). progres(fait, total) est appelé pendant le calcul d'une vidéo."""
+    if video:
+        prevu = min(MAXN, max(1, round(video['duree'] * video['fps']))) if video['duree'] else MAXN
+        suivi = (lambda n: progres(min(n, prevu), 2 * prevu)) if progres else (lambda n: None)
+        imgs, dur, fond = read_video(src, **video, fond=fond, suivi=suivi)
+    else:
+        imgs, dur, fond = read_gif(src, fond)
     n = len(imgs)
     if n > MAXN:
         raise SystemExit(f'{n} images : trop (maximum {MAXN})')
-    say(f'{src} : {imgs.shape[2]} x {imgs.shape[1]}, {n} images, {sum(dur)} ms, fond {fond}')
+    say(f'{src} : {imgs[0].shape[1]} x {imgs[0].shape[0]}, {n} images, {sum(dur):g} ms, fond {fond}')
     fen = fenetre(imgs, fond, cadrage, marge)
     say(f'cadrage {cadrage} : fenêtre {fen[2]} x {fen[3]} à partir de ({fen[0]}, {fen[1]}), réduction x{fen[3] / H:.2f}')
     frames = np.array([decouper(im, fen, fond, reduc) for im in imgs])
     q = choisir_palette(frames, fond)
     pal, bord = trier_palette(q)
-    idx = [appliquer_palette(f, pal) for f in frames]
-    return dict(n=n, pal=pal, bord=bord, scans=durees_balayages(dur), frames=idx, fen=fen, reduites=frames)
+    idx = []
+    for k, f in enumerate(frames):
+        idx.append(appliquer_palette(f, pal))
+        if progres and video:
+            progres(n + k + 1, 2 * n)
+    return dict(n=n, pal=pal, bord=bord, scans=durees_balayages(dur), frames=idx, fen=fen, fond=fond, reduites=frames)
 
 
-def convertir(src, dst, cadrage='zoom', marge=0.03, reduc='boite', fond=None, apercu=None, verifier=False, quiet=False):
+def convertir(src, dst, cadrage='zoom', marge=0.03, reduc='boite', fond=None, apercu=None, verifier=False, quiet=False, video=None):
     def say(*a):
         if not quiet:
             print(*a)
-    c = calculer(src, cadrage, marge, reduc, fond, say)
+    c = calculer(src, cadrage, marge, reduc, fond, say, video)
     n, pal, bord, scans, idx, frames = c['n'], c['pal'], c['bord'], c['scans'], c['frames'], c['reduites']
     size = ecrire_ima(dst, idx, pal, bord, scans)
     say(f'{dst} : {size} octets, {n} images, durées en balayages {scans} (boucle de {sum(scans)} balayages = {sum(scans) * 1000 / 60:.0f} ms)')
@@ -283,18 +335,26 @@ def convertir(src, dst, cadrage='zoom', marge=0.03, reduc='boite', fond=None, ap
 
 
 def main():
-    ap = argparse.ArgumentParser(description='GIF animé -> .IMA (rapport 14)')
-    ap.add_argument('gif')
+    ap = argparse.ArgumentParser(description='GIF animé ou extrait de vidéo -> .IMA (rapport 14)')
+    ap.add_argument('gif', help='un GIF, ou une vidéo (.mp4, .mov…)')
     ap.add_argument('ima')
     ap.add_argument('--cadrage', choices=['zoom', 'entier'], default='zoom', help='zoom (défaut) : fenêtre 16:9 fixe autour du mouvement')
     ap.add_argument('--marge', type=float, default=0.03, help='marge autour du dessin en cadrage zoom, en part de sa hauteur (défaut 0,03)')
     ap.add_argument('--reduction', choices=['boite', 'lanczos', 'bilineaire'], default='boite')
     ap.add_argument('--fond', help='couleur de fond R,V,B (défaut : la couleur des bords du GIF)')
+    ap.add_argument('--debut', type=float, default=0.0, help='vidéo : début de l\'extrait, en secondes')
+    ap.add_argument('--duree', type=float, default=5.0, help='vidéo : durée de l\'extrait, en secondes (0 = jusqu\'à la fin ; 224 images au plus)')
+    ap.add_argument('--fps', type=int, choices=range(1, 31), default=15, metavar='1-30', help='vidéo : images par seconde (défaut 15)')
     ap.add_argument('--apercu', help='écrit une planche PNG des images telles qu\'elles seront affichées')
     ap.add_argument('--verifier', action='store_true')
     a = ap.parse_args()
     fond = tuple(int(x) for x in a.fond.split(',')) if a.fond else None
-    convertir(a.gif, a.ima, a.cadrage, a.marge, a.reduction, fond, a.apercu, a.verifier)
+    try:
+        with Image.open(a.gif):
+            video = None
+    except UnidentifiedImageError:
+        video = dict(debut=a.debut, duree=a.duree, fps=a.fps)
+    convertir(a.gif, a.ima, a.cadrage, a.marge, a.reduction, fond, a.apercu, a.verifier, video=video)
 
 
 if __name__ == '__main__':

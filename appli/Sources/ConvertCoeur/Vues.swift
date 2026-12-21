@@ -20,9 +20,10 @@ public struct FenetrePrincipale: View {
     public var body: some View {
         VStack(spacing: 0) {
             if modele.fichier == nil {
-                ZoneDepot(survol: survol, choisir: { choixFichier = true })
+                ZoneDepot(survol: survol, choisir: { choixFichier = true }).frame(minHeight: 600)
             } else {
                 HStack(spacing: 0) {
+                    Color.clear.frame(width: 0).frame(minHeight: 600)       // la fenêtre grandit si la fiche en demande plus
                     Fiche(modele: modele, volet: $volet, choisir: { choixFichier = true }).frame(minWidth: 580)
                     if voletVisible {
                         Divider()
@@ -32,7 +33,7 @@ public struct FenetrePrincipale: View {
             }
             if let e = modele.erreur { BandeauErreur(texte: e) { modele.erreur = nil } }
         }
-        .frame(minWidth: voletVisible ? 901 : 580, minHeight: 600)
+        .frame(minWidth: voletVisible ? 901 : 580)
         .overlay {
             if survol, modele.fichier != nil {
                 RoundedRectangle(cornerRadius: 10).strokeBorder(.tint, lineWidth: 3).padding(4).allowsHitTesting(false)
@@ -132,9 +133,31 @@ struct Fiche: View {
                 Text("Résultat").foregroundStyle(.secondary).gridColumnAlignment(.trailing)
                 Text(modele.resume).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
             }
+            if a.genre == .video || a.genre == .anim {
+                GridRow {
+                    Text("Devient").foregroundStyle(.secondary)
+                    Picker("Devient", selection: $modele.enAnimation) {
+                        Text("Vidéo").tag(false)
+                        Text("Animation en boucle").tag(true)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize().disabled(modele.occupe)
+                }
+            }
+            if a.genre == .anim {
+                GridRow {
+                    Text("Extrait").foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        Text("De \(ecrireInstant(modele.bornesAnim.debut)) à \(ecrireInstant(modele.bornesAnim.fin))").monospacedDigit()
+                        Button("Commencer ici") { modele.prendreInstant("debut") }
+                        Button("Finir ici") { modele.prendreInstant("duree") }.disabled(modele.temps <= modele.bornesAnim.debut)
+                    }
+                    .disabled(modele.occupe)
+                    .help("Place d'abord le curseur sous l'aperçu")
+                }
+            }
             if !a.genre.profils.isEmpty {
                 GridRow {
-                    Text(a.genre == .gif ? "Cadrage" : "Rendu").foregroundStyle(.secondary)
+                    Text(a.genre == .image ? "Rendu" : a.genre == .video ? "Couleurs" : "Cadrage").foregroundStyle(.secondary)
                     Picker("Rendu", selection: $modele.profil) {
                         ForEach(a.genre.profils) { Text($0.nom).tag(Optional($0)) }
                     }
@@ -379,11 +402,12 @@ struct VueApercu: View {
                     cadre("Original", a.original, a)
                     cadre("Sur l'IM-1", a.rendu, a, rendu: true)
                 }
+                .frame(minHeight: 160)
                 if analyse.duree > 0 {
                     HStack(spacing: 10) {
                         boutonExtrait
                         Slider(value: $modele.temps, in: 0...analyse.duree) { Text("Instant") }.labelsHidden()
-                        Text(a.info ?? " ").monospacedDigit().foregroundStyle(.secondary).frame(width: 110, alignment: .trailing)
+                        Text(a.info ?? " ").monospacedDigit().foregroundStyle(.secondary).frame(width: 118, alignment: .trailing)
                     }
                     .disabled(modele.occupe)
                 }
@@ -393,9 +417,9 @@ struct VueApercu: View {
 
     @ViewBuilder private var boutonExtrait: some View {
         if modele.extrait == .aucun {
-            Button(analyse.genre == .gif ? "Animer" : "Lire \(Int(Modele.secondesExtrait)) s", systemImage: "play.fill") { modele.lireExtrait() }
+            Button(analyse.genre != .video ? "Animer" : "Lire \(Int(Modele.secondesExtrait)) s", systemImage: "play.fill") { modele.lireExtrait() }
                 .disabled(!modele.extraitPossible)
-                .help(analyse.genre == .gif ? "Joue le GIF tel que l'IM-1 l'affichera" : "Joue un extrait tel que l'IM-1 le jouera, avec le son")
+                .help(analyse.genre != .video ? "Joue l'animation telle que l'IM-1 l'affichera" : "Joue un extrait tel que l'IM-1 le jouera, avec le son")
         } else {
             Button("Arrêter", systemImage: "stop.fill") { modele.arreterExtrait() }
         }
@@ -413,7 +437,7 @@ struct VueApercu: View {
                 Rectangle().fill(.black)
                 if let image {
                     // Les pixels de l'IM-1 restent nets quand on les agrandit ; une image plus grande que le cadre est lissée.
-                    Image(nsImage: image).resizable().interpolation(rendu && image.size.width <= 256 ? .none : .high).scaledToFit()
+                    Image(nsImage: image).resizable().interpolation(rendu && image.size.width <= 320 ? .none : .high).scaledToFit()
                         .opacity(rendu && attente(a) != nil ? 0.35 : 1)
                 }
                 if rendu, case .lecture(let film) = modele.extrait { Lecteur(film: film) }

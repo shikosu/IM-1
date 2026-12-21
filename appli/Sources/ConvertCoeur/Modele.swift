@@ -3,10 +3,11 @@ import Observation
 
 public enum Genre: String, Sendable {
     case video, gif, image, asm
+    case anim                                               // une vidéo convertie en animation lue en boucle, comme un GIF
 
     var libelle: String {
         switch self {
-        case .video: "Vidéo"
+        case .video, .anim: "Vidéo"
         case .gif: "GIF animé"
         case .image: "Image"
         case .asm: "Programme"
@@ -14,7 +15,7 @@ public enum Genre: String, Sendable {
     }
     var symbole: String {
         switch self {
-        case .video: "film"
+        case .video, .anim: "film"
         case .gif: "square.stack.3d.forward.dottedline"
         case .image: "photo"
         case .asm: "chevron.left.forwardslash.chevron.right"
@@ -23,16 +24,20 @@ public enum Genre: String, Sendable {
     var ext: String {
         switch self {
         case .video: "IMV"
-        case .gif: "IMA"
+        case .gif, .anim: "IMA"
         case .image: "F16"
         case .asm: "IMX"
         }
     }
     var profils: [Profil] {
         switch self {
-        case .video, .asm: []
+        case .asm: []
+        case .video: [Profil(nom: "65 536 couleurs", options: ["mode": .texte("film")]),
+                      Profil(nom: "16 couleurs", options: ["mode": .texte("pixel")])]
         case .gif: [Profil(nom: "Zoom sur le dessin", options: ["cadrage": .texte("zoom")]),
                     Profil(nom: "Image entière", options: ["cadrage": .texte("entier")])]
+        case .anim: [Profil(nom: "Image entière", options: ["cadrage": .texte("entier"), "fond": .texte("0,0,0")]),
+                     Profil(nom: "Zoom sur le dessin", options: ["cadrage": .texte("zoom"), "fond": .texte("")])]
         case .image: [Profil(nom: "Normal", options: ["tramage": .texte("aucun")]),
                       Profil(nom: "Tramé", options: ["tramage": .texte("floyd")])]
         }
@@ -46,7 +51,7 @@ struct Profil: Identifiable, Hashable, Sendable {
 }
 
 public struct Analyse: Equatable, Sendable {
-    let genre: Genre
+    var genre: Genre
     let details: String
     let son: Bool
     let duree: Double                                       // 0 : rien à parcourir (image, programme, GIF d'une image)
@@ -90,6 +95,8 @@ public final class Modele {
     public var confirmerEcrasement = false
     /// Valeurs d'origine des options (données par le moteur), et celles que l'utilisateur a changées.
     private var origine: [String: Valeur] = [:]
+    /// Valeurs d'origine pour chaque forme que le fichier peut prendre (une vidéo : .IMV ou .IMA).
+    private var origines: [Genre: [String: Valeur]] = [:]
     private var changees: [String: Valeur] = [:]
     /// Réglages gardés pour le prochain fichier du même genre.
     private var memoire: [Genre: [String: Valeur]] = [:]
@@ -165,6 +172,7 @@ public final class Modele {
             do {
                 let r = try await moteur.executer(Ordre(cmd: "analyser", fichier: url.path))
                 guard !Task.isCancelled, let g = r.genre.flatMap(Genre.init) else { return }
+                origines = [g: r.options ?? [:], .anim: r.anim ?? [:]]
                 (origine, changees) = (r.options ?? [:], memoire[g] ?? [:])
                 analyse = Analyse(genre: g, details: Self.decrire(r, g), son: r.son ?? false,
                                   duree: g == .gif && r.images == 1 ? 0 : r.duree ?? 0)
@@ -187,7 +195,7 @@ public final class Modele {
         travail = Task {
             do {
                 try FileManager.default.createDirectory(at: dossier, withIntermediateDirectories: true)
-                let ordre = Ordre(cmd: "convertir", fichier: fichier.path, sortie: sortie.path, ecraser: ecraser, options: optionsActives)
+                let ordre = Ordre(cmd: "convertir", fichier: fichier.path, sortie: sortie.path, ecraser: ecraser, vers: vers, options: optionsActives)
                 let r = try await moteur.executer(ordre) { [self] r in
                     guard enConversion, let fait = r.fait else { return }
                     etat = .conversion(etape: Self.etape(r), part: Self.part(r, fait))
@@ -302,7 +310,7 @@ public final class Modele {
     private func calculerApercu() async {
         guard let fichier, let analyse else { return }
         apercu.enCours = true
-        let ordre = Ordre(cmd: "apercu", fichier: fichier.path, options: optionsActives, temps: temps)
+        let ordre = Ordre(cmd: "apercu", fichier: fichier.path, vers: vers, options: optionsActives, temps: temps)
         do {
             let r = try await moteur.executer(ordre) { [self] r in
                 guard self.fichier == fichier else { return }
@@ -321,6 +329,7 @@ public final class Modele {
                 info = "\(m.formatted(.number.locale(Self.fr))) mots à partir de l'adresse 0x" + String(format: "%04X", a)
             }
             if analyse.genre == .video { info = Self.duree(r.temps ?? temps) }
+            if analyse.genre == .anim, r.image == nil { info = "Hors de l'extrait" }
             apercu = Apercu(original: apercu.original, rendu: r.png.flatMap(NSImage.init(data:)), info: info)
         } catch {
             guard !Task.isCancelled else { return }
@@ -339,10 +348,36 @@ public final class Modele {
     func changer(_ nom: String, _ v: Valeur) {
         guard let o = origine[nom], v != option(nom) else { return }
         changees[nom] = v == o ? nil : v
+        if nom == "mode", v == .texte("film"), let f = changees["fps"]?.nombre, !(24...30).contains(f) {
+            changees["fps"] = nil                           // cadence permise en 16 couleurs seulement
+        }
         if let g = analyse?.genre {                         // le début et la durée ne valent que pour ce fichier
             memoire[g] = changees.filter { !["debut", "duree"].contains($0.key) }
         }
         reglageChange()
+    }
+
+    /// Une vidéo peut devenir un .IMV (avec le son) ou une animation .IMA lue en boucle, comme un GIF.
+    var enAnimation: Bool {
+        get { analyse?.genre == .anim }
+        set {
+            let g: Genre = newValue ? .anim : .video
+            guard !occupe, let ancien = analyse?.genre, ancien != g, [.video, .anim].contains(ancien), let o = origines[g] else { return }
+            var c = memoire[g] ?? [:]
+            for n in ["debut", "duree"] { if let v = changees[n], v != o[n] { c[n] = v } }      // le même extrait
+            (origine, changees) = (o, c)
+            analyse?.genre = g
+            if newValue, !(bornesAnim.debut..<bornesAnim.fin).contains(temps) { temps = bornesAnim.debut }     // montrer l'extrait
+            reglageChange()
+        }
+    }
+    private var vers: String? { enAnimation ? "anim" : nil }
+
+    /// Début et fin de l'animation dans la vidéo, en secondes.
+    var bornesAnim: (debut: Double, fin: Double) {
+        let debut = option("debut")?.nombre ?? 0, duree = option("duree")?.nombre ?? 0, total = analyse?.duree ?? 0
+        let fin = duree > 0 ? debut + duree : total
+        return (debut, max(debut, total > 0 ? min(fin, total) : fin))
     }
 
     /// « Commencer ici » et « Finir ici » : l'instant que montre l'aperçu.
@@ -385,12 +420,14 @@ public final class Modele {
         switch analyse.genre {
         case .video:
             let image = switch option("mode")?.texte {
+            case "film": "320 × 180, 65 536 couleurs, pour la carte graphique"
             case "case": "256 × 192, 16 couleurs, 2 par case de 8 × 8"
             case "nb": "256 × 192, 2 couleurs"
             default: "256 × 144, 16 couleurs" + (option("palette_auto")?.booleen == true ? " choisies d'après la vidéo" : " de base")
             }
             return image + (analyse.son && option("son")?.booleen == true ? ", avec le son" : ", sans son")
         case .gif: return "256 × 144, 16 couleurs, lu en boucle"
+        case .anim: return "256 × 144, 16 couleurs, lu en boucle, sans son"
         case .image: return "\(Int(option("largeur")?.nombre ?? 0)) × \(Int(option("hauteur")?.nombre ?? 0)), 65 536 couleurs, pour la carte graphique"
         case .asm: return "Assemblé, prêt pour la commande run"
         }
@@ -407,7 +444,7 @@ public final class Modele {
         arreterExtrait()
         extrait = .calcul("Préparation", nil)
         travailExtrait = Task {
-            let ordre = Ordre(cmd: "extrait", fichier: fichier.path, options: optionsActives, temps: temps, secondes: Self.secondesExtrait)
+            let ordre = Ordre(cmd: "extrait", fichier: fichier.path, vers: vers, options: optionsActives, temps: temps, secondes: Self.secondesExtrait)
             do {
                 let r = try await moteur.executer(ordre) { [self] r in
                     guard !Task.isCancelled, case .calcul = extrait, let fait = r.fait else { return }
@@ -437,7 +474,13 @@ public final class Modele {
 
     // MARK: textes
 
-    private static func etape(_ r: Reponse) -> String { r.etape == "palette" ? "Choix des 16 couleurs" : "Conversion" }
+    private static func etape(_ r: Reponse) -> String {
+        switch r.etape {
+        case "palette": "Choix des 16 couleurs"
+        case "images": "Calcul des images"
+        default: "Conversion"
+        }
+    }
     private static func part(_ r: Reponse, _ fait: Int) -> Double? { r.total.map { min(1, Double(fait) / Double(max(1, $0))) } }
 
     static func duree(_ s: Double) -> String {

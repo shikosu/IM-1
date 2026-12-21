@@ -64,8 +64,22 @@ final class ConvertTests {
         await m.attendre()
         let r = try resultat()
         #expect(m.resume.hasSuffix("sans son"))
-        #expect(r.commande == "run play.imx etealame.imv" && contenu() == ["ETEALAME.IMV"])
-        #expect(try Data(contentsOf: r.fichier).prefix(4) == Data("IMV1".utf8))
+        #expect(r.commande == "run film.imx etealame.imv" && contenu() == ["ETEALAME.IMV"])
+        #expect(try Data(contentsOf: r.fichier).prefix(4) == Data("IMV2".utf8))
+        m.changer("fps", .nombre(30))
+        m.profil = Genre.video.profils.last                             // l'ancien format, sans carte graphique
+        m.nom = "SEIZE"
+        m.convertir()
+        await m.attendre()
+        let ancien = try resultat()
+        #expect(ancien.commande == "run play.imx seize.imv" && m.nombreChangees == 0)
+        #expect(try Data(contentsOf: ancien.fichier).prefix(4) == Data("IMV1".utf8))
+        m.changer("fps", .nombre(10))
+        m.profil = Genre.video.profils.first                            // 10 images par seconde : pas possible en 65 536 couleurs
+        #expect(m.option("fps") == .nombre(30) && m.resume.hasPrefix("320 × 180, 65 536 couleurs"))
+        m.changer("fps", .nombre(10))
+        await m.attendreApercu()
+        #expect(m.apercu.erreur?.contains("24 à 30") == true)
     }
 
     @Test func gifImageProgramme() async throws {
@@ -91,7 +105,7 @@ final class ConvertTests {
         await m.attendreApercu()
         let a = m.apercu
         #expect(a.erreur == nil && !a.enCours && a.attente == nil && a.info == "2 s")
-        #expect(a.original?.size == NSSize(width: 640, height: 360) && a.rendu?.size == NSSize(width: 256, height: 144))
+        #expect(a.original?.size == NSSize(width: 640, height: 360) && a.rendu?.size == NSSize(width: 320, height: 180))
         for k in 0...50 { m.temps = Double(k) / 10 }                    // curseur déplacé d'un coup
         await m.attendreApercu()
         #expect(m.apercu.info == "5 s")
@@ -119,6 +133,7 @@ final class ConvertTests {
     @Test func convertirPendantLeChoixDesCouleurs() async throws {
         m.ouvrir(try film(10))
         await m.attendre()
+        m.profil = Genre.video.profils.last
         m.convertir()                                                   // l'aperçu calcule encore la palette
         await m.attendre()
         await m.attendreApercu()
@@ -144,7 +159,7 @@ final class ConvertTests {
         let a = AVURLAsset(url: film)
         let video = try #require(try await a.loadTracks(withMediaType: .video).first)
         let duree = try await a.load(.duration).seconds, taille = try await video.load(.naturalSize)
-        #expect(abs(duree - 5) < 0.1 && taille == CGSize(width: 1024, height: 576))
+        #expect(abs(duree - 5) < 0.1 && taille == CGSize(width: 1280, height: 720))
         #expect(try await a.loadTracks(withMediaType: .audio).count == 1)
         // macOS sait vraiment le jouer : le lecteur avance
         let v = Lecteur.Vue(frame: NSRect(x: 0, y: 0, width: 256, height: 144))
@@ -184,8 +199,9 @@ final class ConvertTests {
             (.video, try ffmpeg("v.mp4", "-f", "lavfi", "-i", "testsrc2=size=128x72:rate=30", "-f", "lavfi", "-i", "sine=440", "-t", "2", "-pix_fmt", "yuv420p")),
             (.gif, try ffmpeg("g.gif", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=10", "-t", "0.5")),
             (.image, try ffmpeg("i.png", "-f", "lavfi", "-i", "testsrc2=size=64x36", "-frames:v", "1"))]
-        for (g, f) in fichiers {
-            let origine = try #require(try await m.moteur.executer(Ordre(cmd: "analyser", fichier: f.path)).options)
+        for (g, f) in fichiers + [(.anim, fichiers[0].1)] {
+            let r = try await m.moteur.executer(Ordre(cmd: "analyser", fichier: f.path))
+            let origine = try #require(g == .anim ? r.anim : r.options)
             let options = g.groupes.flatMap(\.options)
             #expect(Set(options.map(\.nom)) == Set(origine.keys) && options.count == origine.count)
             for o in options {
@@ -203,16 +219,17 @@ final class ConvertTests {
                 case (.entier(let b, _, _), .nombre(let n)):
                     #expect(b.contains(Int(n)))
                     essais = [.nombre(Double(b.lowerBound)), .nombre(Double(b.upperBound))]
-                case (.instant, .nombre(0)): essais = [.nombre(1)]
+                case (.instant, .nombre): essais = [.nombre(1)]
                 case (.texte(let exemple), .texte): essais = [.texte(exemple)]
                 case (.couleurs16, .texte(let t)): essais = [.texte(t), .texte("C:1")]
-                case (.couleur, .texte("")): essais = [.texte("255,0,10")]
+                case (.couleur, .texte): essais = [.texte(""), .texte("255,0,10")]
                 default: Issue.record("\(o.nom) : le contrôle ne va pas avec la valeur \(v)")
                 }
                 for e in essais {
                     var opt = [o.nom: e]
                     if o.nom == "melange" || o.nom == "couleurs" || o.nom == "seuil" { opt["mode"] = .texte("nb") }
-                    do { _ = try await m.moteur.executer(Ordre(cmd: "apercu", fichier: f.path, options: opt, temps: 0)) }
+                    if g == .video, ["fps", "palette_auto", "tramage_pixel", "stabilite_pixel", "double_tampon", "budget"].contains(o.nom) { opt["mode"] = .texte("pixel") }
+                    do { _ = try await m.moteur.executer(Ordre(cmd: "apercu", fichier: f.path, vers: g == .anim ? "anim" : nil, options: opt, temps: 0)) }
                     catch { Issue.record("\(g) \(o.nom) = \(e) : \(error.localizedDescription)") }
                 }
             }
@@ -224,8 +241,11 @@ final class ConvertTests {
         await m.attendre()
         await m.attendreApercu()
         let normal = m.apercu.rendu?.tiffRepresentation
-        #expect(m.nombreChangees == 0 && m.resume == "256 × 144, 16 couleurs choisies d'après la vidéo, avec le son")
+        #expect(m.nombreChangees == 0 && m.resume == "320 × 180, 65 536 couleurs, pour la carte graphique, avec le son")
         func noms() -> Set<String> { Set(m.groupesVisibles.flatMap { $0.options.map(\.nom) }) }
+        #expect(noms().isSuperset(of: ["fps", "saturation"]) && !noms().contains("budget"))
+        m.changer("mode", .texte("pixel"))
+        #expect(m.nombreChangees == 0 && m.resume == "256 × 144, 16 couleurs choisies d'après la vidéo, avec le son")
         #expect(noms().contains("budget") && !noms().contains("seuil") && !noms().contains("simplicite"))
         m.changer("budget", .nombre(3000))
         m.changer("mode", .texte("nb"))
@@ -251,7 +271,7 @@ final class ConvertTests {
         #expect(m.etat == .pret)                                        // le résultat ne correspond plus
         m.retablir()
         await m.attendreApercu()
-        #expect(m.nombreChangees == 0 && m.apercu.rendu?.size == NSSize(width: 256, height: 144))
+        #expect(m.nombreChangees == 0 && m.apercu.rendu?.size == NSSize(width: 320, height: 180))
         m.temps = 2
         await m.attendreApercu()
         #expect(normal != nil && m.apercu.rendu?.tiffRepresentation == normal)              // retour exact au rendu d'origine
@@ -277,6 +297,50 @@ final class ConvertTests {
         await m.attendre()
         #expect(m.option("contraste") == .nombre(1.5) && m.option("debut") == .nombre(0))
         #expect(m.groupesVisibles.allSatisfy { $0.titre != "Son" })     // cette vidéo n'a pas de son
+    }
+
+    @Test func videoEnAnimation() async throws {
+        m.ouvrir(try film(20))
+        await m.attendre()
+        m.changer("debut", .nombre(4))
+        #expect(!m.enAnimation && m.nomComplet == "ETEALAME.IMV")
+        m.enAnimation = true
+        #expect(m.nomComplet == "ETEALAME.IMA" && m.profil?.nom == "Image entière" && m.nombreChangees == 1)
+        #expect(m.bornesAnim == (4, 9) && m.temps == 20 / 3)
+        m.enAnimation = false
+        m.temps = 12
+        m.enAnimation = true
+        #expect(m.temps == 4)                                           // l'aperçu montre l'extrait
+        #expect(m.bornesAnim == (4, 9))                                 // le même début, 5 s
+        m.temps = 15
+        await m.attendreApercu()
+        #expect(m.apercu.erreur == nil && m.apercu.info == "Hors de l'extrait" && m.apercu.rendu != nil)
+        m.temps = 6
+        m.prendreInstant("duree")
+        await m.attendreApercu()
+        #expect(m.bornesAnim == (4, 6) && m.apercu.erreur == nil && m.apercu.rendu?.size == NSSize(width: 256, height: 144))
+        m.temps = 5
+        await m.attendreApercu()
+        #expect(m.apercu.info == "Image 16 sur 30")
+        m.lireExtrait()
+        await m.attendreExtrait()
+        guard case .lecture(let boucle) = m.extrait else { Issue.record("pas d'extrait : \(m.erreur ?? "")"); return }
+        let secondes = try await AVURLAsset(url: boucle).load(.duration).seconds
+        #expect(abs(secondes - 2) < 0.05)
+        m.convertir()
+        await m.attendre()
+        let r = try resultat()
+        #expect(r.commande == "run gif.imx etealame.ima" && r.details.contains("30 images") && contenu() == ["ETEALAME.IMA"])
+        #expect(try Data(contentsOf: r.fichier).count == 512 + 30 * 18432)
+        m.changer("duree", .nombre(0))                                  // 16 s à 15 images/s : trop
+        await m.attendreApercu()
+        #expect(m.apercu.erreur?.contains("224 images au plus, soit 14,9 s") == true)
+        m.enAnimation = false
+        await m.attendreApercu()
+        #expect(m.etat == .pret && m.nomComplet == "ETEALAME.IMV" && m.apercu.erreur == nil && m.option("debut") == .nombre(4))
+        m.ouvrir(try film(3))                                           // une nouvelle vidéo redevient une vidéo
+        await m.attendre()
+        #expect(!m.enAnimation)
     }
 
     @Test func instantsEtCouleurs() {
@@ -532,6 +596,18 @@ final class ConvertTests {
         m.changer("fond", .texte("255,128,0"))
         await m.attendreApercu()
         try photo("8_avance_gif", 920, 620)
+        m.ouvrir(try film(20))
+        await m.attendre()
+        m.enAnimation = true
+        await m.attendreApercu()
+        try photo("9_animation", 920, 700)
+        UserDefaults.standard.set(false, forKey: "voletAvance")
+        m.temps = 2
+        await m.attendreApercu()
+        m.convertir()
+        await m.attendre()
+        try photo("9_animation_simple", 580, 600)
+        UserDefaults.standard.set(true, forKey: "voletAvance")
         m.ouvrir(try ffmpeg("son.mp4", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30", "-f", "lavfi", "-i", "sine=440", "-t", "3", "-pix_fmt", "yuv420p"))
         await m.attendre()
         m.changer("mode", .texte("case"))

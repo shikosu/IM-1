@@ -36,6 +36,7 @@ extension Genre {
         switch self {
         case .video: Self.groupesVideo
         case .gif: Self.groupesGif
+        case .anim: Self.groupesAnim
         case .image: Self.groupesImage
         case .asm: []
         }
@@ -51,17 +52,17 @@ extension Genre {
                           controle: .instant(zero: "au début", ici: "Commencer ici")),
             OptionAvancee(nom: "duree", titre: "Durée", aide: "Utile pour essayer vite sur l'IM-1 avant de convertir tout le film.",
                           controle: .instant(zero: "jusqu'à la fin", ici: "Finir ici")),
-            OptionAvancee(nom: "fps", titre: "Images par seconde", aide: "30 : le mouvement est régulier, car l'écran en affiche 60. Moins : un fichier plus petit.",
+            OptionAvancee(nom: "fps", titre: "Images par seconde", aide: "30 : le mouvement est régulier, car l'écran en affiche 60. Moins : un fichier plus petit. En 65 536 couleurs : de 24 à 30.",
                           controle: .entier(1...60)),
         ]),
         GroupeOptions(titre: "Rendu", options: [
-            OptionAvancee(nom: "mode", titre: "Couleurs", aide: "Par pixel : le plus fidèle. Par case : plus fin (256 × 192), mais 2 couleurs par carré de 8 × 8. Noir et blanc : pour les dessins.",
-                          controle: .choix([("pixel", "16 couleurs par pixel"), ("case", "16 couleurs par case"), ("nb", "Noir et blanc")])),
+            OptionAvancee(nom: "mode", titre: "Couleurs", aide: "65 536 : le plus fidèle, 320 × 180, il faut la carte graphique. 16 par pixel : 256 × 144. 16 par case : 256 × 192, mais 2 couleurs par carré de 8 × 8. Noir et blanc : pour les dessins.",
+                          controle: .choix([("film", "65 536 couleurs"), ("pixel", "16 couleurs par pixel"), ("case", "16 couleurs par case"), ("nb", "Noir et blanc")])),
             OptionAvancee(nom: "palette_auto", titre: "Couleurs choisies d'après la vidéo", aide: "Sinon, les 16 couleurs de base de l'IM-1.",
                           controle: .interrupteur, visible: pixel),
             OptionAvancee(nom: "tramage_pixel", titre: "Tramage", aide: "Mélange les couleurs en petits points : plus de nuances, mais un texte moins lisible.",
                           controle: .curseur(0...170, pas: 5), visible: pixel),
-            OptionAvancee(nom: "stabilite_pixel", titre: "Stabilité", aide: "Un pixel garde sa couleur si elle est presque bonne : moins de scintillement, moins de précision.",
+            OptionAvancee(nom: "stabilite_pixel", titre: "Stabilité", aide: "À 0, chaque pixel prend sa couleur la plus proche. Plus haut : moins de scintillement, mais des traînées derrière ce qui bouge.",
                           controle: .curseur(0...3, pas: 0.1), visible: pixel),
             OptionAvancee(nom: "double_tampon", titre: "Dessin caché", aide: "Chaque image est dessinée hors de l'écran puis montrée d'un coup : pas d'image déchirée.",
                           controle: .interrupteur, visible: pixel),
@@ -111,6 +112,29 @@ extension Genre {
                           controle: .choix([("boite", "Boîte"), ("lanczos", "Lanczos"), ("bilineaire", "Bilinéaire")])),
             OptionAvancee(nom: "fond", titre: "Couleur du fond", aide: "Remplit les zones transparentes et le tour de l'écran.",
                           controle: .couleur(auto: "Celle des bords du GIF")),
+        ]),
+    ]
+
+    private static let groupesAnim = [
+        GroupeOptions(titre: "Extrait à convertir", options: [
+            OptionAvancee(nom: "debut", titre: "Début", aide: "Ce qui est avant n'est pas converti.",
+                          controle: .instant(zero: "au début", ici: "Commencer ici")),
+            OptionAvancee(nom: "duree", titre: "Durée", aide: "Toute l'animation tient en mémoire : 224 images au plus, soit 14,9 s à 15 images par seconde.",
+                          controle: .instant(zero: "jusqu'à la fin", ici: "Finir ici")),
+            OptionAvancee(nom: "fps", titre: "Images par seconde", aide: "Plus : un mouvement plus fluide, mais une animation plus courte (7,4 s au plus à 30).",
+                          controle: .entier(1...30)),
+        ]),
+        GroupeOptions(titre: "Cadrage", options: [
+            OptionAvancee(nom: "cadrage", titre: "Cadrage", aide: "Zoom : une fenêtre fixe autour de ce qui n'a pas la couleur du fond.",
+                          controle: .choix([("entier", "Image entière"), ("zoom", "Zoom sur le dessin")])),
+            OptionAvancee(nom: "marge", titre: "Marge", aide: "Espace autour du dessin, en part de sa hauteur.",
+                          controle: .curseur(0...1, pas: 0.01), visible: si("cadrage", .texte("zoom"))),
+        ]),
+        GroupeOptions(titre: "Rendu", options: [
+            OptionAvancee(nom: "reduction", titre: "Réduction", aide: "Boîte : le plus régulier. Lanczos : plus net, avec parfois un liseré. Bilinéaire : plus doux.",
+                          controle: .choix([("boite", "Boîte"), ("lanczos", "Lanczos"), ("bilineaire", "Bilinéaire")])),
+            OptionAvancee(nom: "fond", titre: "Couleur du fond", aide: "Remplit les bandes et le tour de l'écran. C'est aussi l'une des 16 couleurs.",
+                          controle: .couleur(auto: "Celle des bords de la vidéo")),
         ]),
     ]
 
