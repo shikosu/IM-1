@@ -1,0 +1,52 @@
+# Les registres de la carte graphique
+
+Adresses vues par le CPU. L = lecture, É = écriture.
+
+|= 13 18 8 61
+| Adresse | Nom | L/É | Rôle |
+| 0xF0A0 | `GFX_ID` | L | 0x6F01 : la carte est là |
+| 0xF0A1 | `GFX_STAT` | L | état, voir le tableau suivant |
+| 0xF0A2 | `GFX_FREE` | L | places libres dans la file de commandes (0 à 1 024) |
+| 0xF0A3 | `GFX_CMD` | É | un mot de commande |
+| 0xF0A4 | `GFX_VFRAME` | L | +1 à chaque blanking vertical |
+| 0xF0A5 | `GFX_TEST` | L/É | registre de test |
+| 0xF0A6 | `GFX_CNT` | L | paquets corrects reçus |
+| 0xF0A7 | `GFX_ERR` | L | paquets mal formés ou abandonnés |
+| 0xF0A8 | `GWIN_BANK` | L/É | page de 4 096 mots montrée en 0xE000 |
+| 0xF0A9 | `GFX_DISP` | L/É | couche affichée, agrandissement, texte par-dessus |
+| 0xF0AA | `DISP_BASE_H` | L/É | adresse de l'image, bits 21 à 16 |
+| 0xF0AB | `DISP_BASE_L` | L/É | adresse de l'image, bits 15 à 0 (toujours paire) |
+| 0xF0AC | `DISP_W` | L/É | largeur (paire) ; 640 au départ |
+| 0xF0AD | `DISP_H` | L/É | hauteur ; 360 (720p) ou 480 (480p) au départ |
+| 0xF0AE | `GFX_SDCAL` | L/É | réglage de lecture de la SDRAM ; bit 15 = refaire l'auto-test (efface la mémoire) |
+| 0xF0AF | `GFX_LEDS` | L/É | bit 6 = 1 : les LEDs montrent les bits 5 à 0 |
+| 0xF0B0 | `GFX_REJ` | L | triangles rejetés ; remis à 0 par la lecture |
+| 0xF0B1 | `GFX_PIX` | L | points écrits, divisés par 256 ; remis à 0 par la lecture |
+| 0xF0B2 | `GFX_CERR` | L | commandes inconnues ; remis à 0 par la lecture |
+| 0xF0B3 | `GFX_LOST` | L | mots perdus, file pleine ; remis à 0 par la lecture |
+
+## Les bits de `GFX_STAT`
+
+|= 10 90
+| Bit | À 1 quand |
+| 0 | la carte est prête (une lecture ratée rend 0) |
+| 1 | le moteur travaille, ou la file n'est pas vide |
+| 2 | la file de commandes est vide |
+| 3 | un échange d'images attend le blanking vertical |
+| 4 | la SDRAM est prête : auto-test réussi |
+| 5 | version 720p |
+| 6 | le balayage est dans le blanking vertical |
+| 7 | l'image 4 bits affichée est bien celle qui est demandée |
+| 8 | l'auto-test est fini |
+| 9 | l'auto-test a trouvé une erreur |
+| 10 | au moins un mot de commande a été perdu |
+| 11 | une ligne d'image est arrivée en retard |
+
+## `LINK_STAT`, 0xF0F0 (dans la carte CPU)
+
+|= 10 90
+| Bit | À 1 quand |
+| 0 | la carte E/S est prête |
+| 1 | un paquet vers la carte E/S a dépassé son délai |
+| 2 | la carte graphique est prête |
+| 3 | un paquet vers la carte graphique a dépassé son délai |

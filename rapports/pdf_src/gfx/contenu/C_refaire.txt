@@ -1,0 +1,56 @@
+# Câbler, charger, tester
+
+Le brochage complet est au chapitre [[ch:bus]].
+
+## Première mise en route
+
+1. **La carte graphique seule**, écran branché sur son HDMI. La mire doit apparaître ; LED 0 clignote, LEDs 1, 2 et 3 allumées, LEDs 4 et 5 éteintes.
+2. **Couper l'alimentation, câbler le bus**, avec des fils courts (10 cm ont suffi) et au moins trois masses. `CLK` part de la carte CPU vers chaque carte par son propre fil, pas en chaîne.
+3. **Tout rallumer.** Le texte du moniteur remplace la mire.
+4. **Lancer les programmes de test dans l'ordre** du tableau ci-dessous. Un échec renvoie à la ligne précédente.
+
+## Fabriquer et charger le circuit
+
+```sh
+mkdir -p build/gfx
+sh gfx/gw_build.sh gfx/build_gfx.tcl build/gfx
+openFPGALoader --scan-usb
+openFPGALoader -b tangnano20k --ftdi-serial NUMERO \
+    -f --verify build/gfx/impl/pnr/gfx_720.fs
+```
+
+`--scan-usb` donne le numéro de série de chaque carte branchée. Sans `-f`, le circuit est chargé seulement jusqu'à la coupure du courant. Pour la version 640 × 480 : `gfx/build_gfx480.tcl`. Le projet s'ouvre aussi dans l'IDE Gowin.
+
+## Les programmes de test
+
+|= 30 44 26
+| Programme (`exemples/`) | Ce qu'il vérifie | Si échec |
+| `gfx_link_test.asm` | le bus et les registres | câblage, masses |
+| `gfx_sdram.asm` | la SDRAM et la fenêtre 0xE000 | LED 3, `GFX_SDCAL` |
+| `gfx_texte.asm` | le miroir du texte | `gfx_link_test` |
+| `gfx_img.asm` | les images et le double tampon | `gfx_sdram` |
+| `gfx_2d.asm` | le moteur 2D | `gfx_img` |
+| `gfx_cube.asm` | la 3D et la profondeur | `gfx_2d` |
+| `gfx_tex.asm` | textures, tramage, transparence | `gfx_cube` |
+| `gfx_diag.asm` | dit si une anomalie est un reset, une lecture fausse ou un saut de compteur | |
+
+```sh
+python3 outils/im1send.py exemples/gfx_cube.asm --follow
+```
+
+Chaque programme finit par « RESULTAT : OK » ou dit ce qui ne va pas.
+
+## Refaire la simulation
+
+```sh
+python3 outils/run_tests_par.py gfx/run_gfx_tests.sh -j 8
+```
+
+## Refaire ce document
+
+```sh
+python3 rapports/pdf_src/gfx/images.py
+python3 rapports/pdf_src/gfx/construire.py
+```
+
+La première commande recalcule les images (elle demande `numpy` et `Pillow`), la seconde met en page et fabrique le PDF avec Chromium.

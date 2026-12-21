@@ -1,0 +1,32 @@
+# Glossaire
+
+|= 24 76
+| Mot | Sens |
+| Arbitre | circuit qui décide lequel des demandeurs passe en premier |
+| Balayage | lecture de l'image, point par point, au rythme de l'écran |
+| Blanking | temps mort entre deux lignes ou deux images |
+| BSRAM | bloc de mémoire rapide intégré au FPGA (18 Kbit) |
+| Cache | petite mémoire qui garde un résultat déjà calculé |
+| Code de Gray | façon de compter où un seul bit change à chaque pas |
+| Double tampon | une image affichée, une autre en préparation |
+| F16 | format d'image de la carte : un mot RGB565 par point |
+| FIFO | file d'attente : premier entré, premier sorti |
+| Gouraud | ombrage qui mélange les couleurs des trois sommets |
+| Interpolation | calcul des valeurs intermédiaires entre deux points connus |
+| Lutin (*sprite*) | petite image posée sur un décor, avec une couleur transparente |
+| Métastabilité | hésitation d'une bascule qui lit un signal en train de changer |
+| Mpx/s | million de points par seconde |
+| Mutant | copie du circuit avec une faute mise exprès, pour juger les tests |
+| PLL | circuit qui fabrique une fréquence à partir d'une autre |
+| Projection | passage de l'espace (x, y, z) à l'écran (x, y) |
+| Q2.14, S12.4 | nombres à virgule fixe : 2 bits entiers et 14 décimaux ; 12 et 4 |
+| Rafale | suite de mots lus ou écrits d'affilée dans la SDRAM |
+| RGB565 | couleur sur 16 bits : 5 de rouge, 6 de vert, 5 de bleu |
+| SDRAM | grande mémoire à ouvrir ligne par ligne, et à rafraîchir |
+| Setup | calculs faits une seule fois par triangle, avant les points |
+| Texel | une case d'une texture |
+| TMDS | codage de 8 bits en 10 bits, utilisé par le DVI et le HDMI |
+| Tramage | motif de points qui donne l'illusion d'une couleur intermédiaire |
+| Travée | suite de points voisins d'une même ligne |
+| VBL | *vertical blank*, le blanking vertical |
+| Z (tampon) | profondeur de ce qui est dessiné en chaque point |

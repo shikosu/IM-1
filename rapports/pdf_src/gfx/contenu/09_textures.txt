@@ -1,0 +1,50 @@
+# Textures, tramage et transparence {#ch:tex}
+
+Le moteur de triangles une fois fini, il restait de la place dans le FPGA. Cinq ajouts possibles ont été classés, chacun avec un coût estimé et un seuil : on ne l'ajoute que si la puce garde assez de marge. Trois ont été gardés.
+
+|= 40 17 43
+| Ajout | Décision | Raison |
+| Tramage | gardé | coût trop faible pour être mesuré |
+| Textures jusqu'à 64 × 64 | gardé | 1 440 cellules et 4 blocs mémoire |
+| Transparence à 50 % | gardé | 2 blocs mémoire |
+| Correction de perspective | écarté | logique déjà à 62,7 %, seuil à 61 % |
+| Profondeur par tuiles | écarté | logique déjà à 62,7 %, seuil à 56 % |
+
+## Le tramage de Bayer
+
+En RGB565, le rouge et le bleu n'ont que 32 niveaux. Un dégradé lent montre alors des bandes. Le tramage les casse en ajoutant, avant l'arrondi, un petit nombre qui dépend de la position du point.
+
+{{fig f_bayer fig:bayer|La matrice de Bayer 4 × 4 et son effet sur un rouge à mi-chemin entre deux niveaux. Un point sur deux monte d'un cran : de loin, l'œil fait la moyenne.}}
+
+{{duo tramage_sans tramage_avec fig:tramage|Sans tramage : des bandes.|Avec tramage : un damier fin.|Le même dégradé, agrandi quatre fois. Le contraste a été renforcé ici pour que la différence se voie à l'impression.}}
+
+La matrice est un simple tableau de 16 constantes, choisie par les deux bits de poids faible de x et de y :
+
+{{code gfx/tri_gfx.v 350 359 v|La matrice de Bayer dans le circuit.}}
+
+## Les textures
+
+Une texture est une petite image que l'on colle sur un triangle. Chaque sommet reçoit deux coordonnées de plus, **u** et **v**, qui disent quel endroit de la texture il touche. La carte les interpole comme la profondeur, puis lit la case correspondante.
+
+- `LOAD_TEX` copie la texture de la SDRAM vers une mémoire interne de 4 096 cases. Une texture 64 × 64 prend environ 31 µs.
+- `TRI_TEX` dessine un triangle texturé. La couleur du sommet **multiplie** celle de la texture : du blanc la laisse intacte, du gris l'assombrit. C'est ainsi que l'on ombre une face.
+
+Grâce à la mémoire interne, lire une case ne prend qu'un cycle : par point, un triangle texturé ne coûte pas plus cher qu'un triangle simple.
+
+{{img tex_sol 400 fig:affine|Un sol en damier fait de deux triangles texturés, dessiné par le modèle. La cassure le long de la diagonale est la déformation affine : elle est normale ici.}}
+
+::: orange La déformation affine
+Interpoler u et v en ligne droite n'est exact que si la face regarde l'écran. Sur une face inclinée, la texture se plie le long de la diagonale. Corriger ce défaut demanderait une division par point. La PlayStation de 1994 avait la même limite ; la parade est la même : couper les grandes faces en triangles plus petits.
+:::
+
+## La transparence à 50 %
+
+Le point affiché est la moyenne de la couleur calculée et de celle qui est déjà là. Faire la moyenne de deux couleurs RGB565 d'un seul coup demande une précaution : sans elle, la retenue du bleu déborderait dans le vert.
+
+{{code gfx/tri_gfx.v 473 477 v|La moyenne de deux couleurs, sans multiplication.}}
+
+Le masque efface le bit de poids faible de chaque composante avant l'addition. Exemple : la moyenne du rouge pur 0xF800 et du vert pur 0x07E0 donne 0x7BE0, un jaune sombre.
+
+La transparence oblige à **lire** l'image avant d'y écrire. Elle coûte donc une rafale de plus par travée : de 27 à 41 % de temps en plus pour un triangle, environ 50 % pour une copie (mesures en simulation).
+
+{{img demo_tex 430 fig:demotex|La démo gfx_tex.asm : un cube texturé, ombré et tramé, vu à travers un carré jaune transparent. Image calculée par l'émulateur ; la même scène tourne à 60 images par seconde sur la vraie carte.}}

@@ -1,0 +1,86 @@
+# Validation, pannes et suite {#ch:valid}
+
+## La méthode : trois versions qui doivent dire la même chose
+
+{{fig f_niveaux fig:niveaux|Chaque règle est écrite une fois, programmée deux fois, puis contrôlée sur la vraie carte.}}
+
+Le modèle Python décrit l'image exacte, au bit près, que chaque commande doit produire. Le circuit est simulé avec les mêmes commandes, tirées au hasard par centaines, et sa mémoire est comparée au modèle : un seul point de différence fait échouer le test.
+
+Comment savoir si les tests eux-mêmes sont bons ? En abîmant le circuit exprès. Un **mutant** est une copie du circuit avec une petite faute : un `>` devenu `≥`, un bit oublié, un retard d'un cycle. Si tous les tests passent encore, c'est qu'il manque un test.
+
+|= 42 58
+| Contrôle | Résultat |
+| Suite complète (les trois cartes) | 175 tests sur 175 |
+| Mutants de la carte graphique | 258 détectés sur 258, plus 4 ajoutés après les pannes |
+| Synthèse, 720p et 480p | aucune violation de temps |
+
+## Les essais sur les vraies cartes
+
+|= 24 76
+| Programme | Résultat relevé le 21 décembre 2026 |
+| (aucun) | la mire s'affiche en 720p ; LEDs conformes |
+| `gfx_link_test` | OK, 0 erreur |
+| `gfx_diag` | OK : aucune remise à zéro, aucune lecture fausse |
+| `gfx_sdram` | OK ; réglages de lecture 1 et 4 bons |
+| `gfx_texte` | OK ; les deux écrans avancent ensemble |
+| `gfx_img` | OK, 0 mot faux ; 240 échanges en 240 images |
+| `gfx_2d` | OK, 0 point faux sur 93 |
+| `gfx_cube`, `gfx_tex` | OK, 0 point faux sur 96 pour chacun, 60 images par seconde |
+| photo de la microSD | bien affichée |
+
+## Quatre pannes que la simulation n'avait pas vues {#sec:pannes}
+
+Tout passait en simulation. Les vraies cartes ont pourtant montré quatre défauts. Chacun a donné un nouveau test, pour qu'il ne revienne pas.
+
+### Les remises à zéro fantômes
+
+**Symptôme.** Les compteurs de la carte retombaient à 0 en plein trafic : 6 512 fois pendant un seul essai. Les fautes suivaient toujours une lecture finissant par 0xFF.
+
+**Cause la plus probable.** Quand huit fils montent ensemble, le fil voisin `RST_N` reçoit un parasite. Le reset étant asynchrone, quelques nanosecondes suffisaient. Le parasite n'a pas été vu à l'oscilloscope [À VÉRIFIER] ; ce qui est prouvé, c'est que filtrer `RST_N` supprime la panne.
+
+**Pourquoi la simulation ne l'a pas vu.** Les bancs retardaient les fils, mais n'y mettaient aucun parasite. Ils en injectent maintenant 40, de 1 à 150 ns.
+
+### La fenêtre qui ne menait nulle part
+
+**Symptôme.** Tout ce qui était lu par 0xE000 valait 0, et l'écriture semblait trois fois plus rapide que ce que le bus permet.
+
+**Cause.** Un paramètre, `GFX_WIN`, était resté à 0 dans le sommet de la carte CPU. Les accès n'en sortaient pas.
+
+**Pourquoi la simulation ne l'a pas vu.** Chaque banc testait le pont directement, avec le bon réglage. Aucun ne passait par le sommet complet.
+
+### Le moteur « qui ne finit pas »
+
+**Symptôme.** `gfx_2d` annonçait un échec alors que toute l'image était juste.
+
+**Cause.** Une faute du programme, pas du circuit : la comparaison de temps avec `BLT` décrite au chapitre [[ch:prog]]. Elle n'apparaissait que si l'attente tombait au passage de 0x8000, toutes les 65,5 secondes : 4,6 % de chances.
+
+### Le compteur qui en compte un de trop
+
+**Symptôme.** Au second lancement de `gfx_2d` sans reset, `GFX_PIX` donnait 0x03E4 au lieu de 0x03E3.
+
+**Cause.** Le reste de la division par 256 est gardé d'un programme à l'autre. Tous les tests partaient d'une carte neuve ; ils enchaînent maintenant 12 démos sur la même carte.
+
+::: bleu La leçon commune
+Une simulation ne vérifie que ce qu'on a pensé à y mettre. Les quatre pannes viennent du même endroit : une hypothèse jamais écrite (des fils propres, un réglage fait, une heure de départ, une carte neuve).
+:::
+
+## Ce qui reste à vérifier
+
+|= 60 40
+| Point | Comment le lever |
+| Version 480p, `CPU_VIDEO = 0`, `play.imx`, `gif.imx`, `vi`, `arcenciel` | les lancer sur les cartes |
+| Aspect des animations (déchirure, scintillement) | regarder l'écran pendant une démo |
+| Parasite sur `RST_N` | oscilloscope pendant `gfx_diag` |
+| Même reset, sans filtre, sur la carte E/S | ajouter le filtre si elle se réinitialise seule |
+| Écart de 7 à 14 % sur les débits | mesurer avec l'affichage coupé |
+| Réglage de lecture de la SDRAM à chaud | relancer `gfx_sdram` après une longue marche |
+| Carte CPU : 4 violations de 0,122 ns à la fin du reset HDMI | elles existaient avant la carte graphique et n'ont pas d'effet visible ; à regarder si l'image est fausse à l'allumage |
+
+## Limites connues
+
+- Pas de découpage contre le plan proche : un triangle qui passe derrière l'œil disparaît en entier.
+- Pas de correction de perspective sur les textures.
+- Une seule texture à la fois, de 64 × 64 au plus.
+- Transparence à 50 % seulement.
+- Les triangles texturés partent de coordonnées d'écran : la géométrie de la carte (`VERTEX`, `TRI`) ne transporte pas u et v.
+- Pas de 1080p : c'est la puce qui l'interdit (§[[sec:1080]]).

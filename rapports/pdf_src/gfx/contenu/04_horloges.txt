@@ -1,0 +1,56 @@
+# Horloges et resets {#ch:clk}
+
+## Quatre horloges
+
+{{fig f_horloges fig:horloges|Les horloges de la carte en 720p. Le rouge ne sert qu'aux quatre sérialiseurs HDMI. L'horloge verte arrive par un fil, depuis une autre carte.}}
+
+|= 17 16 33 34
+| Horloge | Fréquence | Calcul | Utilisation |
+| `bus_clk` | 25,2 MHz | reçue sur la broche 77 | esclave du bus |
+| `clk_core` | 74,25 MHz | 27 × 11 / 4 (VCO 594 MHz) | moteur, registres, SDRAM |
+| `clk_ser` | 371,25 MHz | 27 × 55 / 4 (VCO 742,5 MHz) | sérialiseurs HDMI |
+| `clk_pix` | 74,25 MHz | 371,25 / 5 | balayage, texte, TMDS |
+
+Dans une PLL, le VCO est l'oscillateur interne. Il doit rester entre 500 et 1 250 MHz sur cette puce (DS226, p. 50, tableau 4-18) : c'est ce qui limite le choix des multiplications et des divisions.
+
+**Pourquoi deux PLL, si `clk_core` et `clk_pix` valent toutes deux 74,25 MHz ?** Parce qu'elles n'ont pas le même droit de changer. La fréquence de la vidéo est fixée par la norme HDMI. Celle du moteur dépend de ce que le circuit arrive à suivre : si un jour il devient trop lent, on descend `clk_core` à 54 MHz sans toucher à l'image.
+
+## Passer d'une horloge à l'autre {#sec:cdc}
+
+Deux horloges qui viennent de sources différentes glissent sans arrêt l'une par rapport à l'autre. Si une bascule prend un signal exactement pendant qu'il change, sa sortie peut hésiter : c'est la **métastabilité**. Pour un seul fil, on met deux bascules à la suite, et la seconde a le temps de voir une valeur stable.
+
+Pour un nombre de plusieurs bits, cela ne suffit pas. En passant de 7 (0111) à 8 (1000), quatre bits changent « en même temps », mais pas exactement : l'autre domaine pourrait lire 1111 ou 0000. La solution est le **code de Gray**, où un seul bit change à chaque pas.
+
+{{fig f_gray fig:gray|Compter de 0 à 8. En orange : les bits qui viennent de changer. En code de Gray, il n'y en a jamais qu'un : l'autre horloge lit l'ancienne valeur ou la nouvelle, jamais un mélange.}}
+
+La FIFO qui relie le bus au moteur est construite sur cette idée. Les données restent dans une petite mémoire ; seuls les **pointeurs**, en code de Gray, traversent la frontière.
+
+{{code gfx/gfx_ref.v 319 332 v|Côté écriture de la FIFO asynchrone : passage en code de Gray, puis deux bascules pour le pointeur venu de l'autre côté.}}
+
+La ligne `(wbin_n >> 1) ^ wbin_n` est toute la conversion : chaque bit du code de Gray est le « ou exclusif » de deux bits voisins du binaire.
+
+|= 40 60
+| Passage | Moyen |
+| bus vers moteur | FIFO asynchrone de 16 cases |
+| moteur vers bus (réponse d'une lecture) | registre de 16 bits et poignée de main |
+| moteur vers écran (points d'une ligne) | BSRAM à deux horloges : un port par domaine |
+| moteur vers écran (réglages d'affichage) | copie complète pendant le retour du balayage |
+
+## Deux resets, pas un {#sec:reset}
+
+|= 16 42 42
+| Reset | Actif quand | Remet à zéro |
+| **local** | une PLL n'est pas verrouillée, ou bouton S1 de la carte graphique | balayage, HDMI, contrôleur SDRAM, auto-test |
+| **du bus** | le fil `RST_N` est à 0, ou reset local | liaison, registres, file de commandes, moteur |
+
+Cette séparation a deux effets visibles. Sans carte CPU, la carte graphique affiche quand même quelque chose : sa **mire**, huit bandes de couleur. Et appuyer sur le reset de l'ordinateur n'efface pas les images : la SDRAM continue d'être rafraîchie.
+
+## Le filtre du reset {#sec:filtre}
+
+Ce petit circuit n'était pas dans le plan. Il est né d'une panne vue sur les vraies cartes (§[[sec:pannes]]) : en plein trafic, la carte se remettait à zéro des milliers de fois.
+
+{{fig f_filtre fig:filtre|Quand la carte répond un octet 0xFF, ses huit fils de données montent presque ensemble. Un parasite très court semble alors apparaître sur RST_N, voisin de AD[0]. Sans filtre, il suffit à remettre la carte à zéro. Avec le filtre, seul un vrai reset passe. Les durées ne sont pas à l'échelle.}}
+
+{{code gfx/gfx_ref.v 125 135 v|Le filtre : RST_N doit rester à 0 pendant 16 cycles de suite pour compter.}}
+
+Une seule valeur à 1 suffit à relâcher le reset et à remettre le compteur à zéro. Seize cycles à 74,25 MHz font 215 ns : bien plus qu'un parasite, bien moins qu'un appui sur un bouton.

@@ -1,0 +1,104 @@
+# La mémoire de la carte {#ch:mem}
+
+## Deux sortes de mémoire
+
+|= 20 40 40
+| | BSRAM | SDRAM |
+| Où | des blocs dans la logique du FPGA | une puce séparée, dans le même boîtier |
+| Taille | 46 blocs, 103 Ko en tout | 8 Mo |
+| Accès | n'importe quelle case, un cycle plus tard | il faut d'abord ouvrir une ligne |
+| Usage ici | files, police, tampons de ligne, texture | images, profondeurs |
+
+La carte graphique utilise 22 blocs de BSRAM :
+
+|= 58 20 22
+| Usage | Taille | Blocs |
+| VRAM miroir | 3 072 × 16 bits | 3 |
+| Couleurs par case | 384 × 16 | 1 |
+| Police 8 × 16 | 4 096 × 8 | 2 |
+| Tampons de ligne de l'image | 2 × 1 280 points | 3 |
+| Tampon de ligne de l'image 4 bits | 128 × 16 | 1 |
+| FIFO de commandes | 1 024 × 16 | 1 |
+| Tampons de copie (`BLIT` : source, destination) | 2 × 512 mots | 2 |
+| Cache de sommets | 256 sommets | 1 |
+| Tampons de travée des triangles | 4 × 128 × 32 | 4 |
+| Texture | 4 096 × 16 | 4 |
+| **Total** | | **22 sur 46** |
+
+## La carte de la SDRAM
+
+{{fig f_memoire fig:memoire|Placement recommandé des images. Seule l'image 4 bits héritée a une place fixe ; le reste est choisi par le programme.}}
+
+Toutes les adresses de la carte graphique sont des numéros de **mots de 16 bits**, sur 22 bits. Le point (x, y) d'une image est donc à l'adresse
+
+$$ base + y × largeur + x
+
+## Les formats
+
+- **F16**, la couleur : un mot par point, en RGB565 (5 bits de rouge, 6 de vert, 5 de bleu).
+- **Z16**, la profondeur : un mot par point. 0 veut dire « infiniment loin », 65 535 « tout près ».
+- **L4**, l'ancien format : 4 points de 16 couleurs par mot, gardé pour les anciens films et GIF.
+
+En F16, le vert a un bit de plus parce que l'œil y est plus sensible. Pour l'écran, chaque composante repasse sur 8 bits en recopiant ses bits de poids fort : le rouge 11111 devient 11111111 (255, et non 248). Le blanc reste donc vraiment blanc.
+
+## Une SDRAM se lit par rafales
+
+Dans une SDRAM, les données sont rangées en lignes. Pour lire une case, il faut ouvrir sa ligne (`ACTIVE`), demander la colonne (`READ`), attendre, puis refermer (`PRECHARGE`). Ces étapes prennent du temps, que l'on lise 1 mot ou 256.
+
+::: vert Analogie : la bibliothèque
+Aller chercher un seul livre au sous-sol coûte un aller-retour complet. En rapporter un chariot entier coûte le même aller-retour. On regroupe donc ses demandes.
+:::
+
+{{fig f_rafale fig:rafale|Une lecture de 8 mots de 32 bits à 74,25 MHz, en cycles. La rafale occupe la mémoire n + 5 = 13 cycles : 8 utiles et 5 perdus.}}
+
+|= 34 33 33
+| Longueur de la rafale | Durée | Rendement |
+| 1 mot | 6 cycles | 17 % |
+| 8 mots | 13 cycles | 62 % |
+| 64 mots | 69 cycles | 93 % |
+| 256 mots (une ligne entière) | 261 cycles | 98 % |
+
+L'ancien contrôleur de la carte CPU lisait les mots un par un ; il ne pouvait pas nourrir un écran en 720p. Celui de la carte graphique a été réécrit autour des rafales.
+
+Les délais de la puce sont donnés en nanosecondes, le circuit compte en cycles. La conversion est faite par le compilateur Verilog, à partir de la fréquence choisie :
+
+{{code gfx/sdram_gfx.v 138 145 v|Les délais en cycles, arrondis au cycle supérieur. En commentaire : la valeur à 74,25 MHz, puis à 54 MHz.}}
+
+La formule `(t + T - 1) / T` est l'astuce habituelle pour arrondir une division entière vers le haut. Valeurs de départ : t~RCD~ = t~RP~ = 21 ns, t~RC~ = 70 ns, t~RAS~ = 49 ns (fiche EtronTech EM638325, Rev 1.4, p. 18, grade -7). Gowin ne nomme pas la puce enfermée dans le boîtier : ce modèle est une hypothèse prudente [À VÉRIFIER].
+
+## Quatre clients, un arbitre {#sec:arbitre}
+
+Quatre circuits veulent la SDRAM en même temps. L'arbitre les sert par ordre d'urgence :
+
+1. **le balayage** : si une ligne arrive en retard, l'écran montre un défaut. Il passe devant tout le monde ;
+2. **la fenêtre du CPU** : un mot à la fois, et le CPU attend ;
+3. **le moteur** : il peut patienter, l'image sera simplement finie un peu plus tard ;
+4. **l'auto-test**, au démarrage seulement.
+
+Le rafraîchissement passe entre deux rafales, toutes les 14 µs : une SDRAM oublie son contenu si l'on ne relit pas chaque ligne au moins toutes les 64 ms.
+
+::: bleu Pourquoi le moteur se limite à 64 mots
+Une rafale commencée ne s'interrompt pas. Si le moteur prenait 256 mots d'un coup, le CPU pourrait attendre très longtemps derrière lui. À 64 mots, le moteur perd 5 % de rendement, et l'attente du CPU reste bornée.
+:::
+
+## Le budget, et pourquoi la profondeur est à part {#sec:budget}
+
+À 74,25 MHz, la SDRAM offre 74,25 millions de cycles par seconde, donc 1,24 million par image. Qui les prend ?
+
+{{fig f_budget fig:budget|Partage du temps de la SDRAM, à 60 images par seconde, selon le rangement de la profondeur. Calcul fait à la conception, avec des rafales d'une ligne entière.}}
+
+La première idée était de ranger la couleur et la profondeur d'un point dans le même mot de 32 bits. C'est commode pour dessiner, mais l'affichage relit alors 60 fois par seconde des profondeurs dont il n'a que faire. Avec deux plans séparés, le balayage coûte deux fois moins, et l'effacement aussi si la scène couvre tout l'écran.
+
+## L'auto-test et le réglage de lecture {#sec:cal}
+
+À 74,25 MHz, un cycle dure 13,5 ns. La puce met environ 6 ns à sortir une donnée, et les fils ajoutent leur retard : à quel instant précis faut-il lire ? Le registre `GFX_SDCAL` propose 8 réglages : front montant ou descendant, avec 0 à 3 cycles de plus.
+
+Au démarrage, la carte écrit un motif dans toute la SDRAM, le relit et allume la LED 3 si tout est juste. Le programme `gfx_sdram.asm` essaie les 8 réglages. Sur la vraie carte :
+
+|= 30 35 35
+| Réglage | Instant de lecture | Résultat |
+| 1 | front montant, + 1 cycle | bon |
+| **4** (valeur gardée) | front descendant, + 0 | **bon** |
+| 0, 2, 3, 5, 6, 7 | trop tôt ou trop tard | erreurs |
+
+Les deux bons réglages sont voisins, à un demi-cycle d'écart. L'essai a été fait à température ambiante seulement.
