@@ -31,7 +31,9 @@ public enum Genre: String, Sendable {
     }
     var profils: [Profil] {
         switch self {
-        case .video, .asm: []
+        case .asm: []
+        case .video: [Profil(nom: "65 536 couleurs", options: ["mode": .texte("film")]),
+                      Profil(nom: "16 couleurs", options: ["mode": .texte("pixel")])]
         case .gif: [Profil(nom: "Zoom sur le dessin", options: ["cadrage": .texte("zoom")]),
                     Profil(nom: "Image entière", options: ["cadrage": .texte("entier")])]
         case .anim: [Profil(nom: "Image entière", options: ["cadrage": .texte("entier"), "fond": .texte("0,0,0")]),
@@ -346,6 +348,9 @@ public final class Modele {
     func changer(_ nom: String, _ v: Valeur) {
         guard let o = origine[nom], v != option(nom) else { return }
         changees[nom] = v == o ? nil : v
+        if nom == "mode", v == .texte("film"), let f = changees["fps"]?.nombre, !(24...30).contains(f) {
+            changees["fps"] = nil                           // cadence permise en 16 couleurs seulement
+        }
         if let g = analyse?.genre {                         // le début et la durée ne valent que pour ce fichier
             memoire[g] = changees.filter { !["debut", "duree"].contains($0.key) }
         }
@@ -415,6 +420,7 @@ public final class Modele {
         switch analyse.genre {
         case .video:
             let image = switch option("mode")?.texte {
+            case "film": "320 × 180, 65 536 couleurs, pour la carte graphique"
             case "case": "256 × 192, 16 couleurs, 2 par case de 8 × 8"
             case "nb": "256 × 192, 2 couleurs"
             default: "256 × 144, 16 couleurs" + (option("palette_auto")?.booleen == true ? " choisies d'après la vidéo" : " de base")

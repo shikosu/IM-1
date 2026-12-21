@@ -157,7 +157,7 @@ struct Fiche: View {
             }
             if !a.genre.profils.isEmpty {
                 GridRow {
-                    Text(a.genre == .image ? "Rendu" : "Cadrage").foregroundStyle(.secondary)
+                    Text(a.genre == .image ? "Rendu" : a.genre == .video ? "Couleurs" : "Cadrage").foregroundStyle(.secondary)
                     Picker("Rendu", selection: $modele.profil) {
                         ForEach(a.genre.profils) { Text($0.nom).tag(Optional($0)) }
                     }
@@ -437,7 +437,7 @@ struct VueApercu: View {
                 Rectangle().fill(.black)
                 if let image {
                     // Les pixels de l'IM-1 restent nets quand on les agrandit ; une image plus grande que le cadre est lissée.
-                    Image(nsImage: image).resizable().interpolation(rendu && image.size.width <= 256 ? .none : .high).scaledToFit()
+                    Image(nsImage: image).resizable().interpolation(rendu && image.size.width <= 320 ? .none : .high).scaledToFit()
                         .opacity(rendu && attente(a) != nil ? 0.35 : 1)
                 }
                 if rendu, case .lecture(let film) = modele.extrait { Lecteur(film: film) }

@@ -64,8 +64,22 @@ final class ConvertTests {
         await m.attendre()
         let r = try resultat()
         #expect(m.resume.hasSuffix("sans son"))
-        #expect(r.commande == "run play.imx etealame.imv" && contenu() == ["ETEALAME.IMV"])
-        #expect(try Data(contentsOf: r.fichier).prefix(4) == Data("IMV1".utf8))
+        #expect(r.commande == "run film.imx etealame.imv" && contenu() == ["ETEALAME.IMV"])
+        #expect(try Data(contentsOf: r.fichier).prefix(4) == Data("IMV2".utf8))
+        m.changer("fps", .nombre(30))
+        m.profil = Genre.video.profils.last                             // l'ancien format, sans carte graphique
+        m.nom = "SEIZE"
+        m.convertir()
+        await m.attendre()
+        let ancien = try resultat()
+        #expect(ancien.commande == "run play.imx seize.imv" && m.nombreChangees == 0)
+        #expect(try Data(contentsOf: ancien.fichier).prefix(4) == Data("IMV1".utf8))
+        m.changer("fps", .nombre(10))
+        m.profil = Genre.video.profils.first                            // 10 images par seconde : pas possible en 65 536 couleurs
+        #expect(m.option("fps") == .nombre(30) && m.resume.hasPrefix("320 × 180, 65 536 couleurs"))
+        m.changer("fps", .nombre(10))
+        await m.attendreApercu()
+        #expect(m.apercu.erreur?.contains("24 à 30") == true)
     }
 
     @Test func gifImageProgramme() async throws {
@@ -91,7 +105,7 @@ final class ConvertTests {
         await m.attendreApercu()
         let a = m.apercu
         #expect(a.erreur == nil && !a.enCours && a.attente == nil && a.info == "2 s")
-        #expect(a.original?.size == NSSize(width: 640, height: 360) && a.rendu?.size == NSSize(width: 256, height: 144))
+        #expect(a.original?.size == NSSize(width: 640, height: 360) && a.rendu?.size == NSSize(width: 320, height: 180))
         for k in 0...50 { m.temps = Double(k) / 10 }                    // curseur déplacé d'un coup
         await m.attendreApercu()
         #expect(m.apercu.info == "5 s")
@@ -119,6 +133,7 @@ final class ConvertTests {
     @Test func convertirPendantLeChoixDesCouleurs() async throws {
         m.ouvrir(try film(10))
         await m.attendre()
+        m.profil = Genre.video.profils.last
         m.convertir()                                                   // l'aperçu calcule encore la palette
         await m.attendre()
         await m.attendreApercu()
@@ -144,7 +159,7 @@ final class ConvertTests {
         let a = AVURLAsset(url: film)
         let video = try #require(try await a.loadTracks(withMediaType: .video).first)
         let duree = try await a.load(.duration).seconds, taille = try await video.load(.naturalSize)
-        #expect(abs(duree - 5) < 0.1 && taille == CGSize(width: 1024, height: 576))
+        #expect(abs(duree - 5) < 0.1 && taille == CGSize(width: 1280, height: 720))
         #expect(try await a.loadTracks(withMediaType: .audio).count == 1)
         // macOS sait vraiment le jouer : le lecteur avance
         let v = Lecteur.Vue(frame: NSRect(x: 0, y: 0, width: 256, height: 144))
@@ -213,6 +228,7 @@ final class ConvertTests {
                 for e in essais {
                     var opt = [o.nom: e]
                     if o.nom == "melange" || o.nom == "couleurs" || o.nom == "seuil" { opt["mode"] = .texte("nb") }
+                    if g == .video, ["fps", "palette_auto", "tramage_pixel", "stabilite_pixel", "double_tampon", "budget"].contains(o.nom) { opt["mode"] = .texte("pixel") }
                     do { _ = try await m.moteur.executer(Ordre(cmd: "apercu", fichier: f.path, vers: g == .anim ? "anim" : nil, options: opt, temps: 0)) }
                     catch { Issue.record("\(g) \(o.nom) = \(e) : \(error.localizedDescription)") }
                 }
@@ -225,8 +241,11 @@ final class ConvertTests {
         await m.attendre()
         await m.attendreApercu()
         let normal = m.apercu.rendu?.tiffRepresentation
-        #expect(m.nombreChangees == 0 && m.resume == "256 × 144, 16 couleurs choisies d'après la vidéo, avec le son")
+        #expect(m.nombreChangees == 0 && m.resume == "320 × 180, 65 536 couleurs, pour la carte graphique, avec le son")
         func noms() -> Set<String> { Set(m.groupesVisibles.flatMap { $0.options.map(\.nom) }) }
+        #expect(noms().isSuperset(of: ["fps", "saturation"]) && !noms().contains("budget"))
+        m.changer("mode", .texte("pixel"))
+        #expect(m.nombreChangees == 0 && m.resume == "256 × 144, 16 couleurs choisies d'après la vidéo, avec le son")
         #expect(noms().contains("budget") && !noms().contains("seuil") && !noms().contains("simplicite"))
         m.changer("budget", .nombre(3000))
         m.changer("mode", .texte("nb"))
@@ -252,7 +271,7 @@ final class ConvertTests {
         #expect(m.etat == .pret)                                        // le résultat ne correspond plus
         m.retablir()
         await m.attendreApercu()
-        #expect(m.nombreChangees == 0 && m.apercu.rendu?.size == NSSize(width: 256, height: 144))
+        #expect(m.nombreChangees == 0 && m.apercu.rendu?.size == NSSize(width: 320, height: 180))
         m.temps = 2
         await m.attendreApercu()
         #expect(normal != nil && m.apercu.rendu?.tiffRepresentation == normal)              // retour exact au rendu d'origine

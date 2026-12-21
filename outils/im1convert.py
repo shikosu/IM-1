@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """im1convert.py : le moteur de l'appli « IM-1 Convert ». Il reste ouvert et exécute les ordres de l'appli avec les
-convertisseurs du projet (mkimv, mkgif, mkgfximg, mkimx), sans refaire leur travail.
+convertisseurs du projet (mkimv, mkfilm, mkgif, mkgfximg, mkimx), sans refaire leur travail.
 
 Dialogue : une ligne = un objet JSON, dans les deux sens (ordres sur l'entrée standard, réponses sur la sortie standard,
 messages de mise au point sur la sortie d'erreur). Fermer l'entrée standard arrête le moteur et ce qu'il est en train de faire.
@@ -48,7 +48,7 @@ os.environ['PATH'] = os.pathsep.join([os.environ.get('PATH', ''), '/opt/homebrew
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
-import im1send, mkgfximg, mkgif, mkimv, mkimx
+import im1send, mkfilm, mkgfximg, mkgif, mkimv, mkimx
 from im1asm import AsmError
 
 COTE_MAX = 960                      # l'image d'origine est réduite à cette taille pour l'aperçu
@@ -60,7 +60,7 @@ GENRES = {                          # genre -> (extension, nom par défaut, comm
     'asm': ('IMX', 'PROG', 'run {}'),
 }
 OPTIONS = {                         # valeurs par défaut = le profil normal de l'appli
-    'video': dict(mode='pixel', fps=30, debut=0.0, duree=0.0, contraste=1.0, gamma=1.0, saturation=1.0,        # duree 0 = jusqu'à la fin
+    'video': dict(mode='film', fps=30, debut=0.0, duree=0.0, contraste=1.0, gamma=1.0, saturation=1.0,        # duree 0 = jusqu'à la fin
                   palette_auto=True, double_tampon=True, budget=0, tramage_pixel=0.0, stabilite_pixel=0.0,      # mode pixel (budget 0 = automatique)
                   simplicite=0.3, stabilite=1.0, trame_case='seuil',                                           # mode case
                   trame='bayer', seuil=128, melange='', couleurs='0:F',                                        # mode nb
@@ -71,7 +71,7 @@ OPTIONS = {                         # valeurs par défaut = le profil normal de 
     'asm': {},
 }
 CHOIX = {
-    ('video', 'mode'): ('pixel', 'case', 'nb'), ('video', 'trame'): ('seuil', 'bayer', 'ed'),
+    ('video', 'mode'): ('film', 'pixel', 'case', 'nb'), ('video', 'trame'): ('seuil', 'bayer', 'ed'),
     ('video', 'trame_case'): ('seuil', 'bayer'),
     ('gif', 'cadrage'): ('zoom', 'entier'), ('gif', 'reduction'): ('boite', 'lanczos', 'bilineaire'),
     ('anim', 'cadrage'): ('zoom', 'entier'), ('anim', 'reduction'): ('boite', 'lanczos', 'bilineaire'),
@@ -157,6 +157,8 @@ def lire_options(genre, donnees):
         opt[nom] = v
     if genre == 'image' and opt['largeur'] % 2:
         raise Erreur('demande', 'option largeur : un nombre pair est attendu')
+    if genre == 'video' and opt['mode'] == 'film' and not mkfilm.FPS_MIN <= opt['fps'] <= mkfilm.FPS_MAX:
+        raise Erreur('demande', f'en 65 536 couleurs, il faut {mkfilm.FPS_MIN} à {mkfilm.FPS_MAX} images par seconde')
     return opt
 
 
@@ -324,6 +326,9 @@ def rendu_video(f, o, t, pal12):
     ils sont laissés de côté ici, l'image fixe montre la meilleure image que ces réglages permettent."""
     d = 2 / o['fps']
     cge = o['contraste'], o['gamma']
+    if o['mode'] == 'film':
+        rgb = premiere(mkfilm.images_video(f, t, d, o['fps'], *cge, o['saturation']))
+        return None if rgb is None else mkfilm.rvb(mkfilm.mots565(mkfilm.q565(rgb)))
     if o['mode'] == 'pixel':
         rgb = premiere(mkimv.video_frames_rgb4(f, o['fps'], t, d, *cge, o['saturation']))
         if rgb is None:
@@ -440,7 +445,30 @@ def cmd_apercu(tache, d, f, genre):
 
 
 # ------------------------------------------------------------------------------------------------ conversion
+def construire_film(tache, f, o, dst, etape, verifier):
+    """320 × 180, 65 536 couleurs, pour la carte graphique."""
+    debut, duree, total = o['debut'] or None, o['duree'] or None, analyse(f)['duree']
+    if total is not None:
+        total = max(0.0, total - o['debut'])
+    total = min(total, o['duree']) if total is not None and o['duree'] else total or o['duree']
+    total = max(1, round(total * o['fps'])) if total else None
+    pcm = son_video(f, o)
+    tache.verifier()
+    st = mkfilm.ecrire(dst, mkfilm.images_video(f, debut, duree, o['fps'], o['contraste'], o['gamma'], o['saturation']), pcm, o['fps'],
+                       progres=lambda n: tache.progres(etape, n, max(n, total) if total else None), verifier=verifier)
+    return len(st), bool(pcm)
+
+
+def son_video(f, o):
+    if not o['son']:
+        return b''
+    return mkimv.audio_samples(f, o['debut'] or None, o['duree'] or None, o['dither'] or o['clair'], o['gain'],
+                               o['passe_haut'] or (200 if o['clair'] else 0), o['clair'])
+
+
 def construire_video(tache, f, o, pal12, dst, etape, verifier):
+    if o['mode'] == 'film':
+        return construire_film(tache, f, o, dst, etape, verifier)
     return mkimv.build(
         f, dst, quiet=True, verifier=verifier, progres=lambda fait, total: tache.progres(etape, fait, total),
         fps=o['fps'], debut=o['debut'] or None, duree=o['duree'] or None,
@@ -491,8 +519,24 @@ def ecrire_film(images, fps, son, largeur, hauteur, sortie):
             os.remove(audio)
 
 
+def est_film(imv):
+    """Vrai pour un .IMV en 65 536 couleurs : il ne se lit pas avec le même lecteur."""
+    with open(imv, 'rb') as fh:
+        return fh.read(4) == b'IMV2'
+
+
+def lire_imv(imv):
+    """-> en-tête, puis (image, mots de son, attributs ou None) de chaque image, quel que soit le format."""
+    if not est_film(imv):
+        return mkimv.read_imv(imv, with_attr=True)
+    it = mkfilm.lire(imv)
+    return next(it), ((e, a, None) for e, a in it)
+
+
 def rendre_imv(hdr, ecran, attr):
     """Une image décodée d'un .IMV -> RVB, selon le mode écrit dans l'en-tête."""
+    if hdr[1] == mkfilm.MAGIC[1]:
+        return mkfilm.rvb(ecran)
     if hdr[9] & 4:
         return mkimv.render_rgb4(ecran, mkimv.header_palette(hdr))
     return mkimv.render_rgb(ecran, attr or [hdr[10] << 8 | hdr[10]] * mkimv.ATTRW)
@@ -533,7 +577,7 @@ def cmd_extrait(tache, d, f, genre):
     pal12 = palette_video(f, o, tache)
     imv = os.path.join(dossier_tmp, 'extrait.imv')
     construire_video(tache, f, oe, pal12, imv, 'extrait', verifier=False)
-    hdr, it = mkimv.read_imv(imv, with_attr=True)
+    hdr, it = lire_imv(imv)
     son = bytearray()
 
     def images():
@@ -589,7 +633,8 @@ def cmd_convertir(tache, d, f, genre):
     finally:
         if os.path.exists(part):
             os.remove(part)
-    return dict(sortie=sortie, octets=os.path.getsize(sortie), commande=GENRES[genre][2].format(nom.lower()), **res)
+    commande = 'run film.imx {}' if genre == 'video' and o['mode'] == 'film' else GENRES[genre][2]
+    return dict(sortie=sortie, octets=os.path.getsize(sortie), commande=commande.format(nom.lower()), **res)
 
 
 def cmd_analyser(tache, d, f, genre):
@@ -648,6 +693,8 @@ def cmd_copier(tache, d, f):
         raise Erreur('fichier', "la carte SD n'est plus là")
     nom, ext = os.path.basename(f), os.path.splitext(f)[1].lower()
     dst, lecteur, etat = os.path.join(dossier, nom), LECTEURS.get(ext), None
+    if ext == '.imv' and est_film(f):
+        lecteur = 'FILM.IMX'
     if os.path.exists(dst) and d.get('ecraser') is not True:
         raise Erreur('existe', f'{nom} existe déjà sur la carte')
     besoin = os.path.getsize(f)

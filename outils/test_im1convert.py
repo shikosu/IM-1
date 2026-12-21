@@ -12,6 +12,7 @@ ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ICI)
 import numpy as np
 from PIL import Image
+import mkfilm
 import im1send, mkgfximg, mkgif, mkimv, mkimx
 from test_im1send import FakeMonitor
 
@@ -151,7 +152,32 @@ with tempfile.TemporaryDirectory() as tmp:
         ok(r['type'] == 'erreur' and r['code'] == 'fichier' and mot in r['message'], f'analyse : {n} refusé')
 
     # --- conversion : mêmes octets que les outils
-    i = a.envoyer('convertir', fichier=film, sortie=S('A.IMV'))
+    i = a.envoyer('convertir', fichier=film, sortie=S('N.IMV'))         # par défaut : 320 x 180 en 65 536 couleurs
+    r = a.finale(i)
+    mkfilm.ecrire(S('REF.IMV'), mkfilm.images_video(film), mkimv.audio_samples(film, None, None))
+    ok(r['type'] == 'fini' and octets(S('N.IMV')) == octets(S('REF.IMV')) and r['images'] == 120 and r['son'], '65 536 couleurs = mkfilm.py', r)
+    ok(r['commande'] == 'run film.imx n.imv', '65 536 couleurs : le bon lecteur', r['commande'])
+    p = a.de(i, 'progres')
+    ok({x['etape'] for x in p} == {'conversion'} and (p[-1]['fait'], p[-1]['total']) == (120, 120), '65 536 couleurs : progression')
+    r = a.faire('convertir', fichier=film, sortie=S('N.IMV'), ecraser=True, options=dict(fps=24, debut=1.3, duree=2, contraste=1.3, gamma=0.8, saturation=1.2, clair=True, gain=-3))
+    mkfilm.ecrire(S('REF.IMV'), mkfilm.images_video(film, 1.3, 2, 24, 1.3, 0.8, 1.2), mkimv.audio_samples(film, 1.3, 2, True, -3.0, 200, True), 24)
+    ok(octets(S('N.IMV')) == octets(S('REF.IMV')) and r['images'] == 48, '65 536 couleurs avec réglages = mkfilm.py', r)
+    r = a.faire('convertir', fichier=film, sortie=S('N.IMV'), ecraser=True, options=dict(son=False))
+    ok(not r['son'] and next(mkfilm.lire(S('N.IMV')))[9] == 0, '65 536 couleurs sans le son')
+    os.remove(S('N.IMV'))
+    ok(a.faire('apercu', fichier=film, options=dict(fps=15)).get('code') == 'demande' and a.faire('apercu', fichier=film, options=dict(fps=15, mode='nb'))['type'] == 'fini',
+       '65 536 couleurs : 24 à 30 images par seconde seulement')
+    def fifo_son(fps):
+        """Remplissage extrême de la FIFO de son (mots) : la tranche k + 2 arrive juste après l'affichage de l'image k (film.asm)."""
+        noir = np.zeros((mkfilm.HP, mkfilm.W, 3), np.float32)
+        st = [s['son'] for s in mkfilm.ecrire(S('SON.IMV'), (noir for _ in range(3 * fps)), bytes(3 * 15750), fps)]
+        reste = [sum(st[:k + 2]) - 60 * k // fps / 60 * 15750 / 2 for k in range(len(st) - 2)]
+        return max(r + n for r, n in zip(reste, st[2:])), min(reste)
+    ok(all(h <= 1024 and b > 100 for h, b in map(fifo_son, range(24, 31))), '65 536 couleurs : la FIFO de son ne déborde ni ne se vide, de 24 à 30 images/s')
+    garde, mkfilm.RETRAIT = mkfilm.RETRAIT, 0
+    ok(fifo_son(24)[0] > 1024 and fifo_son(25)[0] > 1024, '… et ce test voit bien le débordement sans la correction')
+    mkfilm.RETRAIT = garde
+    i = a.envoyer('convertir', fichier=film, sortie=S('A.IMV'), options=dict(mode='pixel'))
     r = a.finale(i)
     mkimv.build(film, S('REF.IMV'), quiet=True, couleur_pixel=True, palette_auto=True, double_tampon=True, stabilite_pixel=0)
     ok(r['type'] == 'fini' and octets(S('A.IMV')) == octets(S('REF.IMV')), 'vidéo = mkimv.py', r)
@@ -159,7 +185,7 @@ with tempfile.TemporaryDirectory() as tmp:
     ok({x['etape'] for x in p} == {'palette', 'conversion'} and (p[-1]['fait'], p[-1]['total']) == (120, 120), 'progression : palette puis images')
     ok(r['commande'] == 'run play.imx a.imv', 'commande à taper', r['commande'])
     for k, o in enumerate((dict(contraste=1.3, saturation=1.2), dict(debut=1.3, duree=2.2), dict(gamma=0.8, debut=2))):
-        a.faire('convertir', fichier=film, sortie=S(f'P{k}.IMV'), options=o)
+        a.faire('convertir', fichier=film, sortie=S(f'P{k}.IMV'), options=dict(o, mode='pixel'))
         mkimv.build(film, S('REF.IMV'), quiet=True, couleur_pixel=True, palette_auto=True, double_tampon=True, stabilite_pixel=0, **o)
         ok(octets(S(f'P{k}.IMV')) == octets(S('REF.IMV')), f'vidéo {o} = mkimv.py')
     opt = dict(mode='case', simplicite=1, fps=15, debut=1, duree=2, son=False)
@@ -199,10 +225,15 @@ with tempfile.TemporaryDirectory() as tmp:
     ecran = [e for e, _ in mkimv.read_imv(S('N.IMV'))[1]][60]
     ok((image(r) == mkimv.render_rgb(ecran, [0x0F0F] * 384)).all(), 'aperçu noir et blanc à 2 s = image 60 du .IMV')
     ok(image(a.de(i, 'original')[0]).shape == (360, 640, 3), "aperçu : l'original est envoyé d'abord")
-    for mode in ('pixel', 'case'):
+    for mode in ('film', 'pixel', 'case'):
         o = dict(mode=mode, stabilite_pixel=0, stabilite=0)
         r = a.faire('apercu', fichier=fixe, temps=0.5, options=o)
         a.faire('convertir', fichier=fixe, sortie=S('F.IMV'), options=o, ecraser=True)
+        if mode == 'film':
+            it = list(mkfilm.lire(S('F.IMV')))
+            ecart = np.abs(image(r).astype(int) - mkfilm.rvb(it[16][0])).mean()          # l'aperçu fixe ne montre pas la compression par blocs
+            ok(image(r).shape == (180, 320, 3) and ecart < 2, 'aperçu (mode film) = image du .IMV, aux blocs près', f'écart moyen {ecart:.2f} sur 255')
+            continue
         hdr, it = mkimv.read_imv(S('F.IMV'), with_attr=True)
         e, _, at = list(it)[15]
         vu = mkimv.render_rgb4(e, mkimv.header_palette(hdr)) if mode == 'pixel' else mkimv.render_rgb(e, at)
@@ -248,6 +279,12 @@ with tempfile.TemporaryDirectory() as tmp:
     n = min(len(son1), len(son2))
     ok(abs(len(son1) - 31500) < 100 and np.corrcoef(son1[:n], son2[:n])[0, 1] > 0.98, 'extrait : son du bon endroit', f'{len(son1)} échantillons')
     ok({x['etape'] for x in a.de(i, 'progres')} == {'extrait'}, 'extrait : progression')
+    a.faire('convertir', fichier=dix, sortie=S('X.IMV'), ecraser=True)
+    i = a.envoyer('extrait', fichier=dix, temps=4, secondes=2)
+    r = a.finale(i)
+    vus, it = film_en_images(r['video'], 320, 180), list(mkfilm.lire(S('X.IMV')))
+    ecart = np.abs(vus - np.array([mkfilm.rvb(e) for e, _ in it[121:181]])).mean()        # pas identique : le choix des blocs dépend du passé
+    ok(len(vus) == 60 and ecart < 4 and {x['etape'] for x in a.de(i, 'progres')} == {'extrait'}, 'extrait (mode film) = images 120 à 179 du .IMV entier', f'écart moyen {ecart:.2f} sur 255')
     r = a.faire('extrait', fichier=dix, temps=9.9, secondes=3)
     ok(r['type'] == 'fini' and abs(r['debut'] - 7) < 0.05 and abs(r['secondes'] - 3) < 0.05, 'extrait à la fin : recule', (r['debut'], r['secondes']))
     ancien = r['video']
@@ -264,8 +301,8 @@ with tempfile.TemporaryDirectory() as tmp:
     ok(a.finale(i)['type'] == 'annule', 'extrait : annulation')
 
     # la palette calculée pour l'aperçu sert à la conversion
-    a.faire('apercu', fichier=long, temps=1)
-    i = a.envoyer('convertir', fichier=long, sortie=S('L.IMV'))
+    a.faire('apercu', fichier=long, temps=1, options=dict(mode='pixel'))
+    i = a.envoyer('convertir', fichier=long, sortie=S('L.IMV'), options=dict(mode='pixel'))
     a.recevoir(lambda r: r.get('id') == i and r.get('etape') == 'conversion' and r['fait'] > 20)
     ok(not [x for x in a.de(i, 'progres') if x['etape'] == 'palette'], 'palette calculée une seule fois')
     # --- ordres reçus pendant que ffmpeg tourne, puis annulation
@@ -323,6 +360,10 @@ with tempfile.TemporaryDirectory() as tmp:
        and sorted(os.listdir(carte)) == ['A.IMV', 'PLAY.IMX'], 'copie sur la carte, avec le lecteur manquant', os.listdir(carte))
     ok({x['etape'] for x in a.de(i, 'progres')} == {'copie', 'relecture'}, 'copie puis relecture')
     ok(a.faire('copier', fichier=S('A.IMV'), dossier=carte).get('code') == 'existe', 'déjà sur la carte : demande confirmation')
+    a.faire('convertir', fichier=film, sortie=S('A65K.IMV'), options=dict(duree=1))
+    os.makedirs(S('carte2'))
+    r = a.faire('copier', fichier=S('A65K.IMV'), dossier=S('carte2'))
+    ok(r['lecteur'] == 'FILM.IMX' and sorted(os.listdir(S('carte2'))) == ['A65K.IMV', 'FILM.IMX'], 'copie en 65 536 couleurs : avec FILM.IMX', r)
     open(S('carte/PLAY.IMX'), 'wb').write(b'ancien')
     r = a.faire('copier', fichier=S('A.IMV'), dossier=carte, ecraser=True)
     ok(r['lecteur_etat'] == 'different' and octets(S('carte/PLAY.IMX')) == b'ancien', 'lecteur différent : signalé, pas remplacé')
