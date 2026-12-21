@@ -1018,12 +1018,15 @@ Non vérifié : la version `CPU_VIDEO = 0` n'a pas tourné sur la vraie carte (l
 | # | Point | Comment le lever |
 |---|---|---|
 | 1 | ✅ levé le 21 décembre (§28.6) : l'écran accroche en 720p (FCLK 371,25 MHz, non analysé par Gowin) | mire 720p sur l'écran ; sinon bitstream 480p ; oscilloscope sur la paire horloge (74,25 MHz) |
-| 2 | Capture des lectures SDRAM à 74,25 MHz | auto-test au démarrage (LED 3) ; balayer `GFX_SDCAL` ; repli `CORE_HZ` = 54 MHz |
+| 2 | ✅ levé le 21 décembre à température ambiante (§28.6 : réglages 1 et 4 bons, 4 gardé). Capture des lectures SDRAM à 74,25 MHz | auto-test au démarrage (LED 3) ; balayer `GFX_SDCAL` ; repli `CORE_HZ` = 54 MHz |
 | 3 | Timing réel de `clk_core` à 74,25 MHz | rapport `gw_sh` (§13.3) |
 | 4 | Passages d'horloge (bus 25,2 / cœur / pixel) | bancs avec horloges de rapport irrationnel ; contraintes `.sdc` ; essais longs sur les cartes (`gfx_link_test`) |
 | 5 | Grade et identité de la puce SDRAM | DS226 2.7E ; marquage impossible (puce dans le boîtier) |
 | 6 | Bruit et longueur des fils avec 3 cartes (horloge en étoile) | oscilloscope sur `CLK` aux deux cartes filles |
-| 7 | Broche 41 de la carte CPU : le rapport 15 (§15, l.609) décrit 15 kΩ vers la masse sur D+ (41) et D− (42) pour l'ancien hôte USB. Si cette résistance est restée sur la carte CPU, `RDY_N_GFX` est tirée vers le bas : carte absente vue **présente** (chaque accès attend alors 40 µs, rien ne se fige) | ohmmètre entre 41 et GND de la carte CPU, carte graphique débranchée : > 1 MΩ attendu ; sinon retirer la résistance (fiche d'essai de l'étape 1) |
+| 7 | ✅ levé le 21 décembre (§28.6 : carte absente bien vue absente). Broche 41 de la carte CPU : le rapport 15 (§15, l.609) décrit 15 kΩ vers la masse sur D+ (41) et D− (42) pour l'ancien hôte USB. Si cette résistance est restée sur la carte CPU, `RDY_N_GFX` est tirée vers le bas : carte absente vue **présente** (chaque accès attend alors 40 µs, rien ne se fige) | ohmmètre entre 41 et GND de la carte CPU, carte graphique débranchée : > 1 MΩ attendu ; sinon retirer la résistance (fiche d'essai de l'étape 1) |
+| 8 | Impulsion parasite sur `RST_N` (§28.6) : déduite de l'effet du filtre, pas vue à l'oscilloscope. La carte E/S reçoit le même fil **sans filtre** | oscilloscope sur `RST_N` pendant `gfx_diag` ; ajouter le filtre à `es_ref.v` si la carte E/S se réinitialise seule |
+| 9 | Jamais lancés sur les vraies cartes : bitstream 480p, `CPU_VIDEO = 0`, `play.imx`, `gif.imx`, `vi`, `arcenciel` | fiches §27.5, §28.5 |
+| 10 | Débits 7 à 14 % sous la simulation (§28.6) : balayage soupçonné, non prouvé | mesurer avec l'affichage coupé |
 
 ---
 
@@ -1091,7 +1094,7 @@ bancs `tb_usb8u_s0-7`, `tb_usb8`, `tb_usb8_fsck` compris. Durée des tests de la
 | | Logique (LUT + ALU + SSRAM) | Registres | BSRAM | rPLL | E/S | Fmax | Marge de setup |
 |---|---|---|---|---|---|---|---|
 | Carte CPU avant (51f71cc, sans `.sdc`) | 2 518 / 20 736 (13 %) | 1 015 | 44/46 | 2/2 | 44/66 | `clk_pix` 47,9 MHz | 9 violations sur l'horloge inventée `O_sdram_clk_d_4` (pire −2,628 ns) |
-| Carte CPU après (étape 1, avec `im1_ref.sdc`) | 2 899 (14 %) : 2 620 LUT | 1 410 | 44/46 | **1/2** | 45/66 | `clk_pix` 50,0 MHz | **0 violation** : +17,134 ns (setup), +0,211 ns (hold) |
+| Carte CPU après (étape 1, avec `im1_ref.sdc`) | 2 899 (14 %) : 2 620 LUT | 1 410 | 44/46 | **1/2** | 45/66 | `clk_pix` 50,0 MHz | +17,134 ns (setup), +0,211 ns (hold) ; 4 violations de *recovery* sur le reset HDMI, vues seulement à l'étape 10 (§28.1) |
 | Carte graphique (étape 1) | 547 (3 %) | 440 | 0/46 | 1/2 | 31/66 | `clk_core` 141,7 MHz (74,25 visés), `bus_clk` 153,4 MHz | +6,411 ns (setup), +0,334 ns (hold) |
 
 Le pont et le miroir coûtent ≈ 380 LUT et 395 bascules sur la carte CPU ; une rPLL y est libérée (`pll_usb`). Les 9
@@ -1895,6 +1898,14 @@ un plafond de 65 %), qui limitera les ajouts de l'étape 9. Repli connu si un aj
 | CPU, `CPU_VIDEO = 1` (`outils/gw_build_cpu.sh 1`, avec `im1_ref.sdc`) | 2 897 (14 %) | 1 410 | 44/46 | — | `clk_pix` 44,46 MHz (25,2) | +17,19 ns |
 | CPU, `CPU_VIDEO = 0` (`outils/gw_build_cpu.sh 0`) | 2 459 (12 %) | 1 284 | **40/46** | — | `clk_pix` 50,07 MHz | +17,35 ns |
 
+**Violation restante sur la carte CPU (`CPU_VIDEO = 1`).** Gowin compte 4 points en violation de *recovery* (délai entre la fin
+du reset et le front d'horloge suivant) : `rp_vid_1` → `RESET` des 4 `OSER10` HDMI, **−0,122 ns** dans le pire cas (0,95 V,
+85 °C). Les données ne sont pas concernées (setup +17,19 ns, hold positif). Le montage est le même dans 51f71cc : Gowin ne le
+signalait pas parce que le projet n'avait pas de `.sdc`. Effet possible : à la fin du reset seulement, un sérialiseur pourrait
+démarrer un demi-cycle de 126 MHz après les autres. L'écran de la carte CPU s'affiche normalement aux essais (§28.6). Montage laissé tel quel ;
+s'il y a un jour une image fausse à l'allumage qui disparaît au reset, regarder ici d'abord. Les versions 720p, 480p et
+`CPU_VIDEO = 0` n'ont aucune violation.
+
 Plafonds (§13.2, §4 de l'étape 9) : logique ≤ 65 % (13 478), BSRAM ≤ 36/46, marge ≥ +0,5 ns : **tenus sur les deux
 bitstreams de la carte graphique** ; il reste au moins 360 cases sous le plafond (9c, 900 cases, ne rentre pas). Estimation de départ
 (§13.2, sans ajouts) : 4 400-7 900 LUT, 18-22 BSRAM : la logique réelle est plus haute (le moteur de triangles en pipeline
@@ -1914,7 +1925,13 @@ un seuls. Les mutants ajoutés avec les corrections (M21 à M24) ont été lanc�
 
 ### 28.3 Contrôle croisé final avec l'étape 8 de la carte E/S
 
-⟨CROISE10⟩
+L'étape 8 est maintenant commitée sur `main` (42f67c6). Mélange de ce commit et de la branche (commit 9b00c2f, 154 fichiers, base
+51f71cc) dans un dossier temporaire : trois fichiers touchés des deux côtés (`outils/im1emu.py`, `run_tests.sh`,
+`tb_system_ref.v`), fusionnés **sans conflit**. Suite complète sur le mélange, bancs de l'étape 8 compris (`tb_usb8u_s0` à `s10`, `tb_usb8`,
+`tb_usb8_fsck`) : **175 tests sur 175, « Tous les tests passent. »** en 2 902 s.
+
+Pendant ce contrôle, `main` a reçu 44611ad (détection du port dans `im1send.py`) : aucun fichier commun avec la branche ;
+`test_im1send` et `test_im1send_sd` rejoués sur le mélange refait avec ce commit : OK. La fusion dans `main` n'est pas faite.
 
 ### 28.4 Copie dans FPGA/im1/src (projet Gowin de la carte CPU)
 
@@ -1927,7 +1944,25 @@ dépôt (comparés octet par octet). Autre écart : le projet `im1.gprj` **ne co
 `src/im1_ref.sdc` du projet est l'ancien (il nomme `pll_usb`, qui n'existe plus en synthèse depuis l'étape 1 : il
 donnerait TA2004) et n'est pas utilisé.
 
-⟨COPIE10⟩
+**Copie faite le 21 décembre 2026.** Les anciens fichiers sont gardés à côté : `im1_ref_avant_GFX.v`, `im1_ref_avant_GFX.cst`,
+`im1_ref_avant_GFX.sdc`. Le nouveau `im1_ref.v` est celui du dépôt, avec les 3 mêmes lignes de chemins absolus ; `.cst` et
+`.sdc` sont ceux du dépôt. Vérification : la synthèse `gw_sh` de ces trois fichiers donne **le même bitstream** que
+`cpu_vid1.fs` (essayé sur la vraie carte, §28.6), à la date près.
+
+**Projet complété** (`im1.gprj`, à la demande de Téo) : ajout de `src/im1_ref.sdc`, et de `src/monitor_uart.hex` et
+`src/monitor_ext.hex`, lus par `im1_ref.v` mais absents de la liste. Ancien projet gardé sous
+`im1_avant_GFX.gprj_sauvegarde`. Essai sur une copie avec les réglages de l'IDE (`open_project im1.gprj`, `run all`) : le `.sdc` est
+lu, sommet trouvé `im1r_top`, même bitstream que `cpu_vid1.fs` à la date près.
+
+Pour revenir en arrière : recopier les trois `im1_ref_avant_GFX.*` sur `im1_ref.*`, et la sauvegarde du projet sur
+`im1.gprj`.
+
+**Projet Gowin de la carte graphique** (créé à la demande de Téo) : `~/Documents/FPGA/im1_gfx/im1_gfx.gprj`, version 720p. Il
+contient des **copies** des 7 fichiers Verilog de `gfx/`, de `gfx_ref.cst` et de `gfx_ref.sdc` dans `src/`, et `font_ref.hex` **à
+côté** de `src/` (`video_gfx.v` lit `../font_ref.hex` : ne pas le déplacer, la police serait vide). Réglages dans
+`impl/im1_gfx_process_config.json` : `TopModule` = `im1gfx_top`, `Place_Option` = 1, `Route_Option` = 1 ; ce sont les noms, dans le
+fichier du projet, de `place_option` et `route_option` (ne pas les remettre à 0 : marge plus faible). Vérification : synthétisé sur
+place, 0 violation, même bitstream que `gfx_720.fs` à la date près. Après une modification dans `gfx/`, recopier les fichiers.
 
 ### 28.5 Démos et fiche d'essai d'ensemble (dans l'ordre)
 
