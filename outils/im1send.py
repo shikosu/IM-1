@@ -25,6 +25,7 @@ import argparse
 import glob
 import os
 import select
+import subprocess
 import sys
 import termios
 import time
@@ -271,25 +272,95 @@ def sync(link, tries=3, wait=1.0):
     return False
 
 
-def find_port():
-    found = []
-    for p in candidates():
-        try:
-            link = Link(p)
-        except LinkError:
-            continue
-        try:
-            if sync(link, tries=2, wait=0.8):
-                found.append(p)
-                break
-        finally:
-            link.close()
-    return found[0] if found else None
-
-
 def candidates():
     return sorted(glob.glob('/dev/cu.usbserial*') + glob.glob('/dev/cu.usbmodem*') + glob.glob('/dev/ttyUSB*')
                   + glob.glob('/dev/ttyACM*'))
+
+
+def is_jtag(path, ports):
+    """Une Tang Nano 20K donne DEUX ports sur le Mac : …0 = JTAG (programmation par Gowin), …1 = UART (le moniteur).
+    Vrai pour un port …0 dont le jumeau …1 existe : on ne lui envoie rien."""
+    return 'usbserial' in path and path.endswith('0') and path[:-1] + '1' in ports
+
+
+def port_user(path):
+    """Nom du programme qui a déjà ouvert ce port (« screen »…), ou None. Un port partagé perd des octets : chacun en lit une partie."""
+    try:
+        out = subprocess.run(['lsof', '-w', '-F', 'pc', path], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None                                           # pas de lsof : on ne sait pas
+    pid = None
+    for line in out.splitlines():
+        if line.startswith('p'):
+            pid = line[1:]
+        elif line.startswith('c') and pid != str(os.getpid()):
+            return line[1:]
+    return None
+
+
+def find_ports(ports=None, tries=5, wait=0.8):
+    """Cherche le moniteur sur tous les ports EN MÊME TEMPS : une ligne vide sur chacun, au plus « tries » fois, à « wait » s d'écart
+    (avec plusieurs cartes branchées, essayer les ports l'un après l'autre était lent et abandonnait trop tôt).
+    → (ports où une invite « > » est arrivée, {port : pourquoi il est écarté})"""
+    ports = candidates() if ports is None else ports
+    links, why, found = {}, {}, []
+    for p in ports:
+        if is_jtag(p, ports):
+            why[p] = 'port JTAG de la carte (programmation) : pas essayé'
+            continue
+        user = port_user(p)
+        if user:
+            why[p] = f'OCCUPÉ par « {user} » : ferme-le (dans screen : Ctrl-A puis K puis Y)'
+            continue
+        try:
+            links[p] = Link(p)
+        except (LinkError, termios.error) as e:
+            why[p] = str(e)
+    for p, link in links.items():
+        why[p] = 'aucune réponse'
+        link.reset()
+    try:
+        for _ in range(tries):
+            for p in [p for p in links if p not in found]:
+                try:
+                    links[p].send(b'\r')
+                except (LinkError, OSError) as e:
+                    why[p] = str(e)
+                    links.pop(p).close()
+            end = time.monotonic() + wait
+            while time.monotonic() < end and len(found) < len(links):
+                for p in [p for p in links if p not in found]:
+                    try:
+                        links[p].pump(0.02)
+                    except LinkError as e:
+                        why[p] = str(e)
+                        links.pop(p).close()
+                        continue
+                    if links[p].at_prompt():
+                        found.append(p)
+                    elif links[p].rx:
+                        why[p] = 'des octets arrivent, mais pas l\'invite « > » du moniteur (un programme tourne ? appuie sur S1)'
+            if found:                                         # une invite : les autres ports ont eu tout ce tour pour répondre aussi
+                break
+    finally:
+        for link in links.values():
+            link.close()
+    return sorted(found), {p: w for p, w in why.items() if p not in found}
+
+
+def choose_port():
+    """Le port du moniteur, ou SystemExit avec l'état de chaque port."""
+    found, why = find_ports()
+    if len(found) == 1:
+        return found[0]
+    if found:
+        raise SystemExit('erreur : plusieurs cartes répondent comme un moniteur IM-1 ; choisis avec -p :\n'
+                         + ''.join(f'        -p {p}\n' for p in found).rstrip('\n'))
+    lines = [f'        {p} : {w}\n' for p, w in sorted(why.items())] or ['        (aucun port série USB trouvé)\n']
+    raise SystemExit('erreur : aucun port ne répond comme un moniteur IM-1.\n' + ''.join(lines)
+                     + '        - la carte est branchée et programmée ? (appuie sur S1)\n'
+                       '        - avec la carte E/S, le port du moniteur est celui du câble USB-C de la CARTE E/S\n'
+                       '        - sinon, choisis le port à la main : -p /dev/cu.usbserial-XXXX1')
 
 
 def upload(link, addr, words, window, show):
@@ -400,8 +471,10 @@ def main():
     a = ap.parse_args()
 
     if a.list:
-        for p in candidates() or ['(aucun port série USB trouvé)']:
-            print(p)
+        ports = candidates()
+        for p in ports or ['(aucun port série USB trouvé)']:
+            user = port_user(p) if ports else None
+            print(p + ('   (JTAG : programmation)' if is_jtag(p, ports) else '') + (f'   (occupé par « {user} »)' if user else ''))
         return 0
     if not a.fichier:
         ap.print_help()
@@ -425,12 +498,7 @@ def main():
 
     port = a.port
     if not port:
-        port = find_port()
-        if not port:
-            raise SystemExit('erreur : aucun port ne répond comme un moniteur IM-1.\n'
-                             '        - la carte est branchée et programmée ? (appuie sur S1)\n'
-                             '        - screen / minicom est fermé ? (un seul programme à la fois sur le port)\n'
-                             '        - essaie « --list » puis « -p /dev/cu.usbserial-XXXX »')
+        port = choose_port()
     print(f'port : {port}')
     try:
         link = Link(port)

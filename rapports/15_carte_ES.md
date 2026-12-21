@@ -431,7 +431,7 @@ Après l'étape 4, la carte CPU n'a plus ni hôte USB actif ni FIFO du son (la s
 | 17 | Étape 6 : vraies clés : délai de mise en route (`TEST UNIT READY` en boucle, 100 ms entre deux essais), clés qui répondent `STALL` à `READ CAPACITY` ou au `CBW`, lecteurs de cartes sans carte (restent « présents, pas prêts ») | 1er essai de l'étape 6 |
 | 18 | Étape 6 : pas de `CLEAR_FEATURE(ENDPOINT_HALT)` : tout `STALL` provoque un reset du bus et une ré-énumération (robuste mais ≈ 1 s) ; un vrai « clear halt » peut venir plus tard | optionnel |
 | 19 | Étape 7 : vitesse réelle de `cp /usb → /sd` (lecture clé à travers le pont E/S + écriture SD), et clés avec FAT32 « exotiques » (partition ≠ type 0B/0C, noms longs seuls, sous-dossiers : non gérés) | 1er essai de l'étape 7 |
-| 20 | Étape 7 : `fs_pname` du moniteur accepte des caractères interdits en FAT (`*`, `?`…) : le programme `usb` les refuse lui-même (`nom invalide`), mais les commandes `cp`/`vi`… du moniteur ne les contrôlent pas | optionnel (ROM du moniteur) |
+| 20 | Étape 7 : `fs_pname` du moniteur accepte des caractères interdits en FAT (`*`, `?`…) : le programme `usb` les refuse lui-même (`nom invalide`), mais les commandes `cp`/`vi`… du moniteur ne les contrôlent pas | à faire avec la prochaine modification de la ROM du moniteur (resynthèse de la carte CPU), après la fusion de la carte graphique |
 | 7 | Résistances série (33 Ω `CLK`, 100 Ω `AD`) : utiles ou pas ? | oscilloscope, étape 1 |
 | 9 | Des `FFFF` rares sur `BUTTONS` pendant qu'on **appuie** sur S1/S2 de la carte E/S (contact des fils sur la breadboard ?) | 12/12 : aucun `FFFF` sur 9 changements d'état avec la liaison de l'étape 2 ; à surveiller |
 | 12 | `es_ref.sdc` (étape 3) : le nom d'horloge de la carte CPU, `pll_usb/CLKOUT.default_gen_clk`, **n'existe pas sur la carte E/S** (Gowin : « TA2004 Cannot get clock with name », 12/12/2026) : la ligne est retirée, `es_ref.sdc` ne contient plus que `bus_clk` et `clk27`. À la synthèse de l'étape 3, regarder dans le rapport de timing (Clock Summary) quelles horloges existent ; s'il y a de faux « Setup violated » entre le bus et l'USB, relever le nom de l'horloge 12 MHz et l'ajouter comme 3e groupe | à la synthèse de l'étape 3 |
@@ -439,7 +439,7 @@ Après l'étape 4, la carte CPU n'a plus ni hôte USB actif ni FIFO du son (la s
 | 14 | Étape 4 : les broches du son (56, 55, 54, 51) ont été relevées dans un projet public et marchent sur la carte CPU ; la carte E/S est la même carte, donc les mêmes numéros, mais à confirmer au premier essai (oscilloscope : BCLK 504 kHz sur 56, WS 15,75 kHz sur 55) | 1er essai de l'étape 4 |
 | 15 | Étape 4 : sur la carte E/S, BCLK et WS tournent dès que l'horloge du bus arrive (reset de mise sous tension seulement, comme la carte CPU) : vérifier à l'oreille qu'il n'y a pas de craquement à la mise sous tension ni à l'appui sur S1 de la carte CPU | 1er essai de l'étape 4 |
 | 10 | Débit de l'UART déplacée : fonctionne avec la fenêtre par défaut (2), 1322 mots en 10,7 s ; pas de réglage nécessaire | ✅ réglé le 12/12/2026 |
-| 11 | Détection automatique du port de `im1send.py` avec deux cartes branchées : échec avant `-p` ; à retester, sinon rendre `find_port` plus patient | à refaire |
+| 11 | Détection automatique du port de `im1send.py` avec plusieurs cartes branchées : réécrite le 21/12/2026 (tous les ports UART essayés en même temps pendant 4 s, ports JTAG `…0` écartés, port occupé par `screen` signalé, deux moniteurs signalés). Testée avec de faux ports (`outils/test_im1send.py`) | ✅ écrit ; **à essayer sur les cartes** |
 
 Réglés le 11/12/2026 : `BUS_RX_NEG = 1` marche sur les vraies cartes (étape 1), syntaxe de `cp`, reset, horloge 25,2 MHz sur la broche 77, deuxième appareil ignoré, GAO disponible, **bus partagé 8 bits**, attribution des broches, cartes alignées sur la breadboard.
 
@@ -551,7 +551,7 @@ Rien à changer sur le bus (§13.3). Maintenant :
 | USB-C de la **carte E/S** | Mac | **port série** (`im1send.py`) + alimentation de la carte E/S |
 | USB-C de la **carte CPU** | Mac (ou chargeur) | alimentation + **programmation Gowin** (JTAG) de la carte CPU |
 
-Les deux masses sont reliées par les fils GND du bus. `im1send.py` essaie de trouver le bon port tout seul, mais **avec deux cartes branchées ce n'est pas fiable** (« aucun port ne répond comme un moniteur IM-1 » observé le 12/12). Dans ce cas : `--list`, puis `-p /dev/cu.usbserial-…` : **c'est le port de la carte E/S**.
+Les deux masses sont reliées par les fils GND du bus. `im1send.py` cherche le bon port tout seul (l'échec avec deux cartes branchées, observé le 12/12, a conduit à réécrire cette recherche le 21/12 ; à essayer sur les cartes). S'il ne trouve pas, il dit pourquoi pour chaque port, par exemple « occupé par screen ». Sinon : `--list`, puis `-p /dev/cu.usbserial-…1` : **c'est le port de la carte E/S** (celui qui finit par 1 ; le 0 est le JTAG).
 
 ### 14.4 Mise en route, dans l'ordre
 

@@ -10,9 +10,13 @@ Lancer : python3 outils/test_im1send.py
 import io
 import os
 import pty
+import select
+import shutil
+import subprocess
 import sys
 import threading
 import time
+import tty
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import im1send
@@ -132,6 +136,79 @@ def one(window, nwords, expect_ok):
     return (res == 'OK') == expect_ok, mon
 
 
+class Port:
+    """faux port série ; kind : 'moniteur', 'lent' (le moniteur ne démarre qu'après 2,5 s : les octets d'avant sont perdus), 'muet', 'bavard'"""
+    def __init__(self, kind):
+        self.master, self.slave = pty.openpty()
+        tty.setraw(self.slave)                        # comme une vraie ligne série : pas d'écho du pseudo-terminal
+        self.path = os.ttyname(self.slave)
+        self.mon = None
+        self.stop = False
+        self.got = b''
+        threading.Thread(target=self.serve, args=(kind,), daemon=True).start()
+
+    def serve(self, kind):
+        end = time.monotonic() + 2.5
+        while not self.stop and kind != 'moniteur' and (kind != 'lent' or time.monotonic() < end):
+            if select.select([self.master], [], [], 0.05)[0]:
+                self.got += os.read(self.master, 256)
+            if kind == 'bavard':
+                os.write(self.master, b'compte 1234\r\n')
+        if not self.stop:
+            self.mon = FakeMonitor(self.master)
+            self.mon.start()
+
+    def close(self):
+        self.stop = True
+        if self.mon:
+            self.mon.stop = True
+
+
+def detection():
+    """5) détection du port avec plusieurs cartes branchées"""
+    fails = 0
+
+    def case(name, kinds, want, busy=None):
+        ports = [Port(k) for k in kinds]
+        child = None
+        if busy is not None:                          # un AUTRE programme tient ce port ouvert (comme screen)
+            child = subprocess.Popen([sys.executable, '-c', 'import os,sys,time; os.open(sys.argv[1], os.O_RDWR | os.O_NOCTTY); print("pret", flush=True); time.sleep(60)',
+                                      ports[busy].path], stdout=subprocess.PIPE)
+            child.stdout.readline()
+        t0 = time.monotonic()
+        found, why = im1send.find_ports([q.path for q in ports])
+        dt = time.monotonic() - t0
+        good = found == sorted(ports[i].path for i in want) and set(why) == {q.path for q in ports} - set(found)
+        if busy is not None:
+            good = good and 'OCCUP' in why.get(ports[busy].path, '') and ports[busy].got == b''     # rien ne lui a été envoyé
+        for q, k in zip(ports, kinds):
+            if k == 'bavard':
+                good = good and 'des octets arrivent' in why.get(q.path, '')
+            if k == 'muet' and q is not (ports[busy] if busy is not None else None):
+                good = good and why.get(q.path) == 'aucune réponse'
+        if child:
+            child.kill()
+            child.wait()
+        for q in ports:
+            q.close()
+        print(f'  {name} → {"OK" if good else "FAUX"} ({dt:.1f} s)' + ('' if good else f' trouvés {found}, écartés {why}'))
+        return not good
+
+    fails += case('une seule carte', ['moniteur'], [0])
+    fails += case('trois cartes, le moniteur sur la dernière', ['muet', 'bavard', 'moniteur'], [2])
+    fails += case('moniteur qui ne répond qu\'après 2,5 s', ['muet', 'lent'], [1])
+    fails += case('deux moniteurs : les deux sont rendus', ['moniteur', 'muet', 'moniteur'], [0, 2])
+    fails += case('aucun moniteur', ['muet', 'bavard'], [])
+    if shutil.which('lsof'):
+        fails += case('port occupé par un autre programme : signalé, rien n\'est envoyé', ['muet', 'moniteur'], [1], busy=0)
+    else:
+        print('  port occupé : non vérifié (lsof absent)')
+    P = ['/dev/cu.usbserial-A0', '/dev/cu.usbserial-A1', '/dev/cu.usbserial-B10', '/dev/ttyUSB0', '/dev/ttyUSB1']
+    good = [im1send.is_jtag(q, P) for q in P] == [True, False, False, False, False]
+    print(f'  port JTAG (…0 avec un jumeau …1) écarté → {"OK" if good else "FAUX"}')
+    return fails + (not good)
+
+
 def main():
     fails = 0
     print('1) protocole normal (window 1, 2 et 3 : aucun octet ne doit être perdu)')
@@ -175,7 +252,9 @@ def main():
     good = done and mon.ran == [0x2000] and not mon.waiting and 'a rendu la main' in buf.getvalue()
     print(f'  Ctrl-C → {"OK" if good else "FAUX"} (sortie : {buf.getvalue()!r})')
     fails += not good
-    print('OK   test_im1send : protocole sûr, perte détectée, lancement, Ctrl-C' if fails == 0 else f'ECHEC test_im1send : {fails}')
+    print('5) détection du port avec plusieurs cartes branchées')
+    fails += detection()
+    print('OK   test_im1send : protocole sûr, perte détectée, lancement, Ctrl-C, détection du port' if fails == 0 else f'ECHEC test_im1send : {fails}')
     return 1 if fails else 0
 
 
