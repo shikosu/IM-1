@@ -680,3 +680,20 @@ Avec `-k`, 13 mutants sont tués par `tb_gtri_rej`, 4 par `tb_gtri_z`, 2 par `tb
 | T21 | arbitre SDRAM : moteur avant la fenêtre du CPU | tb_gtri720 seul (28 lectures fausses de la fenêtre) |
 
 Mutants à noter : T08, T09 et T18 ne sont tués que par un ou deux mots faux. `tb_gtri54` ne tue aucun mutant (même scénario que `tb_gtri720`, à 54 MHz).
+
+## Étape 7 — la géométrie (`tb_ggeo.v`, `gen_geo.py`, mutants G)
+
+`python3 gfx/verif/gen_geo.py` écrit dans `build/verif/` 68 cas (G01-G18 écrits à la main, 3 cubes, 10 listes
+aléatoires, cas de reset et de FIFO pleine) ; la mémoire attendue est calculée deux fois : `gfx_model.Moteur(tri_2d=True,
+geo=True)` et `MiniGeo` (fractions exactes, écrit d'après le rapport, traduit chaque `TRI` en `TRI_2D` puis dessine avec
+`Moteur(geo=False)`). Bancs : `tb_ggeo` (cas), `tb_ggeo_ale` (cubes et listes aléatoires), `tb_ggeo_rst` (reset, FIFO
+pleine, `GFX_STAT[1]`), `tb_ggeo54` (`clk_core` = 54 MHz). Ne pas relancer `gen_geo.py` pendant des mutants.
+
+Hypothèses : H1 `GFX_PIX` compte les mots écrits ; H2 le reset du bus invalide le cache (R22 du modèle ; ajouté au rapport
+§26.2) ; H3 chaque liste commence par `SET_TARGET` ; les mots sont envoyés au moins 25 cycles du CPU après la fin du reset
+(avant, la carte n'a pas encore baissé `RDY_N` et le pont jette l'écriture, rapport §26.2).
+
+Mutants G01-G40 (33 gardés, tous tués sur l'arbre intégré, `-j 8 -k`) : tb_ggeo54 27, tb_ggeo 3, tb_ggeo_ale 2,
+tb_ggeo_rst 1. Retirés car équivalents : G38 (sortie de `S_G2` sans `oc == 0 && !g_out_valid`), un premier G40 (`busy` sans
+`geo_busy` : le moteur n'est pas au repos tant que la géométrie travaille), le premier G05 (K > ze : la division donne
+65 535 de toute façon). D09 passe aux bancs de la géométrie (le banc 2D n'envoie plus de 0x14).

@@ -43,8 +43,23 @@ est remis à 0 à la lecture ; GFX_PIX compte aussi les pixels des triangles (co
     diviseur séquentiel ≈ 4 × 8 = 32 cycles + origines) puis 2,2 cycles par pixel TESTÉ de la boîte englobante découpée (chiffre du
     §7.3 : une travée de 30 pixels coûte 66 cycles, Z lu + Z écrit + couleur écrite + 3 mises en route de rafale). [À VÉRIFIER avec
     le RTL de l'étape 6 : ces deux chiffres (40 et 2,2) sont des estimations ; seuls GFX_STAT[1], GFX_FREE et le moment des SWAP en dépendent.]
+Étape 7 (géométrie, GfxCard(etape=7)) : le moteur exécute aussi SET_MATRIX (0x11), SET_VIEW (0x12), VERTEX (0x13) et TRI (0x14) :
+gfx_model.Moteur(geo=True), règles du §11.1-§11.2 et R21-R31 de la docstring de Moteur ; GFX_REJ compte aussi les TRI rejetés par le cache
+(sommet derrière le plan proche, hors format S12.4, jamais envoyé). Avant l'étape 7 (etape < 7) ces 4 codes restent sautés avec leur longueur.
+  Coût estimé, en cycles de clk_core (74,25 MHz ; chiffres du fichier outils/gfx_model.py, méthode de division : div_sequentielle) :
+    L'interpréteur du moteur passe chaque mot d'une commande 0x11-0x14 à la géométrie en 3 cycles (au lieu de 1) : 3 + 3 par mot.
+    SET_MATRIX : 3 + 13 × 3 = 42 (mesuré 41,5) ; SET_VIEW : 3 + 6 × 3 = 21 (mesuré 20).
+    VERTEX projeté : 3 + 5 × 3 + 94 = 112 (mesuré 111) : 9 produits MULT18X18, 3 sommes sat16, test NEAR, xe·f et ye·f, TROIS divisions
+      séquentielles à un bit de quotient par cycle sur un seul diviseur partagé (29 + 29 + 16 pas), test « hors format », écriture du cache ;
+      78 de calcul seulement si K ≥ ze (mesuré 95 : le modèle compte le pire cas). VERTEX « derrière » (ze ≤ NEAR) : 3 + 15 + 14 = 32 (mesuré 31).
+    TRI : 3 + 2 × 3 = 9 ; rejeté par le cache : + 4 (mesuré 12) ; accepté : + 17 (lecture du cache, émission des 13 mots du TRI_2D) puis le
+      triangle comme TRI_2D (40 de setup + 2,2 par pixel testé de la boîte, ou + 8 si rejeté par D ou boîte vide ; mesuré 34 pour un D = 0).
+  Ordre de grandeur : les 8 VERTEX d'un cube coûtent 8 × 112 = 900 cycles de clk_core (≈ 12 µs), sans compter les triangles.
+  Débit mesuré d'une image de la démo (CLEAR 640 × 360 couleur + Z, 2 cubes, 24 TRI) : ≈ 487 000 cycles de clk_core (6,6 ms) dont ≈ 237 000 pour
+  les deux cubes ; la géométrie (VERTEX, TRI) en occupe 2 300 : c'est le remplissage qui limite, pas la géométrie.
+  [À VÉRIFIER : les coûts du triangle (40, 2,2) restent des estimations de l'étape 6 ; seuls GFX_STAT[1], GFX_FREE et le moment des SWAP en dépendent.]
 Le paramètre `etape` dit jusqu'où le RTL est arrivé : ce qui n'existe pas encore sur la vraie carte lit 0 (§6.2, §12.2). Défaut : 5
-(l'étape 6 est demandée par GfxCard(etape=6) : avant, les codes 3D sont sautés et GFX_REJ lit 0).
+(l'étape 6 est demandée par GfxCard(etape=6) : avant, les codes 3D sont sautés et GFX_REJ lit 0 ; l'étape 7 par GfxCard(etape=7)).
 
 Trois parties, comme le matériel :
   1. le PONT de la carte CPU (im1r_gbridge, §5.2, §5.5, §12.1) : quelles écritures du CPU partent vers la carte
@@ -54,7 +69,7 @@ Trois parties, comme le matériel :
      écritures postées est VIDÉE), carte absente, et le COÛT en cycles du CPU ;
   2. les FILS du bus (8 bits multiplexés, 2 octets d'adresse) : défauts injectables ;
   3. la CARTE : décodage des adresses (§5.3), registres (§6.2), VRAM et registres vidéo miroir (§6.1), balayage et écran (§8),
-     fenêtre sur sa SDRAM de 4 M mots (§7.1, étape 3), FIFO de commandes (§10) et moteur 2D (étape 5 ; la 3D viendra aux étapes 6-7 : ses codes sont sautés).
+     fenêtre sur sa SDRAM de 4 M mots (§7.1, étape 3), FIFO de commandes (§10), moteur 2D (étape 5), TRI_2D (étape 6) et géométrie (étape 7).
 
 Coût en cycles du CPU (§5.2) : une LECTURE vers la carte coûte 5 + 12 cycles (le LW de l'émulateur en compte déjà 5 :
 on ajoute `rd_wait` = 12), après la sortie de toutes les écritures déjà postées ; une lecture de la FENÊTRE attend en plus
@@ -83,6 +98,7 @@ Utilisation :
     cpu.gfx = GfxCard(etape=4)              # images F16 : DISP_*, double tampon au blanking vertical, GFX_STAT[3]
     cpu.gfx = GfxCard(etape=5)              # FIFO de commandes + moteur 2D (GFX_FREE, GFX_LOST, GFX_STAT[1], [2] et [10], GFX_PIX…), défaut
     cpu.gfx = GfxCard(etape=6)              # + TRI_2D (3D en coordonnées d'écran) et GFX_REJ
+    cpu.gfx = GfxCard(etape=7)              # + SET_MATRIX, SET_VIEW, VERTEX, TRI (géométrie : transformation, projection, cache de 256 sommets)
     cpu.gfx = GfxCard(etape=2)              # comme avant l'étape 3 (pas de SDRAM, pas d'images, pas de commandes)
     cpu.gfx.settle()                        # (tests) finit toutes les commandes en attente avant de relire la SDRAM
     img = cpu.gfx.screen(cpu.cycles)        # image active de la carte (liste de lignes de pixels RVB 24 bits)
@@ -117,6 +133,15 @@ COST_LINE_WRITE = 1.68          # LINE : en plus, un pixel écrit dans la cible 
 COST_TRI_SETUP = 88             # setup d'un triangle dessiné, mesuré sur gfx/tri_gfx.v (étape 6) : 79 cycles en plat, 88 en Gouraud ; on garde le pire
 COST_TRI_PIXEL = 2.2            # par pixel testé de la boîte englobante découpée (§7.3 : 66 cycles pour une travée de 30 pixels)
 COST_TRI_REJ = 8                # triangle rejeté ou de boîte vide : seulement D et la boîte
+# coût de la géométrie (étape 7), en cycles de clk_core, MESURÉ sur le RTL (gfx/geo_gfx.v branchée dans gfx/moteur_gfx.v ; banc de mise
+# au point gfx/verif/geo_misepoint/tb_g7.v, 50 ou 100 commandes identiques d'affilée). Un mot d'une commande 3D coûte 3 cycles à l'interpréteur
+# du moteur (lecture de la FIFO, présentation à la géométrie : 2 + 3 par mot, soit COST_CMD + 3 par mot à 1 cycle près), puis la géométrie calcule :
+COST_GEO_WORD = 3               # par mot d'une commande 0x11-0x14 (au lieu de 1 pour les autres)
+COST_VTX = 94                   # VERTEX projeté, calcul après le dernier mot : 9 produits, 3 sommes, 29 + 29 + 16 pas de division, cache
+#                                 (78 si K ≥ ze : pas de division de zs, R28 ; le modèle ne distingue pas ce cas : on garde le pire)
+COST_VTX_NEAR = 14              # VERTEX derrière le plan proche : transformation seulement, pas de division
+COST_TRI_CACHE = 4              # TRI rejeté par le cache : lecture du mot 3 des 3 entrées
+COST_TRI_EMIT = 17              # TRI accepté : lecture du cache + émission des 13 mots du TRI_2D (avant le setup du triangle)
 
 
 def motif16(a22, inv=0):
@@ -245,7 +270,7 @@ class GfxCard:
         self._pixfrac = 0               # pixels écrits pas encore comptés dans GFX_PIX (÷ 256)
         self.eng_t = float(cycles)      # cycle CPU où le moteur sera libre
         self.cur_end = float(cycles)    # fin de la commande en cours
-        self.model = Moteur(SdramVue(self), tri_2d=self.etape >= 6) if self.etape >= 5 else None
+        self.model = Moteur(SdramVue(self), tri_2d=self.etape >= 6, geo=self.etape >= 7) if self.etape >= 5 else None
         self.swap_log = []              # (base, attend, cycle du décodage, cycle où le moteur repart) de chaque SWAP (pour les tests)
         self.fifo_max = 0               # plus grand nombre de mots vus dans la FIFO de commandes (pour les tests)
         self.vreg = [0, 0, 0, 0x0F, 0, 0, 0, 0]     # 0xF010-0xF017 au reset, comme la carte CPU (VID_COLORS = 0x0F)
@@ -255,7 +280,7 @@ class GfxCard:
         self.swap_t = None
         self._pal_t = tuple(self.pal)
         self.hist.append((-1, self._disp_state()))   # le reset du bus remet les registres d'affichage tout de suite
-        # moteur : état 0x0003, KEY = 0 (Moteur.reset) ; matrice identité, cx = cy = 0, f = 256, K = 256, NEAR = 1 : étape 6-7
+        # moteur : état 0x0003, KEY = 0 (Moteur.reset) ; matrice identité, cx = cy = 0, f = 256, K = 256, NEAR = 1, cache invalide : étape 7
 
     # =================================================================================================================
     #  1. Le pont de la carte CPU : appelé par les crochets de IM1 (im1emu.py)
@@ -632,6 +657,9 @@ class GfxCard:
         code, p = words[0] >> 8, words[0] & 0xFF
         c0, x0, r0 = m.compteurs['cerr'], m.compteurs['pix'], m.compteurs.get('rej', 0)
         a0 = dict(m.acces)
+        cache_ok = True
+        if code == 0x14 and self.etape >= 7 and len(words) >= 2:  # TRI : les 3 entrées du cache sont-elles utilisables ? (avant l'exécution)
+            cache_ok = all(m.cache[i][4] == 0 for i in (p, words[1] >> 8, words[1] & 0xFF))
         m.execute(words)
         self.cerr = (self.cerr + m.compteurs['cerr'] - c0) & MASK
         self.rej = (self.rej + m.compteurs.get('rej', 0) - r0) & MASK        # GFX_REJ (étape 6)
@@ -642,8 +670,16 @@ class GfxCard:
         core = COST_CMD + len(words) + da['rafales'] * COST_BURST + da['mots'] * COST_PIXEL
         if da['pas']:
             core += da['pas'] * COST_LINE_STEP + (m.compteurs['pix'] - x0) * COST_LINE_WRITE
-        if da.get('tri') or da.get('tri_court'):                  # TRI_2D (étape 6)
-            core += da['tri'] * COST_TRI_SETUP + da['boite'] * COST_TRI_PIXEL + da['tri_court'] * COST_TRI_REJ
+        if self.etape >= 7:                                       # géométrie (étape 7)
+            if 0x11 <= code <= 0x14:
+                core += (COST_GEO_WORD - 1) * len(words)          # les mots passent un par un par l'interpréteur
+            core += da.get('vtx', 0) * COST_VTX + da.get('vtx_court', 0) * COST_VTX_NEAR
+            if code == 0x14:
+                core += COST_TRI_EMIT if cache_ok else COST_TRI_CACHE
+        if da.get('tri') or da.get('tri_court'):                  # TRI_2D (étape 6) et TRI (étape 7)
+            core += da['tri'] * COST_TRI_SETUP + da['boite'] * COST_TRI_PIXEL
+            if cache_ok:                                          # un TRI rejeté par le cache ne passe pas par le triangle
+                core += da['tri_court'] * COST_TRI_REJ
         end = start + core / CORE_PER_CPU
         if code == 0x07:                                          # SWAP : DISP_BASE_H/L (prise au blanking vertical)
             base, attend = m.swaps[-1]

@@ -14,6 +14,9 @@
 #   T01-Tnn : étape 6, TRI_2D (3D en coordonnées d'écran) → bancs de tb_gtri.v (tb_gtri_rej, tb_gtri_z, tb_gtri_maille, tb_gtri,
 #             tb_gtri720 ; tb_gtri54 seulement avec -b) ; fautes dans gfx/tri_gfx.v (et le compteur GFX_REJ / GFX_PIX de gfx/gfx_ref.v). Ils se
 #             compilent avec tb_gvid.v et le modèle de puce ; gfx/verif/gen_tri.py est lancé tout seul avant les bancs.
+#   G01-Gnn : étape 7, la géométrie 3D (SET_MATRIX, SET_VIEW, VERTEX, TRI) → bancs de tb_ggeo.v (tb_ggeo54, tb_ggeo, tb_ggeo_ale, tb_ggeo_rst) ;
+#             fautes dans gfx/geo_gfx.v et dans son branchement (aiguillage 0x11-0x14, comptage de GFX_REJ, GFX_STAT[1], reset de
+#             gfx/moteur_gfx.v et gfx/gfx_ref.v). gfx/verif/gen_geo.py est lancé tout seul avant les bancs.
 #
 #   python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v                             tous les mutants, chacun avec ses bancs
 #   python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v M05 V12                     ceux-là seulement
@@ -55,7 +58,9 @@ TB_FILE = {"tb_gmire": "tb_gvid.v", "tb_gmire720": "tb_gvid.v", "tb_gtexte": "tb
            "tb_g2d720": ("tb_g2d.v", "tb_gvid.v"), "tb_g2d54": ("tb_g2d.v", "tb_gvid.v")}
 for _b in ("tb_gtri", "tb_gtri_rej", "tb_gtri_maille", "tb_gtri_z", "tb_gtri720", "tb_gtri54"):   # étape 6
     TB_FILE[_b] = ("tb_gtri.v", "tb_gvid.v")
-COMPAGNONS = ["gfx/video_gfx.v", "gfx/tmds_gfx.v", "gfx/sdram_gfx.v", "gfx/moteur_gfx.v", "gfx/tri_gfx.v", MODELE]
+for _b in ("tb_ggeo", "tb_ggeo54", "tb_ggeo_ale", "tb_ggeo_rst"):                  # étape 7 : géométrie
+    TB_FILE[_b] = "tb_ggeo.v"
+COMPAGNONS = ["gfx/video_gfx.v", "gfx/tmds_gfx.v", "gfx/sdram_gfx.v", "gfx/moteur_gfx.v", "gfx/tri_gfx.v", "gfx/geo_gfx.v", MODELE]
 RUN_TIMEOUT = 2400                                                    # s par simulation
 
 # (nom, description, rôle du fichier, module (ou None = tout le fichier), ancre (regex ou None), motif (regex),
@@ -252,7 +257,7 @@ MUTANTS = [
     ("D08", "GFX_CERR : la lecture ne remet pas le compteur a 0", "carte", "im1gfx_core", None,
      r"if\s*\(rd_cerr\)\s*cerr_cnt\s*<=\s*\{15'd0,\s*cmd_unknown\}", "if (1'b0) cerr_cnt <= {15'd0, cmd_unknown}", False),
     # ---- interpréteur : longueurs, codes inconnus ----
-    ("D09", "code 0x14 (TRI) compte comme commande inconnue", "carte", "im1gfx_moteur", None,
+    ("D09", "code 0x14 (TRI) compte comme commande inconnue (etape 7 : bancs tb_ggeo)", "carte", "im1gfx_moteur", r"known\s*=",
      r"c\s*<=\s*8'h14\s*\)", "c <= 8'h13)", False),
     ("D10", "code 0x10 (TRI_2D) : 11 mots lus au lieu de 12 apres l'en-tete", "carte", "im1gfx_moteur", None,
      r"8'h10:\s*plen\s*=\s*4'd12", "8'h10: plen = 4'd11", False),
@@ -341,6 +346,75 @@ MUTANTS = [
      r"pix_add\s*<=\s*\{wE\s*&\s*wO,\s*wE\s*\^\s*wO\}", "pix_add <= {1'b0, wE | wO}", False),
     ("T21", "SDRAM : le moteur / triangle passe avant la fenetre du CPU (latence de la fenetre non bornee)", "carte", "im1gfx_sdram", None,
      r"c_req\[1\]\s*\?\s*2'd1\s*:\s*c_req\[2\]\s*\?\s*2'd2", "c_req[2] ? 2'd2 : c_req[1] ? 2'd1", False),
+    # ================ ÉTAPE 7 : géométrie 3D (bancs de tb_ggeo.v ; mutants « G ») ================
+    # ---- gfx/geo_gfx.v : calcul d'un VERTEX (§11.1, R24, R25, R28) ----
+    ("G01", "geometrie : division sans l'arrondi (ze >> 1) : tronque au lieu d'arrondir au plus proche", "carte", "im1gfx_geo", None,
+     r"\+\s*\{15'd0,\s*ze\[14:1\]\}", "+ 29'd0", False),
+    ("G02", "geometrie : ys = cy + qy au lieu de cy - qy (y de l'ecran vers le bas)", "carte", "im1gfx_geo", None,
+     r"xysub\s*=\s*\(dw\s*==\s*2'd0\)\s*\?\s*sx\s*:\s*~sy", "xysub = (dw == 2'd0) ? sx : sy", False),
+    ("G03", "geometrie : plan proche, ze = NEAR est devant (ze < NEAR au lieu de ze <= NEAR)", "carte", "im1gfx_geo", None,
+     r"ze_derriere\s*=\s*\(ze17\s*<=\s*near17\)", "ze_derriere = (ze17 < near17)", False),
+    ("G04", "geometrie : xe, ye, ze ne sont pas satures (repli sur 16 bits, R24)", "carte", "im1gfx_geo", None,
+     r"rovf\s*\?\s*\{rsum\[20\],\s*\{15\{~rsum\[20\]\}\}\}\s*:\s*rsum\[15:0\]", "rsum[15:0]", False),
+    ("G05", "geometrie : K >= ze compare sans le bit 15 de K (K = 32 768 pris pour 0, R28)", "carte", "im1gfx_geo", None,
+     r"\(\{1'b0,\s*kk\}\s*>=", "({2'b00, kk[14:0]} >=", False),
+    ("G06", "geometrie : l'arrondi + 8 192 de la somme des produits est oublie (R24)", "carte", "im1gfx_geo", None,
+     r"34'sd8192", "34'sd0", False),
+    ("G07", "geometrie : un sommet hors format en y n'est pas detecte", "carte", "im1gfx_geo", None,
+     r"hy\s*<=\s*xy_hors", "hy <= 1'b0", False),
+    ("G08", "geometrie : un sommet hors format en x n'est pas detecte", "carte", "im1gfx_geo", None,
+     r"hx\s*<=\s*xy_hors", "hx <= 1'b0", False),
+    ("G09", "geometrie : balayage du cache apres reset : l'entree 255 reste valide", "carte", "im1gfx_geo", None,
+     r"if\s*\(sw\s*==\s*8'd255\)\s*st\s*<=\s*S_IDLE", "if (sw == 8'd254) st <= S_IDLE", False),
+    ("G10", "geometrie : le balayage invalide le mot 2 de chaque entree au lieu du mot 3 (drapeau)", "carte", "im1gfx_geo", None,
+     r"wr_a\s*=\s*\{sw,\s*2'b11\}", "wr_a = {sw, 2'b10}", False),
+    ("G11", "geometrie : le reset du bus ne remet pas la matrice a l'identite", "carte", "im1gfx_geo", None,
+     r"mch\s*<=\s*\{16'd16384,[^;]*;", "mch <= mch;", False),
+    ("G12", "geometrie : le reset du bus ne remet pas la vue (cx, cy, f, K, NEAR)", "carte", "im1gfx_geo", None,
+     r"wch\s*<=\s*\{16'd1,[^;]*;", "wch <= wch;", False),
+    ("G13", "geometrie : un TRI ne controle que deux des trois entrees du cache", "carte", "im1gfx_geo", None,
+     r"bad\s*<=\s*bad\s*\|\s*\(rdq\[17:16\]\s*!=\s*2'b00\);", "bad <= bad;", False),
+    ("G14", "geometrie : zs lu 1 bit trop haut dans le quotient", "carte", "im1gfx_geo", None,
+     r"\{2'b00,\s*nq\[15:0\]\}\s*;", "{2'b00, nq[16:1]};", False),
+    ("G15", "geometrie : zs = 65 534 au lieu de 65 535 quand K >= ze", "carte", "im1gfx_geo", None,
+     r"18'h0FFFF", "18'h0FFFE", False),
+    ("G16", "geometrie : TRI : les indices i1 et i2 du mot sont echanges", "carte", "im1gfx_geo", None,
+     r"ti1\s*<=\s*in_data\[15:8\]\s*;\s*ti2\s*<=\s*in_data\[7:0\]\s*;", "ti1 <= in_data[7:0]; ti2 <= in_data[15:8];", False),
+    ("G17", "geometrie : un VERTEX derriere le plan proche est range comme valide", "carte", "im1gfx_geo", None,
+     r"flag_w\s*=\s*behind\s*\?\s*2'b01\s*:", "flag_w = behind ? 2'b00 :", False),
+    ("G18", "geometrie : f lu sur 9 bits seulement (f >= 512 faux)", "carte", "im1gfx_geo", None,
+     r"fo\s*=\s*wch\[41:32\]", "fo = {1'b0, wch[40:32]}", False),
+    ("G19", "geometrie : SET_MATRIX s'arrete au 11e mot (le 12e est pris pour un en-tete)", "carte", "im1gfx_geo", None,
+     r"if\s*\(cnt\s*==\s*4'd11\)\s*st\s*<=\s*S_IDLE", "if (cnt == 4'd10) st <= S_IDLE", False),
+    ("G20", "geometrie : le signe de xe * f est oublie (qx toujours positif)", "carte", "im1gfx_geo", None,
+     r"sx\s*<=\s*pn\[25\]", "sx <= 1'b0", False),
+    ("G21", "geometrie : TRI_2D emis avec 11 mots de parametres au lieu de 12", "carte", "im1gfx_geo", None,
+     r"if\s*\(ik\s*!=\s*4'd12\)", "if (ik != 4'd11)", False),
+    ("G22", "geometrie : zs : 15 pas de division au lieu de 16", "carte", "im1gfx_geo", None,
+     r"dcnt\s*<=\s*5'd15", "dcnt <= 5'd14", False),
+    ("G23", "geometrie : le test hors format n'accepte que 15 bits (|xs| < 1 024 pixels)", "carte", "im1gfx_geo", None,
+     r"xy_hors\s*=\s*\(xyf\[30:15\]\s*!=\s*\{16\{xyf\[15\]\}\}\)", "xy_hors = (xyf[30:14] != {17{xyf[14]}})", False),
+    # ---- branchement : aiguillage 0x11-0x14, GFX_REJ, GFX_STAT[1], reset (gfx/moteur_gfx.v, gfx/gfx_ref.v) ----
+    ("G30", "aiguillage : TRI (0x14) n'est plus envoye a la geometrie (commande inconnue)", "carte", "im1gfx_moteur", None,
+     r"\(c\s*<=\s*8'h14\)", "(c <= 8'h13)", False),
+    ("G31", "aiguillage : SET_MATRIX (0x11) n'est plus envoye a la geometrie (commande inconnue)", "carte", "im1gfx_moteur", None,
+     r"\(c\s*>=\s*8'h11\)", "(c >= 8'h12)", False),
+    ("G32", "aiguillage : l'envoi d'un mot a la geometrie ne attend pas in_ready", "carte", "im1gfx_moteur", r"sh\[S_G1\]\s*\)\s*if",
+     r"\(g_in_ready\)", "(1'b1)", False),
+    ("G33", "aiguillage : TRI_2D de la geometrie : mot d'indice decale (tw_i = oc au lieu de oc - 1)", "carte", "im1gfx_moteur", None,
+     r"tw_i\s*<=\s*oc\s*-\s*4'd1;\s*tw_d\s*<=\s*g_out_data", "tw_i <= oc; tw_d <= g_out_data", False),
+    ("G34", "GFX_REJ : les rejets du cache de la geometrie ne sont pas comptes", "carte", "im1gfx_core", None,
+     r"\+\s*\{15'd0,\s*geo_rej\}", "", True),
+    ("G35", "GFX_REJ : un rejet du cache compte pour 2", "carte", "im1gfx_core", None,
+     r"\{15'd0,\s*geo_rej\}", "{14'd0, geo_rej, 1'b0}", True),
+    ("G36", "reset : la geometrie ne suit pas le reset du bus (cache, matrice, vue gardes)", "carte", "im1gfx_moteur", r"im1gfx_geo\s+u_geo",
+     r"\.rst_n\(rst_n\)", ".rst_n(1'b1)", False),
+    ("G37", "GFX_STAT[1] : le moteur n'est plus occupe pendant un calcul de geometrie ni FIFO non vide", "carte", "im1gfx_moteur", None,
+     r"assign\s+busy\s*=\s*~sh\[S_IDLE\]\s*\|\s*\(fcnt\s*!=\s*11'd0\)\s*\|\s*geo_busy", "assign busy = 1'b0", False),
+    ("G39", "GFX_STAT[1] : sans l'etat du moteur (seulement FIFO non vide ou geometrie occupee)", "carte", "im1gfx_moteur", None,
+     r"assign\s+busy\s*=\s*~sh\[S_IDLE\]\s*\|", "assign busy = ", False),
+    ("G40", "GFX_STAT[1] : la FIFO non vide n'occupe plus le moteur (moteur et geometrie seulement)", "carte", "im1gfx_moteur", None,
+     r"\|\s*\(fcnt\s*!=\s*11'd0\)\s*\|\s*geo_busy", "| geo_busy", False),
 ]
 
 # famille d'un mutant → bancs lancés par défaut (option -b : ces bancs-là pour tous les mutants choisis)
@@ -350,13 +424,18 @@ BENCHES_MODELE = ["tb_gmodel"]                                         # étape 
 BENCHES_IMAGE = ["tb_gdbuf", "tb_gimg", "tb_gimg480", "tb_gimg720"]    # étape 4 : I01-I15 (du plus court au plus long : voir -k)
 BENCHES_MOTEUR = ["tb_g2dfifo", "tb_g2dswap", "tb_g2d", "tb_g2d720", "tb_g2d54"]   # étape 5 : D01-D25 (du plus court au plus long)
 BENCHES_TRI = ["tb_gtri_rej", "tb_gtri_z", "tb_gtri_maille", "tb_gtri", "tb_gtri720"]   # étape 6 : T01-Tnn (tb_gtri54 : -b)
+BENCHES_GEO = ["tb_ggeo54", "tb_ggeo_ale", "tb_ggeo", "tb_ggeo_rst"]   # étape 7 : G01-Gnn (avec -k, l'ordre répartit les mutants tués en premier : tb_ggeo54 = un choix des autres à 54 MHz)
 
 
 def famille(name):
+    if name.startswith("G"):
+        return BENCHES_GEO
     if name.startswith("V"):
         return BENCHES_VIDEO
     if name.startswith("I"):
         return BENCHES_IMAGE
+    if name == "D09":                                                  # étape 7 : le banc 2D n'envoie plus de 0x14 ; ce sont les bancs de la géométrie qui l'envoient
+        return BENCHES_GEO
     if name == "D10":                                                  # étape 6 : TRI_2D est dessiné, plus sauté ; seuls ses bancs l'envoient
         return BENCHES_TRI
     if name.startswith("D"):
@@ -476,7 +555,7 @@ def main():
             stop_kill = True; i += 1; continue
         if a == "-b":
             only_b = args[i + 1].split(","); i += 2; continue
-        if re.fullmatch(r"[MVSIDT]\d+", a):
+        if re.fullmatch(r"[MVSIDTG]\d+", a):
             wanted.add(a)
         else:
             files.append(a)
@@ -487,7 +566,7 @@ def main():
     if only_b:
         benches = list(only_b)
     else:
-        benches = [b for b in BENCHES + BENCHES_VIDEO + BENCHES_SDRAM + BENCHES_MODELE + BENCHES_IMAGE + BENCHES_MOTEUR + BENCHES_TRI if any(b in mb(m[0]) for m in sel)]
+        benches = [b for b in BENCHES + BENCHES_VIDEO + BENCHES_SDRAM + BENCHES_MODELE + BENCHES_IMAGE + BENCHES_MOTEUR + BENCHES_TRI + BENCHES_GEO if any(b in mb(m[0]) for m in sel)]
     role, others = {}, []
     for f in files:
         p = f if os.path.isabs(f) else os.path.join(ROOT, f)
@@ -536,6 +615,12 @@ def main():
                            capture_output=True, text=True, cwd=ROOT)
         if r.returncode != 0:
             print("ECHEC gfx/mutants.py : gfx/verif/gen_tri.py : " + (r.stdout + r.stderr)[-200:])
+            sys.exit(2)
+    if any(b.startswith("tb_ggeo") for b in benches):                   # listes de commandes et mémoire attendue de l'étape 7
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "gfx", "verif", "gen_geo.py")],
+                           capture_output=True, text=True, cwd=ROOT)
+        if r.returncode != 0:
+            print("ECHEC gfx/mutants.py : gfx/verif/gen_geo.py : " + (r.stdout + r.stderr)[-300:])
             sys.exit(2)
     print("carte : %s ; CPU : %s ; autres : %s ; bancs : %s" % (os.path.relpath(gfx0, ROOT), os.path.relpath(cpu0, ROOT),
           " ".join(os.path.relpath(p, ROOT) for p in extra0) or "-", " ".join(benches)), flush=True)

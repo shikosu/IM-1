@@ -39,6 +39,14 @@ diff_images (nombre de pixels différents et le premier).
   rejets (D = 0, face arrière), setup S12.4, règle haut-gauche, Z 16 bits et Gouraud 8.16, test Z, SET_STATE. Fonctions : tri_preparer
   (§11.2-§11.3), tri_2d_mots (les 13 mots), triangles_aleatoires et liste_triangles (listes de commandes pour les bancs du RTL).
 
+Étape 7 (§10.3, §11.1, §11.2) : la GÉOMÉTRIE, dans la classe Moteur(mem, geo=True) : SET_MATRIX (0x11), SET_VIEW (0x12), VERTEX (0x13), TRI (0x14).
+  Un VERTEX transforme le sommet par la matrice Q2.14 + translation (sat16), le projette (focale f, centre cx, cy, 1/z par K) avec une
+  division entière EXACTE (geo_projeter, diviseur séquentiel de div_sequentielle) et range (xs, ys, zs, couleur, drapeau) dans le
+  CACHE de 256 sommets ; un TRI relit trois entrées du cache, rejette (GFX_REJ) si l'une est derrière le plan proche ou hors du format
+  S12.4, puis passe par le MÊME rastériseur que TRI_2D (tri_preparer, _tri_v). Règles choisies : R21-R31 (docstring de Moteur).
+  Générateurs : scene_aleatoire (scène 3D aléatoire pour les bancs du RTL), cube (SET_MATRIX + 8 VERTEX + 12 TRI pour la démo),
+  matrice_rotation, geo_transformer, geo_projeter.
+
 Ligne de commande :
     python3 outils/gfx_model.py mire 720 sortie.ppm            (720 | 480 | petit)
     python3 outils/gfx_model.py compare a.ppm b.ppm            (aussi .hex : python3 … compare a.hex b.ppm 1280 720)
@@ -357,6 +365,10 @@ BLOC_PAGE = 128                 # mots de 16 bits d'une rafale du moteur : 64 mo
 LONGUEURS = {0x00: 1, 0x01: 5, 0x02: 3, 0x03: 6, 0x04: 6, 0x05: 7, 0x06: 2, 0x07: 3, 0x08: 1, 0x09: 2,
              0x10: 13, 0x11: 13, 0x12: 6, 0x13: 5, 0x14: 2}
 CODES_3D = (0x10, 0x11, 0x12, 0x13, 0x14)
+CODES_GEO = (0x11, 0x12, 0x13, 0x14)
+C_SET_MATRIX, C_SET_VIEW, C_VERTEX, C_TRI = 0x11, 0x12, 0x13, 0x14
+FLAG_OK, FLAG_DERRIERE, FLAG_HORS = 0, 1, 2          # drapeaux d'une entrée du cache (R22, R25)
+CACHE_INVALIDE = (None, None, None, 0, FLAG_DERRIERE)   # entrée jamais écrite : comme « derrière » (R22)
 C_NOP, C_SET_TARGET, C_CLEAR, C_FILL_RECT, C_LINE, C_BLIT, C_SET_KEY, C_SWAP, C_WAIT_VBL, C_SET_STATE = range(10)
 C_TRI_2D = 0x10
 
@@ -445,11 +457,56 @@ class Moteur:
       R19 Adresses qui dépassent 0x3FFFFF : retour à 0 (R9), pour la couleur comme pour Z.
       R20 Ordre des écritures dans un triangle : sans importance (aucun pixel n'est visité deux fois, §11.3) ; seule la voie lente
           (R17) l'impose. `rapide` (attribut) = voie numpy ligne par ligne, même résultat que la voie lente `_tri_lent` (testé).
+
+    ÉTAPE 7 : GÉOMÉTRIE (SET_MATRIX 0x11 : 13 mots ; SET_VIEW 0x12 : 6 ; VERTEX 0x13 : 5 ; TRI 0x14 : 2 ; §10.3, §11.1, §11.2), seulement si
+    Moteur(mem, geo=True) (geo=True impose tri_2d=True) ; avec geo=False (défaut) les codes 0x11-0x14 sont SAUTÉS avec leur longueur comme
+    à l'étape 6 (comportement, compteurs et `acces` identiques ; GfxCard(etape >= 7) demande geo=True). Mots dans l'ordre :
+      SET_MATRIX : m00 m01 m02 m10 m11 m12 m20 m21 m22 (Q2.14 signés : 16 384 = 1,0 ; −32 768 = −2,0) puis tx ty tz (16 bits signés) ;
+      SET_VIEW   : cx cy (S12.4 signés) f (bits [9:0]) K (16 bits non signé) NEAR (bits [14:0]) ;
+      VERTEX     : p = n (0-255) ; x y z (16 bits signés, repère de l'objet) ; c (RGB565) ;
+      TRI        : p = i0 ; mot = {i1[15:8], i2[7:0]}.
+    Valeurs au reset (§6.2) : matrice identité (m00 = m11 = m22 = 16 384, le reste 0), t = (0, 0, 0), cx = cy = 0, f = 256, K = 256,
+    NEAR = 1. Attributs : m (9 entiers signés), t (3), cx, cy, f, K, near, cache (256 entrées (xs, ys, zs, c, drapeau)).
+    RÈGLES CHOISIES QUE LE RAPPORT N'ÉCRIT PAS pour la géométrie (R21-R31) :
+      R21 Un VERTEX calcule avec la matrice, la translation, la vue et NEAR EN VIGUEUR quand il s'exécute (ordre des commandes) et range le
+          résultat dans le cache. SET_MATRIX et SET_VIEW ne touchent pas au cache : les sommets déjà rangés gardent leur projection ; il
+          faut renvoyer les VERTEX après un nouveau SET_MATRIX. Un TRI ne relit ni la matrice, ni la vue, ni NEAR (le drapeau « derrière »
+          est celui du VERTEX). Les rejets de géométrie ne dépendent donc que du cache.
+      R22 Cache au reset : 256 entrées « invalides », qui se comportent comme « derrière » (ze ≤ NEAR) : un TRI qui en utilise une est rejeté
+          (GFX_REJ + 1). Un VERTEX n remplace l'entrée n tout entière (xs, ys, zs, couleur, drapeau). Le matériel peut ne remettre à 0
+          que 256 drapeaux « valide » (pas la RAM des données). SET_MATRIX / SET_VIEW / SET_STATE n'invalident rien.
+      R23 Bits ignorés ou lus ainsi : l'octet p de SET_MATRIX et de SET_VIEW est ignoré ; f = mot & 0x3FF ; NEAR = mot & 0x7FFF ; cx, cy,
+          m··, tx, ty, tz, x, y, z lus en entiers signés de 16 bits ; K en non signé 16 bits ; c = RGB565 tel quel (16 bits).
+      R24 Calculs exacts, sans repli : produits m·x sur 32 bits signés, somme de trois produits + 8 192 sur 34 bits signés, décalage
+          arithmétique de 14 (arrondi au plus proche, demi vers le haut), + t, puis SEULEMENT sat16 ; xe·f sur 26 bits signés (f ≤ 1 023) ;
+          numérateur de qx, qy : |xe·f|·16 + (ze >> 1) < 2^29 (≤ 536 363 007) donc quotient sur 29 bits ; xs = cx + qx exact (31 bits
+          signés suffisent) PUIS test « hors format ». Aucun wrap : une valeur hors de [−32 768, 32 767] est « hors format », jamais repliée.
+      R25 VERTEX « derrière » (ze ≤ NEAR, compare signé : ze négatif ou nul est toujours derrière) : AUCUNE division ; xs, ys, zs valent
+          None (inutilisés) ; la couleur est rangée quand même. VERTEX « hors format » (xs ou ys hors [−32 768, 32 767]) : les trois
+          divisions ont eu lieu, le drapeau est « hors » ; xs, ys, zs sont rangés (exacts, non repliés) mais le TRI qui l'utilise est rejeté.
+      R26 Un TRI est rejeté UNE SEULE fois (GFX_REJ + 1), quelle que soit la raison : sommet invalide ou derrière (R22, R25), hors format,
+          puis D = 0, puis face arrière (R11 : l'ordre d'examen est celui-là ; une seule fois même si plusieurs raisons). Un TRI rejeté
+          par le cache ne lit ni n'écrit la SDRAM. Indices égaux (i0 = i1…) : sommets confondus, D = 0, rejet.
+      R27 Un TRI non rejeté par le cache est dessiné EXACTEMENT comme un TRI_2D de sommets (xs, ys, zs, c) des entrées i0, i1, i2 dans cet
+          ordre (_tri_v : même tri_preparer, mêmes R11-R20 : boîte découpée, boîte vide = pas de rejet, échange des sommets 1 et 2 qui emporte
+          z et couleur, ombrage plat = couleur de l'entrée i0 après l'échange, GFX_PIX…). zs est le z 16 bits non signé du sommet.
+      R28 zs = min(65 535, floor_div(K·65 536, ze)) : K ≥ ze donne toujours 65 535 (sans division) ; K = 0 donne zs = 0 (jamais dessiné
+          avec le test Z strict, puisque le tampon vaut au moins 0). Diviseur séquentiel : 29 pas pour qx et qy, 16 pour zs (voir
+          div_sequentielle) : mêmes résultats que la division entière.
+      R29 Une commande 0x11-0x14 dont les mots ne sont pas tous arrivés attend (R10) ; un TRI dont l'indice n'a jamais reçu de VERTEX : R22.
+      R30 `acces` gagne (geo=True) : 'vtx' = VERTEX projetés (3 divisions), 'vtx_court' = VERTEX « derrière » ; les TRI rejetés par le cache
+          comptent dans 'tri_court' (comme un rejet par D) ; seul gfx_card.py s'en sert (estimation du temps).
+      R31 (conséquence des formules, pas un choix) Sens des faces : avec la caméra x vers la droite, y vers le haut, z vers l'avant (ys = cy − qy),
+          un triangle (P0, P1, P2) de normale N = (P1 − P0) × (P2 − P0) (produit vectoriel sur les coordonnées x, y, z de la caméra) a D > 0 (face
+          AVANT) exactement quand N · P0 < 0, c'est-à-dire quand sa normale pointe vers l'observateur. Pour un objet fermé, on écrit donc les triangles
+          avec N dirigée VERS L'EXTÉRIEUR (c'est ce que fait CUBE_TRIS). Une matrice de déterminant < 0 (miroir) inverse le sens : ses faces avant
+          sont éliminées avec SET_STATE[3] = 1.
     """
 
-    def __init__(self, mem, tri_2d=False):
+    def __init__(self, mem, tri_2d=False, geo=False):
         self.mem = mem
-        self.tri_2d = tri_2d
+        self.geo = geo
+        self.tri_2d = tri_2d or geo
         self.rapide = _np is not None
         self.reset()
 
@@ -467,6 +524,15 @@ class Moteur:
         if self.tri_2d:                 # étape 6 : seulement si TRI_2D est exécuté (sinon les dictionnaires restent ceux de l'étape 5)
             self.compteurs['rej'] = 0
             self.acces.update({'tri': 0, 'tri_court': 0, 'boite': 0})
+        if self.geo:                    # étape 7 : valeurs au reset du §6.2 (matrice identité, vue, cache invalide : R22)
+            self.m = [16384, 0, 0, 0, 16384, 0, 0, 0, 16384]
+            self.t = [0, 0, 0]
+            self.cx = self.cy = 0
+            self.f = 256
+            self.K = 256
+            self.near = 1
+            self.cache = [CACHE_INVALIDE] * 256
+            self.acces.update({'vtx': 0, 'vtx_court': 0})
         self.pendant = []
 
     # ---- accès à la mémoire (par suites de mots consécutifs, avec retour à 0 après 0x3FFFFF) ----
@@ -523,7 +589,7 @@ class Moteur:
                 continue
             if i + n > len(buf):                # commande incomplète : on attend la suite
                 break
-            if code not in CODES_3D or (self.tri_2d and code == C_TRI_2D):
+            if code not in CODES_3D or (self.tri_2d and code == C_TRI_2D) or (self.geo and code in CODES_GEO):
                 self._cmd(code, p, buf[i + 1:i + n])
             i += n
         del buf[:i]
@@ -566,6 +632,16 @@ class Moteur:
             self.etat = a[0]
         elif code == C_TRI_2D:          # seulement avec tri_2d=True (voir execute)
             self._tri_2d(a)
+        elif code == C_SET_MATRIX:      # seulement avec geo=True
+            self.m = [_s16(w) for w in a[:9]]
+            self.t = [_s16(w) for w in a[9:12]]
+        elif code == C_SET_VIEW:
+            self.cx, self.cy = _s16(a[0]), _s16(a[1])
+            self.f, self.K, self.near = a[2] & 0x3FF, a[3] & 0xFFFF, a[4] & 0x7FFF      # R23
+        elif code == C_VERTEX:
+            self._vertex(p, _s16(a[0]), _s16(a[1]), _s16(a[2]), a[3] & 0xFFFF)
+        elif code == C_TRI:
+            self._tri_cache(p, (a[0] >> 8) & 0xFF, a[0] & 0xFF)
         # C_NOP : rien
 
     def _fill_rect(self, x, y, w, h, c):
@@ -651,7 +727,27 @@ class Moteur:
     # ---- TRI_2D (étape 6, §11) ----
     def _tri_2d(self, a):
         """Un TRI_2D (12 mots après l'en-tête) : §11.2 (rejets), §11.3 (setup, parcours), §11.4 (test Z), R11-R20."""
-        v = [(_s16(a[4 * i]), _s16(a[4 * i + 1]), a[4 * i + 2] & 0xFFFF, a[4 * i + 3] & 0xFFFF) for i in range(3)]
+        self._tri_v([(_s16(a[4 * i]), _s16(a[4 * i + 1]), a[4 * i + 2] & 0xFFFF, a[4 * i + 3] & 0xFFFF) for i in range(3)])
+
+    # ---- la géométrie (étape 7, §11.1, §11.2) ----
+    def _vertex(self, n, x, y, z, c):
+        """VERTEX : transformation, projection, rangement dans le cache (R21-R25, R28)."""
+        xe, ye, ze = geo_transformer(self.m, self.t, x, y, z)
+        xs, ys, zs, flag = geo_projeter(xe, ye, ze, self.cx, self.cy, self.f, self.K, self.near)
+        self.cache[n] = (xs, ys, zs, c, flag)
+        self.acces['vtx_court' if flag == FLAG_DERRIERE else 'vtx'] += 1
+
+    def _tri_cache(self, i0, i1, i2):
+        """TRI : trois entrées du cache ; rejet si l'une est invalide, derrière ou hors format (R22, R26), sinon TRI_2D (R27)."""
+        e = [self.cache[i0], self.cache[i1], self.cache[i2]]
+        if any(en[4] != FLAG_OK for en in e):
+            self.compteurs['rej'] += 1
+            self.acces['tri_court'] += 1
+            return
+        self._tri_v([(en[0], en[1], en[2], en[3]) for en in e])
+
+    def _tri_v(self, v):
+        """Un triangle de trois sommets (x, y S12.4 ; z 16 bits ; c RGB565) : rejets D = 0 et face arrière (§11.2), setup (§11.3), dessin."""
         base, W, H = self.cible
         gouraud = bool(self.etat & 4)
         st = tri_preparer(v, bool(self.etat & 8), W, H, gouraud)      # §11.2 et §11.3
@@ -775,6 +871,68 @@ def rgb565_8(c):
     """RGB565 → (R8, V8, B8) par recopie des bits de poids fort (§7.2) : {R5, R5[4:2]}, {V6, V6[5:4]}, {B5, B5[4:2]}."""
     r5, v6, b5 = (c >> 11) & 31, (c >> 5) & 63, c & 31
     return (r5 << 3) | (r5 >> 2), (v6 << 2) | (v6 >> 4), (b5 << 3) | (b5 >> 2)
+
+
+# ---- le calcul de la géométrie : §11.1 (transformation, projection), en entiers exacts ----
+def sat16(v):
+    """sat16 (§11.1) : saturation à [−32 768, 32 767]."""
+    return -32768 if v < -32768 else (32767 if v > 32767 else v)
+
+
+def geo_transformer(m, t, x, y, z):
+    """§11.1 : xe = sat16(((m00·x + m01·y + m02·z + 8192) >> 14) + tx), idem ye (m10-m12, ty) et ze (m20-m22, tz).
+    m : 9 entiers signés (Q2.14, ligne par ligne) ; t : 3 entiers signés ; x, y, z : entiers signés de 16 bits. Rend (xe, ye, ze)."""
+    return (sat16(((m[0] * x + m[1] * y + m[2] * z + 8192) >> 14) + t[0]),
+            sat16(((m[3] * x + m[4] * y + m[5] * z + 8192) >> 14) + t[1]),
+            sat16(((m[6] * x + m[7] * y + m[8] * z + 8192) >> 14) + t[2]))
+
+
+def geo_projeter(xe, ye, ze, cx, cy, f, K, near):
+    """§11.1 : projection d'un sommet (xe, ye, ze) vu de la caméra. Rend (xs, ys, zs, drapeau) :
+      ze ≤ near            → (None, None, None, FLAG_DERRIERE)    (aucune division : R25)
+      sinon                → qx = sgn(xe·f)·⌊(|xe·f|·16 + (ze >> 1)) / ze⌋  (arrondi au plus proche, sur la valeur absolue), idem qy,
+                             xs = cx + qx, ys = cy − qy (S12.4, ys vers le bas), zs = min(65 535, ⌊K·65 536 / ze⌋) ;
+                             drapeau FLAG_HORS si xs ou ys sort de [−32 768, 32 767] (|x| ou |y| ≥ 2 048 pixels), sinon FLAG_OK.
+    Les trois divisions sont des divisions entières de naturels (diviseur ze ≥ 1) : div_sequentielle donne les mêmes quotients."""
+    if ze <= near:
+        return None, None, None, FLAG_DERRIERE
+    nx, ny = xe * f, ye * f
+    qx = ((abs(nx) * 16 + (ze >> 1)) // ze) * (1 if nx > 0 else -1 if nx < 0 else 0)
+    qy = ((abs(ny) * 16 + (ze >> 1)) // ze) * (1 if ny > 0 else -1 if ny < 0 else 0)
+    xs, ys = cx + qx, cy - qy
+    zs = 65535 if K >= ze else (K * 65536) // ze
+    flag = FLAG_HORS if not (-32768 <= xs <= 32767 and -32768 <= ys <= 32767) else FLAG_OK
+    return xs, ys, zs, flag
+
+
+def div_sequentielle(n, d, nb):
+    """Division SÉQUENTIELLE (décalage-soustraction, « restoring ») que le matériel peut faire à raison d'un bit de quotient par cycle de
+    clk_core : n naturel sur nb bits, d ≥ 1. À chaque pas, de i = nb − 1 à 0 : r = 2·r + n[i] ; si r ≥ d : r = r − d et q[i] = 1.
+    Rend (q, r) avec q = n // d et r = n % d, EXACTEMENT. Registre de reste : r < d, donc 2·r + 1 < 2·d : une bascule de plus que d.
+    Pour geo_projeter : nb = 29 pour qx et qy (numérateur ≤ 536 363 007 < 2^29), diviseur ze sur 15 bits ; pour zs : si K < ze,
+    K·65 536 = {K, 16 zéros} : on part de r = K (déjà < ze) et on fait 16 pas avec des 0 (quotient sur 16 bits) ; si K ≥ ze : 65 535."""
+    assert d >= 1 and 0 <= n < (1 << nb)
+    q = r = 0
+    for i in range(nb - 1, -1, -1):
+        r = (r << 1) | ((n >> i) & 1)
+        if r >= d:
+            r -= d
+            q |= 1 << i
+    return q, r
+
+
+def geo_zs_sequentiel(K, ze):
+    """zs = min(65 535, K·65 536 // ze) par la méthode du matériel (voir div_sequentielle) : K ≥ ze → 65 535, sinon 16 pas depuis r = K."""
+    if K >= ze:
+        return 65535
+    q, r = 0, K                                           # r = K < ze : les 16 premiers pas de K·65 536 / ze sont déjà faits (quotient 0)
+    for _ in range(16):                                   # 16 pas avec des bits 0 du numérateur
+        r <<= 1
+        q <<= 1
+        if r >= ze:
+            r -= ze
+            q |= 1
+    return q
 
 
 class TriSetup:
@@ -1082,6 +1240,238 @@ def liste_triangles(rng, n, w, h, base=0, zbase=0x080200, z_init=0, **kw):
     (zbase, w × h) ne doit pas recouvrir la cible couleur (R17). Défaut du placement recommandé du §7.2 (640 × 360) : zbase = 0x080200."""
     return (_set_target(0, (base, w, h)) + _set_target(1, (zbase, w, h)) + [_hdr(C_SET_STATE), 0x0003]
             + [_hdr(C_CLEAR, 3), 0, z_init & 0xFFFF] + triangles_aleatoires(rng, n, w, h, **kw))
+
+
+# ---- les commandes de l'étape 7 (mots) et le cube de la démo ----
+def set_matrix_mots(m, t):
+    """SET_MATRIX (13 mots) : m = 9 entiers Q2.14 (ligne par ligne), t = (tx, ty, tz)."""
+    return [_hdr(C_SET_MATRIX)] + [v & 0xFFFF for v in m] + [v & 0xFFFF for v in t]
+
+
+def set_view_mots(cx, cy, f, K, near):
+    """SET_VIEW (6 mots) : cx, cy en S12.4 (1/16 de pixel), f focale en pixels (0-1 023), K (16 bits), NEAR (0-32 767)."""
+    return [_hdr(C_SET_VIEW), cx & 0xFFFF, cy & 0xFFFF, f & 0xFFFF, K & 0xFFFF, near & 0xFFFF]
+
+
+def vertex_mots(n, x, y, z, c):
+    """VERTEX (5 mots) : n = numéro dans le cache (0-255), x, y, z entiers 16 bits signés, c = RGB565."""
+    return [_hdr(C_VERTEX, n), x & 0xFFFF, y & 0xFFFF, z & 0xFFFF, c & 0xFFFF]
+
+
+def tri_mots(i0, i1, i2):
+    """TRI (2 mots) : en-tête avec p = i0, puis {i1, i2}."""
+    return [_hdr(C_TRI, i0), ((i1 & 0xFF) << 8) | (i2 & 0xFF)]
+
+
+def rot_flottant(rx=0.0, ry=0.0, rz=0.0, echelle=1.0):
+    """Matrice de rotation 3 × 3 en FLOTTANTS (angles en DEGRÉS) : R = Rz·Ry·Rx (on tourne d'abord autour de x, puis y, puis z), × échelle.
+    Repère de la caméra : x vers la droite, y vers le haut, z vers l'avant (vers la scène). Sert de référence indépendante dans les tests."""
+    import math
+    a, b, c = (math.radians(v) for v in (rx, ry, rz))
+    ca, sa, cb, sb, cc, sc = math.cos(a), math.sin(a), math.cos(b), math.sin(b), math.cos(c), math.sin(c)
+    Rx = [[1, 0, 0], [0, ca, -sa], [0, sa, ca]]
+    Ry = [[cb, 0, sb], [0, 1, 0], [-sb, 0, cb]]
+    Rz = [[cc, -sc, 0], [sc, cc, 0], [0, 0, 1]]
+    mul = lambda A, B: [[sum(A[i][k] * B[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+    R = mul(Rz, mul(Ry, Rx))
+    return [[echelle * v for v in row] for row in R]
+
+
+def matrice_rotation(rx=0.0, ry=0.0, rz=0.0, echelle=1.0):
+    """Les 9 coefficients Q2.14 (entiers signés : 16 384 = 1,0) de rot_flottant, arrondis au plus proche et bornés à [−32 768, 32 767]."""
+    return [max(-32768, min(32767, int(round(v * 16384)))) for row in rot_flottant(rx, ry, rz, echelle) for v in row]
+
+
+CUBE_COULEURS = []                      # une couleur RGB565 par sommet (Gouraud : dégradés entre les coins)
+CUBE_TRIS = []                          # 12 triangles (i0, i1, i2) ; sens tel que D > 0 quand la face regarde la caméra (voir _cube_init)
+
+
+def cube_sommet(k, taille):
+    """Sommet n° k (0-7) du cube : bits (4·bx + 2·by + bz) → (±taille, ±taille, ±taille)."""
+    return (taille if k & 4 else -taille, taille if k & 2 else -taille, taille if k & 1 else -taille)
+
+
+def _cube_init():
+    for k in range(8):
+        r, g, b = 8 + 23 * ((k >> 2) & 1), 14 + 47 * ((k >> 1) & 1), 8 + 23 * (k & 1)
+        CUBE_COULEURS.append((r << 11) | (g << 5) | b)
+    for a in range(3):                                # axe de la face
+        for sg in (-1, 1):
+            u, v = [i for i in range(3) if i != a]
+            coins = []
+            for (cu, cv) in ((-1, -1), (1, -1), (1, 1), (-1, 1)):           # tour de la face
+                p = [0, 0, 0]
+                p[a], p[u], p[v] = sg, cu, cv
+                coins.append(4 * (p[0] > 0) + 2 * (p[1] > 0) + (p[2] > 0))
+            n = [0, 0, 0]
+            n[a] = sg                                  # normale sortante
+            for t in ((coins[0], coins[1], coins[2]), (coins[0], coins[2], coins[3])):
+                P = [cube_sommet(k, 1) for k in t]
+                d1 = [P[1][i] - P[0][i] for i in range(3)]
+                d2 = [P[2][i] - P[0][i] for i in range(3)]
+                N = (d1[1] * d2[2] - d1[2] * d2[1], d1[2] * d2[0] - d1[0] * d2[2], d1[0] * d2[1] - d1[1] * d2[0])
+                CUBE_TRIS.append(t if sum(N[i] * n[i] for i in range(3)) > 0 else (t[0], t[2], t[1]))
+
+
+_cube_init()
+
+
+def cube_matrice(angle, echelle=1.0, centre=(0, 0, 700), axes=(1.0, 2.0, 0.0)):
+    """SET_MATRIX d'un cube qui a tourné de angle × axes degrés autour de x, y, z (rx = axes[0]·angle…), × échelle, centré en `centre`."""
+    return set_matrix_mots(matrice_rotation(axes[0] * angle, axes[1] * angle, axes[2] * angle, echelle), centre)
+
+
+def cube_vertex_mots(taille=150, n0=0):
+    """Les 8 VERTEX du cube (5 mots chacun), numéros n0 à n0 + 7 dans le cache, couleurs CUBE_COULEURS."""
+    w = []
+    for k in range(8):
+        w += vertex_mots(n0 + k, *cube_sommet(k, taille), CUBE_COULEURS[k])
+    return w
+
+
+def cube_tri_mots(n0=0):
+    """Les 12 TRI du cube (2 mots chacun) : les faces qui regardent la caméra sont dessinées (D > 0), les autres sont des faces arrière."""
+    w = []
+    for (i, j, k) in CUBE_TRIS:
+        w += tri_mots(n0 + i, n0 + j, n0 + k)
+    return w
+
+
+def cube(angle, taille=150, echelle=1.0, centre=(0, 0, 700), axes=(1.0, 2.0, 0.0), n0=0):
+    """Un cube plein pour la démo : SET_MATRIX (13 mots) + 8 VERTEX (40) + 12 TRI (24) = 77 mots. angle en DEGRÉS (le cube tourne de
+    axes[0]·angle autour de x, axes[1]·angle autour de y, axes[2]·angle autour de z), arête = 2 × taille × échelle (unités de l'objet),
+    centre = (tx, ty, tz) dans le repère de la caméra, sommets n0 à n0 + 7 du cache. Le SET_VIEW (focale, centre de l'écran, K, NEAR)
+    et SET_STATE ne sont pas dedans : à envoyer avant (voir vue_640x360)."""
+    return cube_matrice(angle, echelle, centre, axes) + cube_vertex_mots(taille, n0) + cube_tri_mots(n0)
+
+
+def vue_ecran(w=640, h=360, f=400, K=320, near=1):
+    """SET_VIEW pour une cible de w × h pixels : centre de l'écran au milieu (S12.4 : 16 × pixels), focale f, K, NEAR."""
+    return set_view_mots(16 * (w // 2), 16 * (h // 2), f, K, near)
+
+
+def scene_aleatoire(rng, n=8, w=640, h=360, base=0, zbase=0x080200, avec_etat=True, extremes=0.06):
+    """Scène 3D aléatoire (liste COMPLÈTE de mots de commandes) pour comparer le RTL au modèle (étape 7) : SET_TARGET (cible couleur
+    base, w, h ; plan Z zbase), SET_STATE, CLEAR couleur + Z, SET_VIEW, puis n objets. Le plan Z (zbase, w × h) ne doit pas recouvrir
+    la cible couleur (R17). Chaque objet = SET_MATRIX (rotation quelconque × échelle, parfois une matrice absurde ou aux bornes
+    ±2,0 ; translation parfois très grande) + des VERTEX + des TRI. Les cas, tirés au hasard :
+      cube       : le cube de la démo (8 VERTEX, 12 TRI, faces arrière), près ou loin, parfois à cheval sur le plan proche ;
+      nuage      : 3 à 30 sommets quelconques et des triangles pris au hasard parmi eux (indices répétés, sommets jamais envoyés) ;
+      plan proche: des sommets calculés pour que ze vaille NEAR − 1, NEAR, NEAR + 1, NEAR + 2 (rejet « ze ≤ NEAR » juste au bord), des
+                   triangles en éventail autour ;
+      grand      : sommets très loin de l'axe ou presque dans le plan de la caméra : hors format S12.4 (|x| ≥ 2 048 pixels), saturations
+                   sat16 de xe, ye, ze, zs saturé à 65 535 ;
+      cache      : les mêmes sommets redessinés avec d'autres SET_STATE (élimination des faces arrière ou non, Gouraud ou plat), VERTEX
+                   écrasés par d'autres objets (mêmes numéros), triangles qui sortent de l'écran.
+    avec_etat : intercaler des SET_STATE aléatoires ; sinon l'état reste 0x000F (test Z, écriture Z, Gouraud, faces arrière).
+    Toutes les valeurs sont des entiers 16 bits ; déterministe pour une graine donnée (rng : random.Random)."""
+    words = []
+    words += _set_target(0, (base, w, h)) + _set_target(1, (zbase, w, h)) + [_hdr(C_SET_STATE), 0x000F]
+    words += [_hdr(C_CLEAR, 3), rng.choice((0x0000, 0x2104, 0x0010)), 0]
+
+    def vue():
+        f = rng.choice((256, 300, 400, 512, rng.randrange(1, 1024), rng.randrange(1, 1024), 1023, 0, 1))
+        K = rng.choice((256, 320, 500, 1000, rng.randrange(65536), rng.randrange(1, 4000)))
+        near = rng.choice((1, 1, 1, 0, 2, 50, 200, rng.randrange(0, 600), 32767 if rng.random() < 0.03 else 5))
+        cx = 16 * (w // 2) + (rng.randrange(-16 * w, 16 * w) if rng.random() < 0.3 else 0)
+        cy = 16 * (h // 2) + (rng.randrange(-16 * h, 16 * h) if rng.random() < 0.3 else 0)
+        if rng.random() < 0.04:
+            cx, cy = rng.choice((-32768, 32767, 0, 32000)), rng.choice((-32768, 32767, 0, -32000))
+        return set_view_mots(cx, cy, f, K, near)
+
+    words += rng.choice((vue(), vue_ecran(w, h)))
+    near = {'v': 1}                                   # NEAR du dernier SET_VIEW, connu du générateur pour viser le plan proche
+
+    def noter_vue(vw):
+        near['v'] = vw[5] & 0x7FFF
+    noter_vue(words[-6:])
+    pool = list(range(256))
+    ecrits = []                                       # numéros de cache déjà envoyés
+
+    def matrice():
+        r = rng.random()
+        rot = (rng.uniform(-180, 180), rng.uniform(-180, 180), rng.uniform(-180, 180))
+        if r < extremes:                              # matrice quelconque, bornes Q2.14
+            return [rng.choice((-32768, 32767, 16384, -16384, 0, rng.randrange(-32768, 32768))) for _ in range(9)], rot, None
+        ech = rng.choice((1.0, 1.0, 0.5, rng.uniform(0.2, 1.9), 1.9))
+        return matrice_rotation(*rot, ech), rot, ech
+
+    def translation(tz_min=250, tz_max=1800):
+        if rng.random() < extremes:
+            return [rng.choice((-32768, 32767, 0, rng.randrange(-32768, 32768))) for _ in range(3)]
+        return [rng.randrange(-w, w) if rng.random() < 0.8 else rng.randrange(-4 * w, 4 * w),
+                rng.randrange(-h, h) if rng.random() < 0.8 else rng.randrange(-4 * h, 4 * h), rng.randrange(tz_min, tz_max)]
+
+    def coord_ext():
+        return rng.choice((-32768, 32767, 32766, -32767, 0, 1, -1))
+
+    def sommet_vise(R, ech, t, e):
+        """Un VERTEX (x, y, z) tel que la transformation redonne (à ± 1 près) le point e = (xe, ye, ze) de la caméra : R^T (e − t) / ech."""
+        d = [e[i] - t[i] for i in range(3)]
+        ech = ech or 1.0
+        return tuple(max(-32768, min(32767, int(round(sum(R[j][i] * d[j] for j in range(3)) / ech)))) for i in range(3))
+
+    for _ in range(n):
+        if avec_etat and rng.random() < 0.4:
+            words += [_hdr(C_SET_STATE), rng.choice((0x0F, 0x0F, 0x0F, 0x07, 0x0B, 0x03, 0x0D, 0x0E, rng.randrange(16)))]
+        if rng.random() < 0.18:
+            vw = rng.choice((vue(), vue_ecran(w, h)))
+            words += vw
+            noter_vue(vw)
+        kind = rng.choices(('cube', 'nuage', 'proche', 'grand', 'cache'), (30, 25, 18, 12, 15))[0]
+        m, rot, ech = matrice()
+        t = translation(60 if kind in ('cube', 'proche') else 250)
+        words += set_matrix_mots(m, t)
+        if kind == 'cube':
+            n0 = rng.choice((0, 0, 8, 16, rng.randrange(0, 249)))
+            taille = rng.choice((60, 150, 150, 300, rng.randrange(20, 3000)))
+            words += cube_vertex_mots(taille, n0) + cube_tri_mots(n0)
+            ecrits += list(range(n0, n0 + 8))
+        elif kind == 'nuage':
+            k = rng.randrange(3, 31)
+            idx = rng.sample(pool, k) if rng.random() < 0.5 else rng.sample(range(0, 40), min(k, 40))
+            for i in idx:
+                x, y, z = (rng.randrange(-400, 401) for _ in range(3)) if rng.random() < 0.8 else (coord_ext() for _ in range(3))
+                words += vertex_mots(i, x, y, z, rng.choice(PALETTE_TEST) if rng.random() < 0.5 else rng.randrange(65536))
+            ecrits += idx
+            for _ in range(rng.randrange(1, 41)):
+                pick = lambda: rng.choice(idx) if rng.random() < 0.95 else rng.randrange(256)
+                words += tri_mots(pick(), pick(), pick())
+        elif kind == 'proche':
+            R = rot_flottant(*rot, 1.0)
+            Rn = [[v for v in row] for row in R]
+            if ech is None:
+                m, ech = matrice_rotation(*rot, 1.0), 1.0
+                words += set_matrix_mots(m, t)
+            nr = near['v']
+            k = rng.randrange(3, 9)
+            idx = rng.sample(range(0, 60), k)
+            for i in idx:
+                dz = rng.choice((-1, 0, 1, 2, 0, 1, rng.randrange(-5, 40)))
+                e = (rng.randrange(-300, 301), rng.randrange(-200, 201), nr + dz)
+                x, y, z = sommet_vise(Rn, ech, t, e)
+                words += vertex_mots(i, x, y, z, rng.randrange(65536))
+            ecrits += idx
+            for _ in range(rng.randrange(2, 16)):
+                words += tri_mots(*(rng.choice(idx) for _ in range(3)))
+        elif kind == 'grand':
+            k = rng.randrange(3, 10)
+            idx = rng.sample(range(0, 60), k)
+            for i in idx:
+                x, y, z = (rng.choice((coord_ext(), rng.randrange(-32768, 32768))) for _ in range(3))
+                words += vertex_mots(i, x, y, z, rng.randrange(65536))
+            ecrits += idx
+            for _ in range(rng.randrange(2, 12)):
+                words += tri_mots(*(rng.choice(idx) for _ in range(3)))
+        else:                                         # cache : mêmes sommets, plusieurs états, puis écrasés
+            n0 = rng.choice((0, 0, 8))
+            words += cube_vertex_mots(rng.choice((100, 200)), n0)
+            ecrits += list(range(n0, n0 + 8))
+            for etat in (0x0F, 0x0B, 0x03, 0x07):
+                words += [_hdr(C_SET_STATE), etat] + cube_tri_mots(n0)
+            words += set_matrix_mots(matrice_rotation(*[rng.uniform(-180, 180) for _ in range(3)], 1.0), translation(250))
+            words += cube_tri_mots(n0)                # nouveaux SET_MATRIX sans nouveaux VERTEX : le cache garde l'ancienne projection (R21)
+    return words
 
 
 def _load_any(path, w=None, h=None):

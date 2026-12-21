@@ -525,7 +525,9 @@ qy = sgn(ye·f) · floor_div(|ye·f|·16 + (ze >> 1), ze)
 xs = cx + qx ;  ys = cy − qy                                  (S12.4 ; y de l'écran vers le bas)
 zs = min(65 535, floor_div(K · 65 536, ze))                    (1/z est affine à l'écran : l'interpolation linéaire est juste)
 ```
-Le sommet projeté est « hors format » si xs ou ys sort de [−32 768, 32 767] (|x| ou |y| ≥ 2 048 pixels).
+Le sommet projeté est « hors format » si xs ou ys sort de [−32 768, 32 767], c'est-à-dire x ou y < −2 048 ou ≥ +2 048 pixels
+(−2 048 px exactement est valide ; correction de l'étape 7 : la première version disait « |x| ou |y| ≥ 2 048 », qui rejetait
+aussi −2 048 ; le modèle et le RTL suivent l'intervalle).
 Les divisions se font avec un diviseur séquentiel (aucune table) : le résultat ne dépend pas de l'implémentation.
 
 ### 11.2 Rejets (triangle entier) — compteur `GFX_REJ`
@@ -1437,3 +1439,101 @@ L'étape 6 n'a pas de programme d'essai à elle : sur la carte, les triangles so
 (§26), dont chaque face passe par le même chemin `TRI_2D`. Avant l'étape 7, la seule vérification possible sur la carte
 est celle de l'étape 5 (`gfx_2d.asm`, §24.4), qui doit toujours donner « RESULTAT : OK » avec le bitstream de l'étape 6
 (le moteur 2D n'a pas changé ; seul le code 0x10 est maintenant dessiné au lieu d'être sauté).
+
+## 26. Étape 7 — la géométrie : `SET_MATRIX`, `SET_VIEW`, `VERTEX`, `TRI`
+
+### 26.1 Les fichiers
+
+| Fichier | Contenu |
+|---|---|
+| `gfx/geo_gfx.v` | `im1gfx_geo` : transformation par la matrice (1 multiplieur 18×18 en pipeline), projection (1 diviseur séquentiel, 1 bit par cycle), plan proche, test « hors format », cache de 256 sommets dans **un** bloc BSRAM (4 mots par sommet, drapeaux « devant / derrière ou invalide / hors format »), émission d'un `TRI_2D` complet de 13 mots par `TRI` accepté ; au reset du bus, balayage de 256 cycles qui invalide tout le cache |
+| `gfx/moteur_gfx.v`, `gfx/gfx_ref.v` | états `S_G1` (les mots des codes 0x11-0x14, en-tête compris, vers le module, au rythme de `in_ready`) et `S_G2` (le flux `TRI_2D` du module passe par le même chemin qu'un 0x10 lu dans la FIFO) ; plus aucun code 3D n'est sauté ; `GFX_STAT[1]` = moteur occupé ou géométrie occupée ; `GFX_REJ` additionne les rejets du triangle et ceux du cache (aucun compte perdu si les deux tombent au même cycle) |
+| `gfx/build_gfx*.tcl`, `gfx/run_gfx_tests.sh`, `tb_glink.v` | `geo_gfx.v` ajouté ; `tb_glink` par défaut à l'étape 7 (`GFX_STAT` = 0x0025 au reset : le balayage du cache n'est pas compté dans le bit 1) |
+| `tb_ggeo.v`, `gfx/verif/gen_geo.py` | bancs du vérificateur indépendant (4 bancs, 68 cas) et générateur : la mémoire attendue est calculée deux fois, par le modèle (`Moteur(geo=True)`) et par un second calcul en fractions exactes écrit d'après le rapport, qui traduit chaque `TRI` en `TRI_2D` |
+| `gfx/verif/gen_2d.py` | le banc 2D n'envoie plus aucun code 3D (cas H15 : seulement des codes inconnus) |
+| `gfx/mutants.py` | mutants G01-G40 (33 gardés) ; D09 (« 0x14 compté comme inconnu ») passe aux bancs de la géométrie |
+| `outils/gfx_model.py` | `Moteur(mem, tri_2d=True, geo=True)` : règles R21-R31 de sa docstring |
+| `outils/gfx_card.py`, `outils/test_gfx_geo_emu.py` | `GfxCard(etape=7)`, coûts mesurés sur le RTL (3 cycles par mot 3D, `VERTEX` 94, derrière le plan proche 14, `TRI` rejeté par le cache 4, accepté 17) ; test émulateur |
+| `outils/mk_gfx_cube.py`, `outils/gfx_cube.tpl`, `exemples/gfx_cube.asm`, `exemples/GFX_CUBE.IMX`, `outils/test_gfx_cube_emu.py` | démo : deux cubes en Gouraud, double tampon, mesures de débit ; les matrices et les valeurs attendues viennent du modèle (ne pas modifier `gfx_cube.asm` à la main) |
+| `gfx/verif/geo_misepoint/` | bancs de mise au point des agents RTL (module seul, moteur, bus ; gardés pour mémoire) |
+
+### 26.2 Règles que le rapport n'écrivait pas (R21-R31, les mêmes dans le RTL et le modèle)
+
+- R21 : un `VERTEX` utilise la matrice, la vue et `NEAR` en vigueur quand il s'exécute ;
+- R22 : **le reset du bus invalide les 256 entrées du cache** ; un `TRI` qui utilise une entrée jamais écrite est rejeté
+  comme si le sommet était derrière le plan proche (le rapport ne le disait pas : écrit ici) ;
+- R24 : calculs exacts (somme de trois produits + 8 192 sur 34 bits signés, puis saturation à 16 bits) ;
+- R25 : `VERTEX` derrière le plan proche (ze ≤ `NEAR`, comparaison signée) : aucune division ;
+- R26 : un `TRI` est rejeté **une seule fois** (`GFX_REJ` + 1), quelle que soit la raison ;
+- R27 : un `TRI` accepté est dessiné exactement comme le `TRI_2D` de ses trois sommets (puis D = 0 et face arrière) ;
+- R28 : zs = min(65 535, ⌊K·65 536 / ze⌋) ; K ≥ ze donne 65 535 sans division.
+- Correction du §11.1 : « hors format » = x ou y < −2 048 ou ≥ +2 048 pixels (−2 048 exactement est valide).
+
+**Comportement à connaître** (vu par le vérificateur, expliqué par l'agent RTL) : après la fin du reset du bus, la carte
+met 16 cycles de `bus_clk` (≈ 20 cycles du CPU) à se dire prête (`RDY_N`) ; pendant ce temps le pont la traite comme
+absente et une écriture est jetée (§5.5). C'est le même comportement qu'aux étapes 1-6 et que la carte E/S ; le CPU, remis
+à zéro par le même reset, met bien plus longtemps à arriver à sa première écriture graphique, et les programmes testent
+`LINK_STAT[2]` avant d'écrire. Par ailleurs, juste après le dernier mot d'un `VERTEX`, `GFX_STAT[2]` (FIFO vide) peut
+valoir 1 alors que `GFX_STAT[1]` (occupé) vaut encore 1 : un programme qui attend la fin du dessin doit tester le bit 1.
+
+### 26.3 Ce que les bancs vérifient
+
+| Banc | Vérifie |
+|---|---|
+| `gen_geo.py` (≈ 5 s) | 68 cas ; les deux calculs indépendants donnent la même mémoire, le même `GFX_REJ` et le même `GFX_PIX` ; assertions écrites à la main (ce cas doit être rejeté, celui-ci dessiné) |
+| `tb_ggeo` | 18 cas écrits à la main : matrice, translation, vue, ze ≤ `NEAR`, saturation, arrondi (n + ½), divisions extrêmes, K grand, hors format, D = 0, face arrière, sommet invalide, ordre des indices |
+| `tb_ggeo_ale` | 3 cubes et 10 listes aléatoires mêlant 2D, `TRI_2D` et géométrie |
+| `tb_ggeo_rst` | reset du bus au milieu de listes ; FIFO pleine pendant un `VERTEX` ; `GFX_STAT[1]` ; mots envoyés 25, 40 et 60 cycles après le reset, et `TRI` sur des entrées invalides pendant le balayage du cache |
+| `tb_ggeo54` | un choix des cas précédents avec `clk_core` = 54 MHz |
+| `test_gfx_geo_emu`, `test_gfx_cube_emu` | modèle et carte émulée (règles R21-R31, coûts) ; `gfx_cube.asm` dans l'émulateur : SDRAM = modèle, `GFX_REJ`, une image par trame |
+
+Chaque banc compare la SDRAM mot pour mot et lit `GFX_REJ`, `GFX_CERR`, `GFX_PIX`, `GFX_STAT[1]`, `GFX_LOST`, `GFX_ERR`,
+`GFX_FREE`. Aucun écart entre le RTL, le modèle et le second calcul n'a été trouvé.
+
+**Résultats en simulation (21 décembre 2026)** : **suite complète** (`python3 outils/run_tests_par.py -j 7`) : **139 tests,
+tous passent**, en 1 507 s. Durées des bancs de l'étape : tb_ggeo 32 s, tb_ggeo_ale 29 s, tb_ggeo_rst 74 s, tb_ggeo54 33 s,
+test_gfx_geo_emu et test_gfx_cube_emu ≈ 30 s, `mk_gfx_cube --check` « à jour ». Les bancs des étapes 1-6, de la carte E/S
+et de la carte CPU passent sans changement. Pas de contrôle croisé : l'étape 7 ne touche ni `im1_ref.v`, ni `im1emu.py`,
+ni `run_tests.sh`, ni `tb_system_ref.v` (§14).
+
+**Mutants G** (`python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v G01 … G40 -j 8 -k`, sur l'arbre intégré) : **33 mutants,
+tous détectés, chaque banc en détecte au moins un** (premier banc qui les détecte : tb_ggeo54 27, tb_ggeo 3, tb_ggeo_ale 2,
+tb_ggeo_rst 1 — l'ordre de passage des bancs décide de ce partage). Ils touchent le calcul (arrondi, signe, saturation,
+plan proche, hors format, division de zs), le cache (balayage du reset, drapeaux, indices), et le branchement (aiguillage
+0x11-0x14, attente de `in_ready`, comptage de `GFX_REJ`, `GFX_STAT[1]`, reset). Trois mutants imaginés étaient
+**équivalents** (sans effet visible) et ont été retirés : « `| geo_busy` retiré de `GFX_STAT[1]` » (le moteur n'est
+jamais au repos tant que la géométrie travaille), « sortie de `S_G2` sans attendre la fin du flux » sous une autre forme,
+et « K > ze au lieu de K ≥ ze » (la division donne 65 535 dans les deux cas). D09 (« 0x14 compté comme inconnu ») est
+maintenant détecté par tb_ggeo54.
+
+**Débit mesuré sur le RTL** (cycles de `clk_core`, banc du moteur, FIFO remplie au plus vite, cible 640×360) :
+`SET_MATRIX` 41,5 ; `SET_VIEW` 20 ; `VERTEX` 111 (95 si K ≥ ze, 31 derrière le plan proche) ; `TRI` rejeté par le cache 12,
+rejeté par D = 0 34. Une image de la démo (`CLEAR` couleur + Z, deux cubes, 24 `TRI`) : ≈ 486 700 cycles = **6,6 ms à
+74,25 MHz, soit ≈ 150 images/s au plus** ; la géométrie des deux cubes n'occupe que ≈ 2 300 cycles : c'est le remplissage
+(et le `CLEAR`) qui limite, pas la géométrie. Un petit cube (9 pixels) : ≈ 2 500 cycles, soit ≈ 30 000 cubes/s pour le
+moteur ; en pratique le CPU (77 mots par cube par la liaison) limite avant.
+
+**Synthèse (`gw_sh` 1.9.11.03, mesurée par l'agent RTL sur le même RTL que celui intégré)** :
+
+| Carte graphique | Logique | Registres | BSRAM | MULT18X18 / ALU54D | Fmax `clk_core` | Fmax `clk_pix` | Pire marge setup / hold |
+|---|---|---|---|---|---|---|---|
+| 720p | 11 401 / 20 736 (55 %) | 6 699 | 14/46 | 3 / 8 | 87,64 MHz | 100,07 MHz | +2,058 / +0,199 ns, TNS 0 |
+| 480p | 11 246 (55 %) | 6 653 | 14/46 | 3 / 8 | 83,38 MHz | 92,91 MHz (25,2 visés) | +1,475 / +0,314 ns |
+
+La géométrie coûte ≈ 960 cases de logique, 1 BSRAM et 1 multiplieur. Le pire chemin de `clk_core` est dans `tri_gfx.v` ;
+celui de la géométrie a +3,05 ns. Il reste ≈ 2 080 cases sous le plafond de 65 % de l'étape 9 pour l'étape 8.
+
+### 26.4 Mise en route, dans l'ordre (fiche d'essai)
+
+1. Bitstream de l'étape 7 (`sh gfx/gw_build.sh gfx/build_gfx.tcl <dossier>`), les trois cartes reliées comme au §20.3,
+   écran HDMI sur la carte graphique.
+2. `python3 outils/im1send.py exemples/gfx_cube.asm --follow` (ou `run gfx_cube.imx`).
+3. ≈ 0,4 s : contrôle de l'image fixe. Lire sur l'UART : `GFX_PIX`, `GFX_CERR` = 0, `GFX_LOST` = 0, `GFX_REJ` = valeur
+   attendue (faces arrière + 5 rejets mis exprès), pixels relus par la fenêtre 0xE000 tous justes. Un écart arrête le
+   programme avec « RESULTAT : ECHEC (...) » : relancer d'abord `gfx_2d.asm` (§24.4) puis `gfx_sdram.asm` (§22.4).
+4. 2 s : la scène de test (gros cube vu par trois faces, dégradés rouge-vert-bleu, petit cube qui sort de derrière).
+5. 5 s : démo animée, fond bleu sombre, gros cube qui tourne sur ses trois axes, petit cube qui tourne autour et passe
+   devant et derrière. **Aucune déchirure, aucun trou entre deux faces voisines** (règle haut-gauche), une image par trame
+   (le programme vérifie `GFX_VFRAME`).
+6. ≈ 1 s : mesures (lignes 24 à 27 de l'écran) : images/s maximum (≈ 150 attendues d'après la simulation), temps d'un
+   petit cube, triangles/s. Puis « RESULTAT : OK ». Une touche rend la main au moniteur (la carte redevient un écran de texte).

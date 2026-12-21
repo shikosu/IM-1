@@ -18,7 +18,7 @@ grun() {
     echo "$out"
     case "$out" in OK*) ;; *) status=1 ;; esac
 }
-GFX="gfx/gfx_ref.v gfx/video_gfx.v gfx/tmds_gfx.v gfx/sdram_gfx.v gfx/moteur_gfx.v gfx/tri_gfx.v"
+GFX="gfx/gfx_ref.v gfx/video_gfx.v gfx/tmds_gfx.v gfx/sdram_gfx.v gfx/moteur_gfx.v gfx/tri_gfx.v gfx/geo_gfx.v"
 ES="es/es_ref.v es/usb_host_es.v es/audio_es.v"
 
 # --- Étape 1 : la liaison (rapport 16 §5, §20) ---
@@ -97,6 +97,22 @@ done
 printf '%-21s ' test_gfx_tri_emu
 out=$(python3 outils/test_gfx_tri_emu.py 2>&1 | tail -1); echo "$out"
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+
+# --- Étape 7 : la géométrie 3D, SET_MATRIX / SET_VIEW / VERTEX / TRI (rapport 16 §10.3, §11.1-§11.2, §26) ---
+# gen_geo.py écrit les listes et la mémoire attendue (deux calculs indépendants) dans build/verif/ ; numpy requis
+python3 gfx/verif/gen_geo.py > build/gen_geo.log 2>&1 || { echo "gen_geo ECHEC (voir build/gen_geo.log)"; status=1; }
+for tb in tb_ggeo tb_ggeo_ale tb_ggeo_rst tb_ggeo54; do
+    grun $tb "" tb_ggeo.v tb_gvid.v gfx/verif/sdram_rafale_model.v im1_ref.v $GFX
+done
+printf '%-21s ' mk_gfx_cube
+out=$(python3 outils/mk_gfx_cube.py --check 2>&1 | tail -1); echo "$out"
+case "$out" in OK*) ;; *) status=1 ;; esac
+# émulateur : géométrie (modèle, carte émulée) et démo du cube (gfx_cube.asm)
+for t in test_gfx_geo_emu test_gfx_cube_emu; do
+    printf '%-21s ' $t
+    out=$(python3 outils/$t.py 2>&1 | tail -1); echo "$out"
+    case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+done
 
 # émulateur : gfx_link_test.asm (carte présente, absente, muette, fils collés, paquets mal formés)
 printf '%-21s ' test_gfx_link_emu

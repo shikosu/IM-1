@@ -11,6 +11,7 @@ add_file $D/tmds_gfx.v
 add_file $D/sdram_gfx.v
 add_file $D/moteur_gfx.v
 add_file $D/tri_gfx.v
+add_file $D/geo_gfx.v
 add_file $D/gfx_top480.v
 add_file $D/gfx_ref.cst
 add_file $D/gfx_ref480.sdc

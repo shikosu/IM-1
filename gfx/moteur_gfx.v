@@ -12,8 +12,14 @@
 //  2. Interpréteur : lit l'en-tête [15:8] code, [7:0] paramètre, puis les mots de la commande (longueur FIXE par code, §10.1).
 //     Un mot de FIFO coûte 2 cycles (lecture BSRAM à 1 cycle de latence). Codes 0x00-0x09 : exécutés. Code 0x10 TRI_2D
 //     (étape 6) : les 12 mots sont passés au module im1gfx_tri (tri_gfx.v), qui pilote ensuite l'arbitre SDRAM à la place de
-//     l'interpréteur (états S_T0 à S_T2 : départ, attente de busy, attente de la fin). Codes 3D 0x11-0x14 (§10.3, étapes 7 et 8) :
-//     SAUTÉS avec leur longueur complète (13, 6, 5, 2 mots), sans effet, sans compter GFX_CERR (décision de l'étape 5). Tout autre code : en-tête seul sauté, cmd_unknown (GFX_CERR + 1).
+//     l'interpréteur (états S_T0 à S_T2 : départ, attente de busy, attente de la fin). Codes 3D 0x11-0x14 (§10.3, étape 7) :
+//     SET_MATRIX, SET_VIEW, VERTEX, TRI (13, 6, 5, 2 mots) sont envoyés, mot par mot, en-tête compris, au module de géométrie
+//     im1gfx_geo (gfx/geo_gfx.v, instancié ICI) : état S_G1 = envoi d'un mot (attente de in_ready), S_G2 = attente de la fin de la
+//     commande. Quand un TRI est accepté, la géométrie rend un TRI_2D COMPLET de 13 mots (0x1000, puis 12 mots) : le moteur les
+//     lit en S_G2 (out_ready = 1), les passe à tri_gfx comme s'il lisait un 0x10 dans la FIFO (tw_we/tw_i/tw_d), puis lance le
+//     triangle (états S_T1, S_T2) ; la commande suivante n'est lue qu'après la fin du triangle. Un TRI rejeté par le cache ne
+//     produit aucun mot : impulsion geo_rej (GFX_REJ + 1). GFX_STAT[1] (busy) comprend le busy de la géométrie.
+//     Tout autre code : en-tête seul sauté, cmd_unknown (GFX_CERR + 1).
 //
 //  3. RÈGLES CHOISIES (le rapport ne les écrit pas) :
 //     R1  au reset les trois surfaces (cible, source) valent base 0, W = H = 0 (cible vide : rien ne se dessine avant le
@@ -61,7 +67,7 @@ module im1gfx_moteur #(
     output wire         cmd_lost,            // impulsion : mot jeté (FIFO pleine)
     output wire         cmd_unknown,         // impulsion : commande inconnue sautée
     output wire [10:0]  free,                // GFX_FREE : places libres (0 à 1 024)
-    output wire         busy,                // GFX_STAT[1]
+    output wire         busy,                // GFX_STAT[1] : moteur occupé, FIFO non vide ou géométrie occupée
     output wire         empty,               // GFX_STAT[2]
     input  wire         rd_pix,              // lecture de GFX_PIX (remise à 0)
     output wire [15:0]  pix_cnt,             // GFX_PIX
@@ -78,6 +84,7 @@ module im1gfx_moteur #(
     output reg  [15:0]  tw_d,
     output reg          tri_go,              // impulsion : dessiner le triangle
     input  wire         tri_busy,            // 1 pendant le dessin
+    output wire         geo_rej,             // impulsion : triangle 3D rejeté par le cache de la géométrie (GFX_REJ + 1, R26)
     input  wire [1:0]   pix_add,             // mots de 16 bits écrits par le triangle (1 cycle après)
     // ---- SWAP / WAIT_VBL (avec le cœur) ----
     output reg          swap_wr,             // impulsion : écrire DISP_BASE_H/L (comme une écriture directe)
@@ -144,8 +151,9 @@ module im1gfx_moteur #(
         S_BL0  = 30, S_BL1  = 31, S_BL2 = 32, S_BL3 = 33, S_BL4 = 34, S_BL5 = 35, S_BL6 = 36,
         S_BL7  = 37, S_BL8  = 38, S_BL9 = 39, S_BL10 = 40, S_BL11 = 41,
         S_BS0  = 42, S_BS1  = 43, S_BS2 = 44, S_BS3 = 45, S_BS4 = 46, S_BS5 = 47, S_BS6 = 48,
-        S_T0   = 49, S_T1   = 50, S_T2  = 51;       // TRI_2D : départ, attente de busy, attente de la fin
-    localparam NS = 52;
+        S_T0   = 49, S_T1   = 50, S_T2  = 51,       // TRI_2D : départ, attente de busy, attente de la fin
+        S_G1   = 52, S_G2   = 53;                   // 3D (étape 7) : envoi d'un mot à la géométrie, attente de la fin de la commande
+    localparam NS = 54;
 
 
     reg  [NS-1:0] sh;                             // état : un bit par état (one-hot : décodage nul, timing)
@@ -158,7 +166,24 @@ module im1gfx_moteur #(
     reg  [15:0] pr0, pr1, pr2, pr3, pr4, pr5;     // paramètres de la commande
     reg         unk_r;
     assign cmd_unknown = unk_r;
-    assign busy = ~sh[S_IDLE] | (fcnt != 11'd0);
+    wire        geo_busy;
+    assign busy = ~sh[S_IDLE] | (fcnt != 11'd0) | geo_busy;
+
+    // ---- géométrie 3D (étape 7) : entrée = les mots des commandes 0x11-0x14 ; sortie = le flux TRI_2D (13 mots) ----
+    reg  [15:0] gd;                               // mot en cours d'envoi à la géométrie
+    reg  [3:0]  oc;                               // mots du flux TRI_2D déjà lus (0 = l'en-tête 0x1000 est attendu)
+    reg         g_tri;                            // le 12e mot du triangle vient d'être passé à tri_gfx : lancer le dessin
+    wire        g_in_ready, g_out_valid;
+    wire [15:0] g_out_data;
+    function is3d;
+        input [7:0] c;
+        is3d = (c >= 8'h11) && (c <= 8'h14);
+    endfunction
+    im1gfx_geo u_geo (
+        .clk(clk), .rst_n(rst_n),
+        .in_valid(sh[S_G1]), .in_ready(g_in_ready), .in_data(gd),
+        .out_valid(g_out_valid), .out_ready(sh[S_G2]), .out_data(g_out_data),
+        .rej_cache(geo_rej), .busy(geo_busy));
 
     // nombre de mots de paramètres (hors en-tête) de chaque code (§10.2, §10.3)
     function [3:0] plen;
@@ -181,7 +206,7 @@ module im1gfx_moteur #(
             8'h01: dispatch = S_TG;   8'h02: dispatch = S_CL0;  8'h03: dispatch = S_FR0;  8'h04: dispatch = S_LN0;
             8'h05: dispatch = S_BL0;  8'h06: dispatch = S_KY;   8'h07: dispatch = S_SW0;  8'h08: dispatch = S_VBL;
             8'h09: dispatch = S_ST;   8'h10: dispatch = S_T0;
-            default: dispatch = S_IDLE;                      // NOP, 3D sautés (sauf TRI_2D)
+            default: dispatch = S_IDLE;                      // NOP (les codes 3D ne passent pas ici : états S_G1/S_G2)
         endcase
     endfunction
 
@@ -242,7 +267,7 @@ module im1gfx_moteur #(
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            sh <= (52'd1 << S_IDLE); mw_ret <= S_IDLE; ishdr <= 1'b1; hdr <= 16'd0; fidx <= 4'd0; fnum <= 4'd0;
+            sh <= (54'd1 << S_IDLE); gd <= 16'd0; oc <= 4'd0; g_tri <= 1'b0; mw_ret <= S_IDLE; ishdr <= 1'b1; hdr <= 16'd0; fidx <= 4'd0; fnum <= 4'd0;
             pr0 <= 16'd0; pr1 <= 16'd0; pr2 <= 16'd0; pr3 <= 16'd0; pr4 <= 16'd0; pr5 <= 16'd0; unk_r <= 1'b0;
             tb <= 22'd0; zb <= 22'd0; sb <= 22'd0; tW <= 16'd0; tH <= 16'd0; sW <= 16'd0; sH <= 16'd0;
             st_state <= 16'h0003; st_key <= 16'd0;
@@ -267,6 +292,7 @@ module im1gfx_moteur #(
                     if (ishdr) begin
                         hdr <= fq; fidx <= 4'd0; fnum <= plen(fq[15:8]);
                         if (!known(fq[15:8])) begin unk_r <= 1'b1; `GO(S_FG, S_IDLE) end
+                        else if (is3d(fq[15:8])) begin gd <= fq; ishdr <= 1'b0; `GO(S_FG, S_G1) end        // 3D : en-tête → géométrie
                         else if (plen(fq[15:8]) == 4'd0) `GO(S_FG, dispatch(fq[15:8]))
                         else begin ishdr <= 1'b0; `GO(S_FG, S_FQ) end
                     end else begin
@@ -277,9 +303,29 @@ module im1gfx_moteur #(
                         endcase
                         if (hdr[15:8] == 8'h10) begin tw_we <= 1'b1; tw_i <= fidx; tw_d <= fq; end      // TRI_2D : mot → module triangle
                         fidx <= fidx + 4'd1;
-                        if (fidx + 4'd1 == fnum) `GO(S_FG, dispatch(hdr[15:8]))
+                        if (is3d(hdr[15:8])) begin gd <= fq; `GO(S_FG, S_G1) end                        // 3D : mot → géométrie
+                        else if (fidx + 4'd1 == fnum) `GO(S_FG, dispatch(hdr[15:8]))
                         else `GO(S_FG, S_FQ)
                     end
+                end
+                // ---------------- 3D (étape 7) : géométrie ----------------
+                // S_G1 : le mot gd est présenté (in_valid = 1) jusqu'à ce que in_ready = 1 (transfert à ce front) ; fidx = nombre de
+                // mots de paramètres déjà envoyés (0 pour l'en-tête) ; après le dernier mot : S_G2.
+                if (sh[S_G1]) if (g_in_ready) begin
+                    if (fidx == fnum) `GO(S_G1, S_G2) else `GO(S_G1, S_FQ)
+                end
+                // S_G2 : lecture du flux TRI_2D (s'il y en a un), départ du dessin, puis fin quand la géométrie n'est plus occupée
+                if (sh[S_G2]) begin
+                    if (g_out_valid) begin                                    // mot transféré à ce front (out_ready = 1)
+                        if (oc == 4'd0) oc <= 4'd1;                           // en-tête 0x1000 : rien à garder
+                        else begin
+                            tw_we <= 1'b1; tw_i <= oc - 4'd1; tw_d <= g_out_data;    // mots 1 à 12 : comme un 0x10 lu dans la FIFO
+                            if (oc == 4'd12) begin oc <= 4'd0; g_tri <= 1'b1; end
+                            else oc <= oc + 4'd1;
+                        end
+                    end
+                    if (g_tri) begin g_tri <= 1'b0; tri_go <= 1'b1; `GO(S_G2, S_T1) end       // tw_we du dernier mot vu : départ
+                    else if (!geo_busy && oc == 4'd0 && !g_out_valid) `GO(S_G2, S_IDLE)
                 end
                 if (sh[S_MW]) if (!mu_go && !mu_busy) `GO(S_MW, mw_ret)           // attente d'une multiplication
                 if (sh[S_WD]) if (bx_idle) `GO(S_WD, S_IDLE)                      // attente de la fin du dernier transfert

@@ -38,7 +38,7 @@
 //        0xF0AE  GFX_SDCAL  L/É  [1:0] rd_extra, [2] front de capture (0 montant, 1 descendant) ; SDCAL_INIT au reset
 //                                LOCAL ; écrire avec [15] = 1 relance l'auto-test (avec le nouveau réglage)
 //        0xF0AF  GFX_LEDS   L/É  [6] = 1 : les LEDs montrent [5:0] ; 0 : LEDs d'état (§8.5)
-//        0xF0B0  GFX_REJ    L    triangles TRI_2D rejetés (D = 0, ou D < 0 avec élimination des faces arrière), remis à 0 à la lecture (étape 6)
+//        0xF0B0  GFX_REJ    L    triangles TRI_2D rejetés (D = 0, ou D < 0 avec élimination des faces arrière) + triangles 3D rejetés par le cache (§11.2), remis à 0 à la lecture (étapes 6 et 7)
 //        0xF0B2  GFX_CERR   L    commandes inconnues sautées, remis à 0 à la lecture (lu 0 jusqu'à l'étape 5)
 //        0xF0B3  GFX_LOST   L    mots de commande perdus, remis à 0 à la lecture (lu 0 jusqu'à l'étape 5)
 //      0xF0A3 GFX_CMD : écriture acceptée et ignorée (étape 5). La carte ne retient JAMAIS l'ACK d'une écriture à
@@ -595,6 +595,7 @@ module im1gfx_core #(
     wire        cmd_lost;                 // impulsion « mot de GFX_CMD jeté, FIFO de commandes pleine » (moteur, 5.7b)
     wire        rd_rej  = c_re & z_reg & (c_a[4:0] == 5'h10);       // lecture de GFX_REJ (0xF0B0)
     wire        tri_rej;                  // impulsion « triangle rejeté » (TRI_2D, 5.7c)
+    wire        geo_rej;                  // impulsion « triangle 3D rejeté par le cache de la géométrie » (étape 7, moteur)
     wire        rd_pix  = c_re & z_reg & (c_a[4:0] == 5'h11);       // lecture de GFX_PIX (0xF0B1)
     wire        rd_cerr = c_re & z_reg & (c_a[4:0] == 5'h12);       // lecture de GFX_CERR (0xF0B2)
     wire        rd_lost = c_re & z_reg & (c_a[4:0] == 5'h13);       // lecture de GFX_LOST (0xF0B3)
@@ -704,8 +705,10 @@ module im1gfx_core #(
             else if (win_rv)    resp_data_r <= win_q;
             if (resp_go) resp_tgl_r <= ~resp_tgl_r;
             // compteurs remis à 0 par leur lecture (la valeur d'AVANT est rendue : c_rdata est pris au même front)
-            if (rd_rej) rej_cnt <= {15'd0, tri_rej};
-            else if (tri_rej) rej_cnt <= rej_cnt + 16'd1;
+            // GFX_REJ : rejets du triangle (tri_rej) + rejets du cache de la géométrie (geo_rej) ; les deux impulsions ne tombent
+            // en principe jamais au même cycle, mais on les additionne pour ne perdre aucun compte
+            if (rd_rej) rej_cnt <= {15'd0, tri_rej} + {15'd0, geo_rej};
+            else rej_cnt <= rej_cnt + {15'd0, tri_rej} + {15'd0, geo_rej};
             if (rd_cerr) cerr_cnt <= {15'd0, cmd_unknown};
             else if (cmd_unknown) cerr_cnt <= cerr_cnt + 16'd1;
             if (rd_lost) begin lost_cnt <= {15'd0, cmd_lost}; lost_flag <= cmd_lost; end
@@ -883,7 +886,7 @@ module im1gfx_core #(
         .free(mot_free), .busy(mot_busy), .empty(mot_empty), .rd_pix(rd_pix), .pix_cnt(mot_pix),
         .st_state(mot_state), .st_key(mot_key),
         .o_tb(o_tb), .o_zb(o_zb), .o_tw(o_tw), .o_th(o_th),
-        .tw_we(tw_we), .tw_i(tw_i), .tw_d(tw_d), .tri_go(tri_go), .tri_busy(tri_busy), .pix_add(tri_pix),
+        .tw_we(tw_we), .tw_i(tw_i), .tw_d(tw_d), .tri_go(tri_go), .tri_busy(tri_busy), .geo_rej(geo_rej), .pix_add(tri_pix),
         .swap_wr(swap_wr), .swap_h(swap_h), .swap_l(swap_l), .swap_pend(swap_pend), .vb_new(vb_new),
         .req(mot_req), .we(mot_we), .addr(mot_addr), .len(mot_len), .ack(sd_ack[2] & ~tri_busy), .wreq(sd_wreq[2] & ~tri_busy),
         .wdata(mot_wdata), .wmask(mot_wmask), .rvalid(sd_rv[2] & ~tri_busy), .rdata(sd_rdata)
