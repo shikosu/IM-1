@@ -20,6 +20,14 @@
 //                             (le bit 2 est remis à 0 par la lecture de KBD_STATUS) : EXACTEMENT les bits d'avant
 //    0xF001  KBD_DATA     L   lecture : retire un événement {modificateurs, code} (16 mots de FIFO) ; 0 si la FIFO est vide
 //    0xF002  KBD_LEDS     L/É mémorisé seulement (SET_REPORT : plus tard), comme sur la carte CPU
+//  SOURIS et ÉTAT DES TOUCHES (contrat : rapport 01 d'Irchystem ; lecture seule ; module im1es_entrees) :
+//    0xF003  SOU_ETAT     L   [2:0] boutons enfoncés maintenant (gauche, droit, milieu), [6:4] appuis arrivés depuis la dernière
+//                             lecture (même ordre, la lecture les remet à 0), [8] souris prête ; 0 sans souris
+//    0xF004  SOU_X        L   somme de tous les déplacements, droite = +, modulo 65 536 (la lecture ne change rien)
+//    0xF005  SOU_Y        L   pareil, bas = +
+//    0xF006, 0xF007           réservés (0)
+//    0xF008-0xF00F TOUCHES L  touche de code HID c (4 à 0x6F) enfoncée : bit c & 15 du mot 0xF008 + (c >> 4) ; 0xF00F [7:0] : octet
+//                             des modificateurs ; tout à 0 sans clavier
 //  Les hôtes USB (usb_host_es.v, écrit à la main depuis l'étape 5) tournent sur 48 MHz, produits par une PLL à partir du
 //  quartz de CETTE carte ; les événements passent dans le domaine du bus par la même poignée de main « toggle » que sur la
 //  carte CPU.
@@ -32,9 +40,9 @@
 //  (15 750 Hz = 25,2 MHz / 1 600), Bad Apple ne peut pas se décaler. Broches : es_ref.cst (hp_bck, hp_ws, hp_din, pa_en).
 //  Étape 5 (rapport 15 §11) : DEUX ports USB-A, low-speed ET full-speed, « n'importe quel appareil sur n'importe quel port » :
 //    0xF080  USB_PORTS    L    octet bas = port 1 (broches 41/42), octet haut = port 2 (broches 72/71) ; dans chaque octet :
-//                              [0] appareil connecté, [1] full-speed, [3:2] type (0 rien, 1 clavier, 2 clé, 3 non géré),
-//                              [4] prêt (clavier en scrutation / clé configurée)
-//  Un seul clavier et une seule clé pour les deux ports : le 2e du même type est « non géré ». Le clavier marche sur les deux
+//                              [0] appareil connecté, [1] full-speed, [3:2] type (0 rien, 1 clavier, 2 clé, 3 non géré ou souris),
+//                              [4] prêt (clavier ou souris en scrutation / clé configurée), [5] c'est la souris (avec le type 3)
+//  Un seul clavier, une seule clé, une seule souris pour les deux ports : le 2e du même type est « non géré ». Le clavier marche sur les deux
 //  ports (mêmes registres 0xF000-0xF002).
 //  Étape 6 (rapport 15 §18) : LECTURE DE SECTEURS d'une clé USB (protocole BOT + commandes SCSI, moteur im1es_ubot de
 //  usb_host_es.v) ; la clé se voit comme un disque de secteurs de 512 octets :
@@ -66,6 +74,7 @@
 //  Contenu :
 //    1. im1es_link    esclave du bus (réception des paquets, réponse, ACK)
 //    2. im1es_core    registres de la carte + LEDs ; sans primitive Gowin (simulable tel quel)
+//    2b. im1es_entrees  souris et état des touches : rapports USB → SOU_ETAT, SOU_X, SOU_Y, TOUCHES (horloge du bus)
 //    3. im1es_ws_off  maintient éteinte la LED RGB WS2812 (copie de im1r_ws_off)
 //    3b. im1es_uart   UART 8N1 avec FIFO de réception de 16 octets (copie de im1r_uart de la carte CPU)
 //    4. im1es_top     sommet pour la Tang Nano 20K (brochage : es_ref.cst) ; la PLL 48 MHz est ici
@@ -241,15 +250,20 @@ module im1es_core #(
     );
 
     // ---- Ports USB (étape 5) : 2 hôtes low-speed / full-speed sur clk_usb (48 MHz) ----
-    // Chaque port détecte la vitesse de l'appareil, l'énumère et le classe (clavier, clé, autre). Un seul clavier et une seule
-    // clé pour les deux ports (arbitres) : le 2e du même type devient « non géré ». Les événements du clavier passent au domaine
-    // du bus par une poignée de main « toggle » (comme avant), un canal par port, puis dans la même FIFO de 16 mots.
+    // Chaque port détecte la vitesse de l'appareil, l'énumère et le classe (clavier, clé, souris, autre). Un seul clavier, une seule
+    // clé et une seule souris pour les deux ports (arbitres) : le 2e du même type devient « non géré ». Les événements du clavier passent
+    // au domaine du bus par une poignée de main « toggle » (comme avant), un canal par port, puis dans la même FIFO de 16 mots.
+    // Un 2e canal par port, avec la même poignée de main, porte les rapports entiers du clavier et de la souris (im1es_entrees).
     wire        w_k1, w_k2, w_d1, w_d2, o_k1, o_k2, o_d1, o_d2, b_k1, b_k2, b_d1, b_d2;
     wire [15:0] ev_data1, ev_data2;
     wire        ev_tgl1, ev_tgl2;
     reg         ev_ack1, ev_ack2;
     wire [3:0]  usb_step, usb_step2;
     wire [1:0]  dtype1, dtype2;
+    wire        w_s1, w_s2, o_s1, o_s2, b_s1, b_s2;       // arbitre de la souris
+    wire        sou1, sou2;                               // ce port a la souris
+    wire [63:0] rp_data1, rp_data2;                       // rapports entiers
+    wire        rp_sou1, rp_sou2, rp_tgl1, rp_tgl2, rp_ack1, rp_ack2;
     wire        fs1, fs2, enum1, enum2, conn1, conn2, err1, err2, idle1, idle2;
     wire        line_j = idle1;                           // diagnostic LED_MODE 3 : la ligne du port 1 est à J ou K
     wire        usb_err = err1 | err2;
@@ -267,12 +281,15 @@ module im1es_core #(
     wire [15:0] bwd1, bwd2, dg1, dg2;
     im1es_uarb u_arb_k (.clk(clk_usb), .rst_n(rst_usb_n), .want1(w_k1), .want2(w_k2), .own1(o_k1), .own2(o_k2), .busy1(b_k1), .busy2(b_k2));
     im1es_uarb u_arb_d (.clk(clk_usb), .rst_n(rst_usb_n), .want1(w_d1), .want2(w_d2), .own1(o_d1), .own2(o_d2), .busy1(b_d1), .busy2(b_d2));
+    im1es_uarb u_arb_s (.clk(clk_usb), .rst_n(rst_usb_n), .want1(w_s1), .want2(w_s2), .own1(o_s1), .own2(o_s2), .busy1(b_s1), .busy2(b_s2));
     im1es_uhost #(.MS_TICKS(USB_MS_TICKS), .POLL_MS(USB_POLL_MS), .BOT_TO_MS(USB_BOT_TO_MS), .BOT_RETRY_MS(USB_BOT_RETRY_MS)) u_usb1 (
         .clk(clk_usb), .rst_n(rst_usb_n),
         .dp_i(usb_dp_i), .dm_i(usb_dm_i), .dp_o(usb_dp_o), .dm_o(usb_dm_o), .oe(usb_oe),
         .want_kbd(w_k1), .want_dsk(w_d1), .own_kbd(o_k1), .own_dsk(o_d1), .busy_kbd(b_k1), .busy_dsk(b_d1),
+        .want_sou(w_s1), .own_sou(o_s1), .busy_sou(b_s1),
         .ev_data(ev_data1), .ev_tgl(ev_tgl1), .ev_ack_tgl(ev_ack1),
-        .step(usb_step), .dtype(dtype1), .fs(fs1), .enumerated(enum1), .connected(conn1), .err_seen(err1), .line_idle(idle1),
+        .rp_data(rp_data1), .rp_sou(rp_sou1), .rp_tgl(rp_tgl1), .rp_ack_tgl(rp_ack1),
+        .step(usb_step), .dtype(dtype1), .sou(sou1), .fs(fs1), .enumerated(enum1), .connected(conn1), .err_seen(err1), .line_idle(idle1),
         .cmd_go(cg1), .cmd_lba(lba_cmd), .cmd_wr(wr_cmd), .txr_idx(txi1), .txr_q(txr_q),
         .dsk_present(dp1), .dsk_ready(dr1), .dsk_busy(db1), .dsk_done(dd1), .dsk_code(dc1), .dsk_sense(ds1), .dsk_size(dz1),
         .bw_we(bwe1), .bw_idx(bwi1), .bw_data(bwd1), .dsk_dbg(dg1)
@@ -281,8 +298,10 @@ module im1es_core #(
         .clk(clk_usb), .rst_n(rst_usb_n),
         .dp_i(usb2_dp_i), .dm_i(usb2_dm_i), .dp_o(usb2_dp_o), .dm_o(usb2_dm_o), .oe(usb2_oe),
         .want_kbd(w_k2), .want_dsk(w_d2), .own_kbd(o_k2), .own_dsk(o_d2), .busy_kbd(b_k2), .busy_dsk(b_d2),
+        .want_sou(w_s2), .own_sou(o_s2), .busy_sou(b_s2),
         .ev_data(ev_data2), .ev_tgl(ev_tgl2), .ev_ack_tgl(ev_ack2),
-        .step(usb_step2), .dtype(dtype2), .fs(fs2), .enumerated(enum2), .connected(conn2), .err_seen(err2), .line_idle(idle2),
+        .rp_data(rp_data2), .rp_sou(rp_sou2), .rp_tgl(rp_tgl2), .rp_ack_tgl(rp_ack2),
+        .step(usb_step2), .dtype(dtype2), .sou(sou2), .fs(fs2), .enumerated(enum2), .connected(conn2), .err_seen(err2), .line_idle(idle2),
         .cmd_go(cg2), .cmd_lba(lba_cmd), .cmd_wr(wr_cmd), .txr_idx(txi2), .txr_q(txr_q),
         .dsk_present(dp2), .dsk_ready(dr2), .dsk_busy(db2), .dsk_done(dd2), .dsk_code(dc2), .dsk_sense(ds2), .dsk_size(dz2),
         .bw_we(bwe2), .bw_idx(bwi2), .bw_data(bwd2), .dsk_dbg(dg2)
@@ -290,12 +309,14 @@ module im1es_core #(
 
     // USB_PORTS (0xF080) : état des deux ports, enregistré sur clk_usb puis passé dans le domaine du bus (2 bascules).
     //   octet bas = port 1, octet haut = port 2 ; dans chaque octet : [0] appareil connecté, [1] full-speed, [3:2] type
-    //   (0 rien, 1 clavier, 2 clé, 3 non géré), [4] prêt (clavier en scrutation / clé configurée)
+    //   (0 rien, 1 clavier, 2 clé, 3 non géré ou souris), [4] prêt (clavier ou souris en scrutation / clé configurée), [5] souris
     reg [15:0] ports_u;
-    reg        kbr_u;
+    reg        kbr_u;                     // un clavier est en scrutation (étape 8 ; une souris y est aussi : on l'écarte)
+    reg        sor_u;                     // la souris est en scrutation
     always @(posedge clk_usb) begin
-        ports_u <= {3'b000, enum2, dtype2, fs2, conn2, 3'b000, enum1, dtype1, fs1, conn1};
-        kbr_u   <= (usb_step == 4'd8) | (usb_step2 == 4'd8);
+        ports_u <= {2'b00, sou2, enum2, dtype2, fs2, conn2, 2'b00, sou1, enum1, dtype1, fs1, conn1};
+        kbr_u   <= ((usb_step == 4'd8) & ~sou1) | ((usb_step2 == 4'd8) & ~sou2);
+        sor_u   <= ((usb_step == 4'd8) &  sou1) | ((usb_step2 == 4'd8) &  sou2);
     end
     reg [15:0] ports_s1, ports_s2;
     reg [1:0]  enum_s;                    // un clavier est prêt (sur l'un ou l'autre port)
@@ -337,6 +358,17 @@ module im1es_core #(
         end
     end
     always @(posedge clk) begin ports_s1 <= ports_u; ports_s2 <= ports_s1; end
+
+    // ---- Souris et état des touches (0xF003 à 0xF00F) ----
+    wire [15:0] sou_etat, sou_x, sou_y, touches;
+    im1es_entrees u_ent (
+        .clk(clk), .rst_n(rst_n),
+        .rp_data1(rp_data1), .rp_sou1(rp_sou1), .rp_tgl1(rp_tgl1), .rp_ack1(rp_ack1),
+        .rp_data2(rp_data2), .rp_sou2(rp_sou2), .rp_tgl2(rp_tgl2), .rp_ack2(rp_ack2),
+        .kbd_ok(enum_s[1]), .sou_ok_u(sor_u),
+        .lu_etat(reg_re & (reg_addr == 8'h03)), .mot(reg_addr[2:0]),
+        .sou_etat(sou_etat), .sou_x(sou_x), .sou_y(sou_y), .touches(touches)
+    );
 
     // =========================================================================
     // Clé USB (étape 6) : registres 0xF081 à 0xF08A, tampon d'un secteur (256 mots), passages de domaine
@@ -473,13 +505,18 @@ module im1es_core #(
         end
     end
     // Lecture : reg_rdata est prêt le cycle qui suit l'impulsion reg_re (l'esclave l'attend).
-    // Seule la lecture de UART_DATA (0xF041) a un effet : elle retire l'octet de la FIFO ; reg_rdata est pris
-    // sur le MÊME front que ce retrait, donc il contient l'octet d'avant (et l'esclave le lit 1 cycle plus tard).
+    // Quand une lecture a un effet (UART_DATA 0xF041 retire l'octet de la FIFO, SOU_ETAT 0xF003 remet les appuis à 0…), reg_rdata est
+    // pris sur le MÊME front que cet effet, donc il contient la valeur d'avant (et l'esclave le lit 1 cycle plus tard).
     always @(posedge clk) begin
         case (reg_addr)
             8'h00: reg_rdata <= {13'd0, f_ovf, enum_s[1], ~f_empty};   // KBD_STATUS
             8'h01: reg_rdata <= f_empty ? 16'h0000 : fifo[f_rd];       // KBD_DATA (valeur d'AVANT le retrait)
             8'h02: reg_rdata <= kbd_leds;
+            8'h03: reg_rdata <= sou_etat;                               // SOU_ETAT (valeur d'AVANT la remise à 0 des appuis)
+            8'h04: reg_rdata <= sou_x;
+            8'h05: reg_rdata <= sou_y;
+            8'h08, 8'h09, 8'h0A, 8'h0B, 8'h0C, 8'h0D, 8'h0E, 8'h0F:
+                   reg_rdata <= touches;                                // TOUCHES, mot reg_addr[2:0]
             8'h30: reg_rdata <= {10'd0, leds_reg};
             8'h31: reg_rdata <= {14'd0, b2_s[1], b1_s[1]};
             8'h40: reg_rdata <= {14'd0, uart_ready, uart_valid};
@@ -535,6 +572,86 @@ module im1es_core #(
         end
     wire [5:0] usb_diag = {j_glitch, s_enum, s_rst, s_conn, j_seen, ru_s[1]};
     assign leds = (LED_MODE == 3) ? usb_diag : (leds_set ? leds_reg : health);
+endmodule
+
+
+// =============================================================================
+// 2b. Souris et état des touches (contrat : rapport 01 d'Irchystem)
+// =============================================================================
+//  Reçoit les rapports entiers du clavier et de la souris (8 octets, octet 0 dans [7:0]), un canal par port USB, par la même poignée de
+//  main « toggle » que les événements du clavier : la bascule est synchronisée (2 bascules), et tant qu'elle diffère de l'acquittement il y
+//  a un rapport à prendre. Le port ne touche pas à ses 8 octets avant l'acquittement : chaque rapport est pris une fois, et une seule.
+//  Un rapport par cycle ; si les deux ports en ont un en même temps, le port 2 attend un cycle.
+//
+//  Souris : octet 0 = boutons, octets 1 et 2 = déplacements signés sur 8 bits, ajoutés à deux compteurs de 16 bits.
+//  Clavier : on garde le rapport tel quel (modificateurs + 6 codes) et chaque mot de la carte de 128 bits est calculé à la lecture :
+//  il faut 56 bascules au lieu de 128, et un rapport change toute la carte d'un seul coup.
+module im1es_entrees (
+    input  wire        clk,               // horloge du bus
+    input  wire        rst_n,
+    // ---- rapports des deux ports (domaine clk_usb) ----
+    input  wire [63:0] rp_data1, rp_data2,
+    input  wire        rp_sou1, rp_sou2,  // 1 : rapport de la souris, 0 : du clavier
+    input  wire        rp_tgl1, rp_tgl2,
+    output reg         rp_ack1, rp_ack2,
+    // ---- état ----
+    input  wire        kbd_ok,            // un clavier est prêt (déjà synchronisé)
+    input  wire        sou_ok_u,          // la souris est prête (domaine clk_usb)
+    // ---- registres ----
+    input  wire        lu_etat,           // impulsion : le CPU lit SOU_ETAT
+    input  wire [2:0]  mot,               // mot de TOUCHES demandé
+    output wire [15:0] sou_etat,
+    output reg  [15:0] sou_x, sou_y,
+    output wire [15:0] touches
+);
+    reg  [1:0]  s1, s2, ok_s;
+    wire        nv1 = (s1[1] != rp_ack1);
+    wire        nv2 = (s2[1] != rp_ack2) & ~nv1;
+    wire [63:0] rp     = nv1 ? rp_data1 : rp_data2;
+    wire        rp_sou = nv1 ? rp_sou1  : rp_sou2;
+    wire        nv_sou = (nv1 | nv2) &  rp_sou;
+    wire        nv_kbd = (nv1 | nv2) & ~rp_sou;
+
+    reg         sou_ok;
+    reg  [2:0]  btn, appui;               // boutons enfoncés ; appuis (0 → 1) depuis la dernière lecture
+    reg  [7:0]  modif;                    // dernier rapport du clavier
+    reg  [47:0] codes;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            s1 <= 2'b00; s2 <= 2'b00; ok_s <= 2'b00; rp_ack1 <= 1'b0; rp_ack2 <= 1'b0; sou_ok <= 1'b0;
+            btn <= 3'd0; appui <= 3'd0; sou_x <= 16'd0; sou_y <= 16'd0; modif <= 8'd0; codes <= 48'd0;
+        end else begin
+            s1 <= {s1[0], rp_tgl1}; s2 <= {s2[0], rp_tgl2}; ok_s <= {ok_s[0], sou_ok_u};
+            if (nv1) rp_ack1 <= s1[1];
+            if (nv2) rp_ack2 <= s2[1];
+            // souris
+            sou_ok <= ok_s[1];
+            if (nv_sou) begin
+                sou_x <= sou_x + {{8{rp[15]}}, rp[15:8]};
+                sou_y <= sou_y + {{8{rp[23]}}, rp[23:16]};
+            end
+            if (!ok_s[1]) begin btn <= 3'd0; appui <= 3'd0; end        // pas de souris : SOU_ETAT = 0, un vieil appui ne revient pas
+            else begin
+                if (nv_sou) btn <= rp[2:0];
+                // un appui qui arrive au cycle même de la lecture reste pour la lecture suivante
+                appui <= (lu_etat ? 3'd0 : appui) | (nv_sou ? (rp[2:0] & ~btn) : 3'd0);
+            end
+            // clavier
+            if (!kbd_ok)     begin modif <= 8'd0;    codes <= 48'd0;     end
+            else if (nv_kbd) begin modif <= rp[7:0]; codes <= rp[63:16]; end
+        end
+    end
+    assign sou_etat = {7'd0, sou_ok, 1'b0, appui, 1'b0, btn};
+
+    // Bits du mot m allumés par le code c. Les codes 0 à 3 (pas de touche, erreurs) ne comptent pas ; 0x80 et plus ne sont dans aucun mot.
+    function [15:0] bits_de;
+        input [7:0] c;
+        input [2:0] m;
+        bits_de = (c[7:4] == {1'b0, m} && c[7:2] != 6'd0) ? (16'h0001 << c[3:0]) : 16'h0000;
+    endfunction
+    assign touches = (mot == 3'd7) ? {8'd0, modif}                      // 0x70 à 0x7F : ce sont les modificateurs qui y sont
+                   : bits_de(codes[7:0],   mot) | bits_de(codes[15:8],  mot) | bits_de(codes[23:16], mot)
+                   | bits_de(codes[31:24], mot) | bits_de(codes[39:32], mot) | bits_de(codes[47:40], mot);
 endmodule
 
 

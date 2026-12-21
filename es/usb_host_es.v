@@ -12,10 +12,11 @@
 //    im1es_uxact   couche 2-3 : jetons, paquets de données (CRC5, CRC16), handshakes ; SOF en full-speed ;
 //                  étape 6 : OUT avec données (CRC16 calculé avant l'envoi)
 //    im1es_uport   couche 4 : détection de la vitesse, reset du bus, énumération, classification, clavier ;
-//                  étape 6 : lit la configuration en entier, trouve les endpoints bulk de la clé, la configure
+//                  étape 6 : lit la configuration en entier, trouve les endpoints bulk de la clé, la configure ;
+//                  Irchystem : souris, et passage des rapports entiers (clavier et souris) au domaine du bus
 //    im1es_ubot    étape 6 : clé configurée → protocole BOT (CBW / données / CSW) + commandes SCSI, lecture de secteurs
 //    im1es_uhost   un port complet = PHY + transactions + contrôleur de port + moteur BOT (qui prend la main quand la clé est prête)
-//    im1es_uarb    arbitre « un seul clavier / une seule clé pour les deux ports »
+//    im1es_uarb    arbitre « un seul clavier / une seule clé / une seule souris pour les deux ports »
 //
 //  États de ligne :  low-speed  J = (D+ 0, D- 1)  K = (D+ 1, D- 0)
 //                    full-speed J = (D+ 1, D- 0)  K = (D+ 0, D- 1)         SE0 = (0, 0) dans les deux cas
@@ -488,7 +489,7 @@ endmodule
 
 
 // =============================================================================
-// 3. Contrôleur de port : vitesse, reset, énumération, classification, clavier
+// 3. Contrôleur de port : vitesse, reset, énumération, classification, clavier, souris
 // =============================================================================
 //  Étapes (sortie « step ») :
 //    0 attente connexion : J stable CONNECT_MS (low-speed : D- tirée à 3,3 V ; full-speed : D+ tirée à 3,3 V)
@@ -499,11 +500,13 @@ endmodule
 //    4 GET_DESCRIPTOR(configuration, 18) : configuration + 1er descripteur d'interface → CLASSE de l'appareil
 //        classe 3 / sous-classe 1 / protocole 1   → CLAVIER   (dtype 1)
 //        classe 8 / sous-classe 6 / protocole 0x50 → CLÉ USB   (dtype 2, stockage SCSI en mode BOT)
-//        autre chose                                → « non géré » (dtype 3) : le port reste calme, step 10
-//      Un seul clavier et une seule clé pour les DEUX ports : le 2e du même type est « non géré » (arbitre).
+//        classe 3 / sous-classe 1 / protocole 2   → SOURIS    (dtype 3, et sou = 1 dès que ce port a le droit)
+//        autre chose                                → « non géré » (dtype 3, sou = 0) : le port reste calme, step 10
+//      Un seul clavier, une seule clé et une seule souris pour les DEUX ports : le 2e du même type est « non géré » (arbitre).
+//   11 (clé et souris) GET_DESCRIPTOR(configuration entière) → endpoints : voir M_EPS (clé) et « Souris : recherche » plus bas
 //    5 SET_CONFIGURATION(valeur du descripteur)
-//    6 SET_PROTOCOL(boot) (clavier)       7 SET_IDLE(0) (clavier, STALL toléré)
-//    8 clavier : scrutation IN adresse 1 / EP1 → événements {modificateurs, code}
+//    6 SET_PROTOCOL(boot) (clavier ; souris, STALL toléré)       7 SET_IDLE(0) (clavier et souris, STALL toléré)
+//    8 clavier : scrutation IN adresse 1 / EP1 → événements {modificateurs, code} ; souris : IN adresse 1 / endpoint du descripteur
 //    9 clé : configurée, prête (le dialogue SCSI viendra à l'étape 6)
 //   10 appareil non géré (calme)
 //  Un repère par milliseconde (keep-alive en low-speed, SOF en full-speed) quand le bus est libre.
@@ -513,6 +516,12 @@ endmodule
 //  Rapport boot du clavier (8 octets) : octet 0 = modificateurs, octets 2..7 = touches. Chaque touche PRÉSENTE
 //  maintenant et ABSENTE du rapport précédent produit un événement {modificateurs, code} envoyé au domaine du bus
 //  par poignée de main « toggle ». Un rapport contenant 0x01 (trop de touches) est ignoré.
+//
+//  Rapports entiers (souris et état des touches, contrat : rapport 01 d'Irchystem) : chaque rapport accepté, clavier ou souris, part
+//  aussi EN ENTIER vers le domaine du bus (rp_data = les 8 octets de rep, rp_sou = « c'est la souris », bascule rp_tgl) ; les compteurs
+//  de la souris et la carte des touches sont calculés là-bas (im1es_entrees, es_ref.v), pas ici : ce domaine n'a que 1 ns de marge.
+//  Rapport de souris : octet 0 = boutons, octet 1 = dx, octet 2 = dy (signés) ; moins de 3 octets : ignoré.
+//  On ne redemande un rapport que quand le bus a acquitté le précédent : rep ne bouge pas pendant le passage, rien n'est perdu.
 module im1es_uport #(
     parameter MS_TICKS      = 48000,   // cycles de 48 MHz par milliseconde
     parameter CONNECT_MS    = 100,
@@ -539,24 +548,30 @@ module im1es_uport #(
     output reg         fs,
     input  wire        raw_dp, raw_dm,
     input  wire        line_se0,
-    // arbitres (un seul clavier, une seule clé pour les deux ports)
-    output reg         want_kbd, want_dsk,
-    input  wire        own_kbd, own_dsk,      // ce port a obtenu le droit
-    input  wire        busy_kbd, busy_dsk,    // l'autre port l'a déjà
+    // arbitres (un seul clavier, une seule clé, une seule souris pour les deux ports)
+    output reg         want_kbd, want_dsk, want_sou,
+    input  wire        own_kbd, own_dsk, own_sou,      // ce port a obtenu le droit
+    input  wire        busy_kbd, busy_dsk, busy_sou,   // l'autre port l'a déjà
     // événements vers le domaine du bus (poignée de main toggle)
     output reg  [15:0] ev_data,
     output reg         ev_tgl,
     input  wire        ev_ack_tgl,            // venu du domaine du bus (non synchronisé)
+    // rapports entiers vers le domaine du bus (même poignée de main)
+    output wire [63:0] rp_data,               // octet 0 dans [7:0] ; fixe tant que le bus n'a pas acquitté
+    output reg         rp_sou,                // 1 : rapport de la souris, 0 : du clavier
+    output reg         rp_tgl,
+    input  wire        rp_ack_tgl,            // venu du domaine du bus (non synchronisé)
     // état
     output reg  [3:0]  step,
-    output reg  [1:0]  dtype,                 // 0 rien, 1 clavier, 2 clé, 3 non géré
-    output wire        enumerated,            // clavier en scrutation ou clé configurée
+    output reg  [1:0]  dtype,                 // 0 rien, 1 clavier, 2 clé, 3 non géré ou souris
+    output reg         sou,                   // 1 : l'appareil de ce port est LA souris (droit obtenu)
+    output wire        enumerated,            // clavier ou souris en scrutation, ou clé configurée
     output wire        connected,
     output reg         err_seen,              // au moins une erreur depuis le dernier reset bus
     // clé USB (étape 6) : la couche BOT prend la main quand la clé est configurée
     output wire        tick_o,                // 1 ms
     output wire        msc_run,               // 1 : c'est la couche BOT qui pilote la couche transactions
-    output reg  [3:0]  ep_in, ep_out,         // endpoints bulk de la clé
+    output reg  [3:0]  ep_in, ep_out,         // endpoints bulk de la clé (ep_in : aussi l'endpoint interrupt de la souris)
     output reg  [6:0]  mpi, mpo,              // tailles de leurs paquets
     input  wire        bot_fatal              // erreur grave de la couche BOT : tout recommencer
 );
@@ -597,6 +612,10 @@ module im1es_uport #(
     always @(posedge clk or negedge rst_n)
         if (!rst_n) ack_s <= 2'b00; else ack_s <= {ack_s[0], ev_ack_tgl};
     wire ev_busy = (ev_tgl != ack_s[1]);
+    reg [1:0] rpa_s;
+    always @(posedge clk or negedge rst_n)
+        if (!rst_n) rpa_s <= 2'b00; else rpa_s <= {rpa_s[0], rp_ack_tgl};
+    wire rp_busy = (rp_tgl != rpa_s[1]);
 
     // ---- Requêtes de contrôle (8 octets, octet 0 dans [7:0]) ----
     function [63:0] setup_of;
@@ -621,7 +640,7 @@ module im1es_uport #(
                      M_XWAIT = 5'd4, M_SETUP = 5'd5, M_ISS_DIN = 5'd6, M_ISS_SOUT = 5'd7,
                      M_ISS_SIN = 5'd8, M_CHECK = 5'd9, M_COPY = 5'd10, M_NEXT = 5'd11,
                      M_DONE = 5'd12, M_POLLW = 5'd13, M_POLL = 5'd14, M_PCOPY = 5'd15,
-                     M_EVT = 5'd16, M_CLAIM = 5'd17, M_READY = 5'd18, M_EPS = 5'd19;
+                     M_EVT = 5'd16, M_CLAIM = 5'd17, M_READY = 5'd18, M_EPS = 5'd19, M_RAP = 5'd20;
     localparam [1:0] P_SETUP = 2'd0, P_DIN = 2'd1, P_SOUT = 2'd2, P_SIN = 2'd3;
 
     reg [4:0]  ms;             // état courant
@@ -649,18 +668,35 @@ module im1es_uport #(
     reg        ptog;           // DATA0/DATA1 attendu sur EP1
     reg [2:0]  ei;             // index de touche (génération des événements)
     reg [1:0]  disc;           // millisecondes de SE0 vues (déconnexion)
+    // Souris : recherche de l'endpoint au fil de la copie (étape 11), un octet par cycle. Rien n'est relu dans dbuf : la configuration
+    // d'une souris (34 octets, plus si le descripteur HID est long) ne tient pas dans ses 32 octets.
+    reg        an_v;           // an_b contient un octet de la configuration
+    reg [7:0]  an_b;
+    reg [2:0]  an_k;           // place de cet octet dans son descripteur : 0 longueur, 1 type, 2 adresse, 3 attributs, 4 la suite
+    reg [7:0]  an_r;           // octets qui restent dans ce descripteur, celui-ci compris (à partir de la place 1)
+    reg        an_ep;          // descripteur d'endpoint
+    reg        an_in;          // ... d'entrée
+    reg [3:0]  an_num;         // ... son numéro
+    reg        an_if;          // on est dans l'interface 0
+    reg        an_fin;         // fin de l'interface 0, ou longueur impossible : on n'écoute plus
     integer    j;
-    assign msc_run = (ms == M_READY) && (dtype == 2'd2) && (step == 4'd9);
+    // step = 9 suffit : l'étape 9 commence avec ms = M_READY et dtype = 2, et on n'en sort que par go_reset ou unplug, qui changent step.
+    // (Ne pas remettre ms et dtype ici : msc_run commande x_rd_idx, début du plus long chemin à 48 MHz.)
+    assign msc_run = (step == 4'd9);
+    assign rp_data = {rep[7], rep[6], rep[5], rep[4], rep[3], rep[2], rep[1], rep[0]};
 
     wire [6:0] dev_addr = (step <= 4'd3) ? 7'd0 : 7'd1;
     // Étape 11 (clé) : le descripteur de configuration en entier (wTotalLength, 32 octets au plus) pour y trouver les endpoints bulk
-    wire [6:0] cfg_wlen = (dbuf[3] != 8'd0 || dbuf[2] > 8'd32) ? 7'd32 : dbuf[2][6:0];
+    // Étape 11 (souris) : pareil, 64 octets au plus (la longueur maximale d'un paquet, et got tient sur 7 bits)
+    wire [6:0] cfg_max  = sou ? 7'd64 : 7'd32;
+    wire [6:0] cfg_wlen = (dbuf[3] != 8'd0 || dbuf[2] > {1'b0, cfg_max}) ? cfg_max : dbuf[2][6:0];
     wire [6:0] wlen     = (step == 4'd11) ? cfg_wlen : wlen_of(step);
     wire [7:0] cpos = {1'b0, got} + {1'b0, x_rd_idx};          // position de l'octet reçu dans dbuf
 
     // Classe de l'appareil (descripteur d'interface = octets 9..17 de la configuration)
     wire ifc_ok  = (got >= 7'd18) && dbuf[9] == 8'h09 && dbuf[10] == 8'h04;
     wire is_kbd  = ifc_ok && dbuf[14] == 8'h03 && dbuf[15] == 8'h01 && dbuf[16] == 8'h01;
+    wire is_sou  = ifc_ok && dbuf[14] == 8'h03 && dbuf[15] == 8'h01 && dbuf[16] == 8'h02;
     wire is_msc  = ifc_ok && dbuf[14] == 8'h08 && dbuf[15] == 8'h06 && dbuf[16] == 8'h50;
     wire mps_ok  = fs && (dbuf[7] == 8'd8 || dbuf[7] == 8'd16 || dbuf[7] == 8'd32 || dbuf[7] == 8'd64);
 
@@ -685,18 +721,18 @@ module im1es_uport #(
             wait_ms <= n; cnt <= 8'd0; after <= st; ms <= M_WAIT;
         end
     endtask
-    // Reset du bus (étape 1) : on lâche aussi les droits sur le clavier / la clé
+    // Reset du bus (étape 1) : on lâche aussi les droits sur le clavier / la clé / la souris
     task go_reset;
         begin
             step <= 4'd1; cnt <= 8'd0; errc <= 2'd0; nakc <= 8'd0; ms <= M_RST;
-            want_kbd <= 1'b0; want_dsk <= 1'b0; dtype <= 2'd0; mps <= 7'd8;
+            want_kbd <= 1'b0; want_dsk <= 1'b0; want_sou <= 1'b0; sou <= 1'b0; dtype <= 2'd0; mps <= 7'd8;
         end
     endtask
     // Appareil parti : retour à l'attente de connexion
     task unplug;
         begin
             step <= 4'd0; cnt <= 8'd0; ms <= M_CONN; fs <= 1'b0;
-            want_kbd <= 1'b0; want_dsk <= 1'b0; dtype <= 2'd0; mps <= 7'd8;
+            want_kbd <= 1'b0; want_dsk <= 1'b0; want_sou <= 1'b0; sou <= 1'b0; dtype <= 2'd0; mps <= 7'd8;
         end
     endtask
     // Erreur : on recommence le transfert ; 3 erreurs de suite → reset du bus
@@ -725,10 +761,30 @@ module im1es_uport #(
             x_go <= 1'b0; x_cmd <= C_MARK; x_addr <= 7'd0; x_ep <= 4'd0; x_setup <= 64'd0;
             x_rd_idx <= 7'd0; bus_reset <= 1'b0; fs <= 1'b0; ev_data <= 16'd0; ev_tgl <= 1'b0;
             step <= 4'd0; dtype <= 2'd0; err_seen <= 1'b0; want_kbd <= 1'b0; want_dsk <= 1'b0;
+            want_sou <= 1'b0; sou <= 1'b0; rp_sou <= 1'b0; rp_tgl <= 1'b0;
+            an_v <= 1'b0; an_b <= 8'd0; an_k <= 3'd0; an_r <= 8'd0; an_ep <= 1'b0; an_in <= 1'b0; an_num <= 4'd0; an_if <= 1'b0; an_fin <= 1'b0;
             for (j = 0; j < 8; j = j + 1) rep[j]  <= 8'd0;
             for (j = 0; j < 6; j = j + 1) prev[j] <= 8'd0;
         end else begin
             x_go <= 1'b0;
+            // Souris : premier endpoint INTERRUPT d'ENTRÉE de l'interface 0 → ep_in, epi_ok. M_COPY range un octet dans an_b, on l'examine
+            // ici au cycle suivant (le chemin qui amène x_rd_byte est le plus long du port : aucune logique derrière lui).
+            an_v <= 1'b0;
+            if (an_v && !an_fin) begin
+                if (an_k == 3'd0) begin
+                    an_r <= an_b - 8'd1; an_k <= 3'd1;
+                    if (an_b < 8'd2) an_fin <= 1'b1;
+                end else begin
+                    an_r <= an_r - 8'd1;
+                    an_k <= (an_r == 8'd1) ? 3'd0 : (an_k == 3'd4) ? 3'd4 : an_k + 3'd1;
+                end
+                if (an_k == 3'd1) begin
+                    an_ep <= (an_b == 8'h05);
+                    if (an_b == 8'h04) begin an_if <= 1'b1; an_fin <= an_if; end      // 2e interface : fin
+                end
+                if (an_k == 3'd2) begin an_in <= an_b[7]; an_num <= an_b[3:0]; end
+                if (an_k == 3'd3 && an_ep && an_in && an_b[1:0] == 2'b11 && !epi_ok) begin epi_ok <= 1'b1; ep_in <= an_num; end
+            end
             case (ms)
             // ---------- Étape 0 : attendre un J stable ; sa polarité donne la vitesse ----------
             M_CONN: begin
@@ -763,6 +819,7 @@ module im1es_uport #(
             // ---------- Transfert de contrôle ----------
             M_SETUP: begin
                 x_setup <= (step == 4'd11) ? {8'h00, 1'b0, cfg_wlen, 48'h0000_0200_0680} : setup_of(step, dbuf[5]); got <= 7'd0; tog <= 1'b1; phase <= P_SETUP;
+                if (sou && step == 4'd11) begin epi_ok <= 1'b0; an_k <= 3'd0; an_if <= 1'b0; an_fin <= 1'b0; end      // (re)commence la recherche
                 issue(C_SETUP, dev_addr, 4'd0, M_CHECK);
             end
             M_ISS_DIN:  begin phase <= P_DIN;  issue(C_IN,   dev_addr, 4'd0, M_CHECK); end
@@ -787,7 +844,7 @@ module im1es_uport #(
                     else fail;
                 default: // P_SIN : statut = paquet DATA1 vide
                     if (x_res == RES_DATA1 && x_rlen == 7'd0) begin errc <= 2'd0; nakc <= 8'd0; ms <= M_DONE; end
-                    else if (x_res == RES_STALL && step == 4'd7) ms <= M_DONE;   // SET_IDLE refusé : toléré
+                    else if (x_res == RES_STALL && (step == 4'd7 || (step == 4'd6 && sou))) ms <= M_DONE;   // SET_IDLE refusé (et SET_PROTOCOL par une souris) : toléré
                     else if (x_res == RES_NAK) nak_retry(M_ISS_SIN);
                     else fail;
                 endcase
@@ -796,6 +853,7 @@ module im1es_uport #(
             M_COPY: begin
                 if (x_rd_idx < x_rlen) begin
                     if (cpos < 8'd32) dbuf[cpos[4:0]] <= x_rd_byte;
+                    an_b <= x_rd_byte; an_v <= sou && (step == 4'd11);
                     x_rd_idx <= x_rd_idx + 7'd1;
                 end else begin
                     got <= got + x_rlen; tog <= ~tog; ms <= M_NEXT;
@@ -817,7 +875,11 @@ module im1es_uport #(
                     if (!(dbuf[0] == 8'h09 && dbuf[1] == 8'h02)) fail;
                     else if (is_kbd) begin dtype <= 2'd1; ms <= M_CLAIM; end
                     else if (is_msc) begin dtype <= 2'd2; ms <= M_CLAIM; end
+                    else if (is_sou) begin dtype <= 2'd3; ms <= M_CLAIM; end
                     else begin dtype <= 2'd3; step <= 4'd10; disc <= 2'd0; ms <= M_READY; end
+                end else if (step == 4'd11 && sou) begin
+                    if (epi_ok) begin step <= 4'd5; ms <= M_SETUP; end
+                    else begin want_sou <= 1'b0; sou <= 1'b0; step <= 4'd10; disc <= 2'd0; ms <= M_READY; end   // pas d'endpoint interrupt d'entrée
                 end else if (step == 4'd11) begin
                     pp <= 7'd18; ek <= 3'd0; epi_ok <= 1'b0; epo_ok <= 1'b0; ms <= M_EPS;       // cherche les endpoints bulk
                 end else if (step == 4'd5) begin
@@ -831,16 +893,20 @@ module im1es_uport #(
                     step <= step + 4'd1; ms <= M_SETUP;                         // 6 → 7
                 end
             end
-            // ---------- Droit sur le clavier / la clé (un seul de chaque pour les 2 ports) ----------
+            // ---------- Droit sur le clavier / la clé / la souris (un seul de chaque pour les 2 ports) ----------
             M_CLAIM: begin
                 if (dtype == 2'd1) begin
                     want_kbd <= 1'b1;
                     if (own_kbd) begin step <= 4'd5; ms <= M_SETUP; end
                     else if (busy_kbd) begin want_kbd <= 1'b0; dtype <= 2'd3; step <= 4'd10; disc <= 2'd0; ms <= M_READY; end
-                end else begin
+                end else if (dtype == 2'd2) begin
                     want_dsk <= 1'b1;
                     if (own_dsk) begin step <= 4'd11; ms <= M_SETUP; end
                     else if (busy_dsk) begin want_dsk <= 1'b0; dtype <= 2'd3; step <= 4'd10; disc <= 2'd0; ms <= M_READY; end
+                end else begin                                                  // souris : dtype vaut déjà 3, sou ne monte qu'avec le droit
+                    want_sou <= 1'b1;
+                    if (own_sou) begin sou <= 1'b1; step <= 4'd11; ms <= M_SETUP; end
+                    else if (busy_sou) begin want_sou <= 1'b0; step <= 4'd10; disc <= 2'd0; ms <= M_READY; end
                 end
             end
             // ---------- Étapes 9 et 10 : calme, un repère par ms, on surveille le débranchement ----------
@@ -884,15 +950,15 @@ module im1es_uport #(
                 end
                 endcase
             end
-            // ---------- Étape 8 : scrutation du clavier toutes les POLL_MS ----------
+            // ---------- Étape 8 : scrutation du clavier ou de la souris toutes les POLL_MS ----------
             M_POLLW: if (tick) begin
                 if (line_se0) begin                             // D+ et D- à 0 : débranché ?
                     if (disc == 2'd2) unplug;
                     else disc <= disc + 2'd1;
                 end else begin
                     disc <= 2'd0;
-                    if (cnt >= POLL_MS - 1) begin
-                        cnt <= 8'd0; issue(C_IN, 7'd1, 4'd1, M_POLL);
+                    if (cnt >= POLL_MS - 1 && !rp_busy) begin   // rp_busy : le bus n'a pas encore pris le rapport d'avant (jamais vu : il lui faut 0,2 µs)
+                        cnt <= 8'd0; issue(C_IN, 7'd1, sou ? ep_in : 4'd1, M_POLL);
                     end else begin
                         cnt <= cnt + 8'd1; issue(C_MARK, 7'd0, 4'd0, M_POLLW);
                     end
@@ -914,7 +980,12 @@ module im1es_uport #(
             M_PCOPY: begin
                 rep[x_rd_idx[2:0]] <= (x_rd_idx < x_rlen) ? x_rd_byte : 8'h00;
                 x_rd_idx <= x_rd_idx + 7'd1;
-                if (x_rd_idx[2:0] == 3'd7) begin ei <= 3'd0; ms <= M_EVT; end
+                if (x_rd_idx[2:0] == 3'd7) begin ei <= 3'd0; ms <= M_RAP; end
+            end
+            // Rapport entier vers le domaine du bus : la carte des touches y est à jour AVANT que l'événement KBD_DATA soit visible
+            M_RAP: begin
+                if (sou ? (x_rlen >= 7'd3) : !rollover) begin rp_sou <= sou; rp_tgl <= ~rp_tgl; end
+                ms <= sou ? M_POLLW : M_EVT;
             end
             // Un événement par touche nouvelle, puis mémorisation du rapport
             M_EVT: begin
@@ -1344,15 +1415,20 @@ module im1es_uhost #(
     input  wire        dp_i, dm_i,
     output wire        dp_o, dm_o, oe,
     // arbitres
-    output wire        want_kbd, want_dsk,
-    input  wire        own_kbd, own_dsk, busy_kbd, busy_dsk,
+    output wire        want_kbd, want_dsk, want_sou,
+    input  wire        own_kbd, own_dsk, own_sou, busy_kbd, busy_dsk, busy_sou,
     // événements clavier vers le domaine du bus
     output wire [15:0] ev_data,
     output wire        ev_tgl,
     input  wire        ev_ack_tgl,
+    // rapports entiers (clavier, souris) vers le domaine du bus
+    output wire [63:0] rp_data,
+    output wire        rp_sou, rp_tgl,
+    input  wire        rp_ack_tgl,
     // état
     output wire [3:0]  step,
     output wire [1:0]  dtype,
+    output wire        sou,                // ce port a LA souris
     output wire        fs,
     output wire        enumerated, connected, err_seen,
     output wire        line_idle,          // D+ ≠ D- : la ligne est à J ou K (diagnostic)
@@ -1370,7 +1446,7 @@ module im1es_uhost #(
     output wire [15:0] bw_data,
     output wire [15:0] dsk_dbg
 );
-    // Deux maîtres pour la couche transactions : le contrôleur de port (énumération, clavier) et la couche BOT (clé configurée)
+    // Deux maîtres pour la couche transactions : le contrôleur de port (énumération, clavier, souris) et la couche BOT (clé configurée)
     wire        msc, tick;
     wire        p_go, b_go, b_out, b_dtog, x_out, x_dtog;
     wire [1:0]  p_cmd, b_cmd;
@@ -1430,10 +1506,11 @@ module im1es_uhost #(
         .x_go(p_go), .x_cmd(p_cmd), .x_addr(p_addr), .x_ep(p_ep), .x_setup(x_setup),
         .x_done(x_done), .x_res(x_res), .x_rlen(x_rlen), .x_rd_idx(p_rd_idx), .x_rd_byte(x_rd_byte),
         .bus_reset(bus_reset), .fs(fs), .raw_dp(raw_dp), .raw_dm(raw_dm), .line_se0(line_se0),
-        .want_kbd(want_kbd), .want_dsk(want_dsk),
-        .own_kbd(own_kbd), .own_dsk(own_dsk), .busy_kbd(busy_kbd), .busy_dsk(busy_dsk),
+        .want_kbd(want_kbd), .want_dsk(want_dsk), .want_sou(want_sou),
+        .own_kbd(own_kbd), .own_dsk(own_dsk), .own_sou(own_sou), .busy_kbd(busy_kbd), .busy_dsk(busy_dsk), .busy_sou(busy_sou),
         .ev_data(ev_data), .ev_tgl(ev_tgl), .ev_ack_tgl(ev_ack_tgl),
-        .step(step), .dtype(dtype), .enumerated(enumerated), .connected(connected), .err_seen(err_seen),
+        .rp_data(rp_data), .rp_sou(rp_sou), .rp_tgl(rp_tgl), .rp_ack_tgl(rp_ack_tgl),
+        .step(step), .dtype(dtype), .sou(sou), .enumerated(enumerated), .connected(connected), .err_seen(err_seen),
         .tick_o(tick), .msc_run(msc), .ep_in(ep_in), .ep_out(ep_out), .mpi(mpi), .mpo(mpo), .bot_fatal(bot_fatal)
     );
     im1es_ubot #(.TO_MS(BOT_TO_MS), .RETRY_MS(BOT_RETRY_MS)) u_bot (
@@ -1450,7 +1527,7 @@ endmodule
 
 
 // =============================================================================
-// 5. Arbitre : « un seul clavier / une seule clé pour les deux ports »
+// 5. Arbitre : « un seul clavier / une seule clé / une seule souris pour les deux ports » (une instance par sorte d'appareil)
 // =============================================================================
 //  want1 / want2 : le port veut le droit (levé pendant tout le temps où il garde l'appareil).
 //  owner : 0 personne, 1 port 1, 2 port 2. À égalité (même cycle), le port 1 gagne.
