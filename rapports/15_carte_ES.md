@@ -384,7 +384,7 @@ Place : la ROM d'extension (`0x9000`) utilise 1 289 mots sur 4 096. Le pilote US
 
 Fini quand : copie de 100 Ko dans les deux sens, `cmp` identique sur le Mac, et `fsck_msdos -n` sans erreur **sur les deux supports**.
 
-> **Réalisation à l'étape 7 (§19)** : plutôt que de modifier la ROM du moniteur (ce qui demanderait de changer la ROM de la **carte CPU** et de la resynthétiser), la copie `/usb → /sd` est un **programme** `usb.imx` lancé par `run usb.imx`, avec son mini-interpréteur (`ls`, `cp /usb/NOM.EXT /sd/NOM.EXT`). Le sens **SD → clé** (écriture : `WRITE(10)` + mise à jour de la FAT) et la syntaxe `/usb/…` **dans le moniteur lui-même** ne sont **pas** faits.
+> **Réalisation à l'étape 7 (§19)** : plutôt que de modifier la ROM du moniteur (ce qui demanderait de changer la ROM de la **carte CPU** et de la resynthétiser), la copie `/usb → /sd` est un **programme** `usb.imx` lancé par `run usb.imx`, avec son mini-interpréteur (`ls`, `cp /usb/NOM.EXT /sd/NOM.EXT`). Le sens **SD → clé** (écriture : `WRITE(10)` + mise à jour de la FAT) et la syntaxe `/usb/…` **dans le moniteur lui-même** ne sont **pas** faits à l'étape 7 (faits depuis : §20 et §21).
 
 ---
 
@@ -411,8 +411,8 @@ Fini quand : copie de 100 Ko dans les deux sens, `cmp` identique sur le Mac, et 
 | 5 ✅ cartes (port 1) | PHY full-speed + détection de vitesse, 2 ports | `USB_PORTS` juste ; clavier qui marche **sur les 2 ports**. Simulation : 9 scénarios `tb_usb5_*` (§17.2) ; essayé sur les cartes le 13/12/2026 : clavier LS `0015` et clé FS `001B` sur le port 1 (§17.7) ; port 2 non câblé |
 | 6 ✅ cartes (port 1) | Clé : énumération, BOT, SCSI | lire le secteur 0 de la clé et l'afficher, taille de la clé juste. Simulation : 9 bancs `tb_usb6u_s*` (hôte seul) + 5 bancs `tb_usb6_*` (CPU + carte E/S), §18.4 ; essayé sur les cartes le 13/12/2026 (§18.8) |
 | 7 ✅ cartes | Pilote disque `/usb` + commande `cp`, **lecture** (programme `usb.imx`, §19) | §9 « fini quand » (sens clé → SD) ; copie d'un `.txt` réussie sur les cartes le 13/12/2026 (§19.8) ; gros fichier et `cmp` sur le Mac encore à faire |
-| 8 ✅ simulation | **Écriture** sur la clé : `WRITE(10)` + FAT32 (`cp /sd/… /usb/…` dans `usb.imx`, §20) | §9 « fini quand » (sens SD → clé) ; **à essayer sur les cartes avec une clé de test** (§20.5) |
-| plus tard, si voulu | Syntaxe `cp /usb/…` dans le moniteur lui-même | demande de changer la ROM et de resynthétiser la carte CPU |
+| 8 ✅ cartes (port 1) | **Écriture** sur la clé : `WRITE(10)` + FAT32 (`cp /sd/… /usb/…` dans `usb.imx`, §20) | §9 « fini quand » (sens SD → clé) ; essayé sur les cartes le 21/12/2026 (§20.9) |
+| 9 ✅ simulation | `ls /usb` et `cp /usb/…` au prompt du moniteur (§21) | les commandes se tapent sans `run usb.imx` ; ROM changée : **resynthèse de la carte CPU**, à essayer sur les cartes (§21.5) |
 
 Après l'étape 4, la carte CPU n'a plus ni hôte USB actif ni FIFO du son (la synthèse les retire : `REMOTE_MASK[0]` et `[7]`) : resynthèse, et contrôle des BSRAM dans le rapport de Gowin (un bloc de moins que pendant l'étape 3).
 
@@ -431,7 +431,7 @@ Après l'étape 4, la carte CPU n'a plus ni hôte USB actif ni FIFO du son (la s
 | 17 | Étape 6 : vraies clés : délai de mise en route (`TEST UNIT READY` en boucle, 100 ms entre deux essais), clés qui répondent `STALL` à `READ CAPACITY` ou au `CBW`, lecteurs de cartes sans carte (restent « présents, pas prêts ») | 1er essai de l'étape 6 |
 | 18 | Étape 6 : pas de `CLEAR_FEATURE(ENDPOINT_HALT)` : tout `STALL` provoque un reset du bus et une ré-énumération (robuste mais ≈ 1 s) ; un vrai « clear halt » peut venir plus tard | optionnel |
 | 19 | Étape 7 : vitesse réelle de `cp /usb → /sd` (lecture clé à travers le pont E/S + écriture SD), et clés avec FAT32 « exotiques » (partition ≠ type 0B/0C, noms longs seuls, sous-dossiers : non gérés) | 1er essai de l'étape 7 |
-| 20 | Étape 7 : `fs_pname` du moniteur accepte des caractères interdits en FAT (`*`, `?`…) : le programme `usb` les refuse lui-même (`nom invalide`), mais les commandes `cp`/`vi`… du moniteur ne les contrôlent pas | à faire avec la prochaine modification de la ROM du moniteur (resynthèse de la carte CPU), après la fusion de la carte graphique |
+| 20 | Étape 7 : `fs_pname` du moniteur acceptait des caractères interdits en FAT (`*`, `?`…), donc `cat`, `rm`, `run`, `vi` et l'API aussi | ✅ écrit et testé dans l'émulateur le 21/12/2026 (§21) : le moniteur répond `nom 8.3 invalide` ; actif après la resynthèse de la carte CPU |
 | 7 | Résistances série (33 Ω `CLK`, 100 Ω `AD`) : utiles ou pas ? | oscilloscope, étape 1 |
 | 9 | Des `FFFF` rares sur `BUTTONS` pendant qu'on **appuie** sur S1/S2 de la carte E/S (contact des fils sur la breadboard ?) | 12/12 : aucun `FFFF` sur 9 changements d'état avec la liaison de l'étape 2 ; à surveiller |
 | 12 | `es_ref.sdc` (étape 3) : le nom d'horloge de la carte CPU, `pll_usb/CLKOUT.default_gen_clk`, **n'existe pas sur la carte E/S** (Gowin : « TA2004 Cannot get clock with name », 12/12/2026) : la ligne est retirée, `es_ref.sdc` ne contient plus que `bus_clk` et `clk27`. À la synthèse de l'étape 3, regarder dans le rapport de timing (Clock Summary) quelles horloges existent ; s'il y a de faux « Setup violated » entre le bus et l'USB, relever le nom de l'horloge 12 MHz et l'ajouter comme 3e groupe | à la synthèse de l'étape 3 |
@@ -1123,4 +1123,67 @@ Vraies clés (les modèles réagissent différemment : cache d'écriture interne
 
 ### 20.9 Résultat sur les vraies cartes
 
-*À remplir après l'essai (clé de test).*
+Essais de Téo du 21/12/2026, clé SanDisk Cruzer Blade 15,7 Go (FAT32, clusters de 16 Kio) dans le port 1, commandes par l'UART :
+
+| Essai | Résultat |
+|---|---|
+| `R F080`, `R F081` | `001B` (clé full-speed configurée), `0009` (prête + présente) |
+| `ls` dans `usb.imx` | 15 entrées, dossiers cachés compris |
+| `cp /usb/TEST.TXT /sd/TEST.TXT` | `OK : 13 octets copies et verifies` |
+| `cp /sd/TEST.TXT /usb/RETOUR.TXT` | `OK : 13 octets copies et verifies` : **première écriture sur une vraie clé** |
+| `fsck_msdos -n` sur le Mac après cette écriture | les 3 phases passent ; seul message : `Free space in FSInfo block is unset`, voulu (§20.1) |
+| suite de la fiche d'essai (100 Ko et 2 Mo dans les deux sens, nom existant refusé, source absente) | « tout marche » (Téo) ; durées et sommes SHA-256 **non relevées** |
+
+Pas encore essayé : port 2, clé retirée pendant une écriture.
+
+---
+
+## 21. Commandes de la clé au prompt du moniteur (21/12/2026)
+
+### 21.1 Ce qui change
+
+| Commande, au prompt `>` | Effet |
+|---|---|
+| `ls /usb` | racine de la clé (`ls` seul : la carte SD, comme avant) |
+| `cp /usb/A.EXT [/sd/B.EXT]` | clé → SD, puis relecture et comparaison ; sans destination : même nom |
+| `cp /sd/A.EXT [/usb/B.EXT]` | SD → clé, puis relecture et comparaison ; un fichier existant sur la clé n'est jamais remplacé |
+
+Le moniteur reprend la main après chaque commande. `run usb.imx` et son invite `usb> ` existent toujours.
+
+**`USB.IMX` doit rester sur la carte SD**, dans sa version du 21/12/2026 ou plus récente. La ROM reconnaît la commande et charge ce programme, qui relit la ligne tapée. S'il manque : `il faut USB.IMX sur la carte SD`. Avec un ancien `USB.IMX`, on tombe sur l'invite `usb> ` au lieu d'exécuter la commande.
+
+**Une commande `cp` ou `ls /usb` écrase le programme présent en RAM** (`0x1100-0x245C` pour le code, puis variables et tampons jusqu'à `0x7BFF`), comme `run` et `gif`.
+
+**Pourquoi le code n'est pas en ROM** : `USB.IMX` fait 4 957 mots. La RAM du moniteur était pleine (1 mot libre) et la ROM d'extension doit rester sous 2 048 mots, sinon elle passe de 4 à 8 BSRAM (rapport 14 §5) alors que la carte CPU en utilise déjà 44 sur 46.
+
+### 21.2 Comment c'est fait
+
+- **Table des mots-commandes** (`FS`, `LS`, `CAT`…) : déplacée du moniteur vers la ROM d'extension, adresse fixe `0x9005` (`EXT_TAB`). Cela libère 36 mots dans le moniteur ; il en reste 7 après l'ajout de trois lignes d'aide. **`monitor_uart.hex` et `monitor_ext.hex` vont maintenant ensemble** : avec un seul des deux à jour, les commandes à plusieurs lettres ne marchent plus.
+- **`x_ls`** (`outils/monitor_ext.asm`) : si l'argument est `/usb`, saut vers `x_usb`, sinon `cmd_ls` du moniteur. **`x_usb`** vérifie que `USB.IMX` est sur la SD puis saute dans `cmd_run`.
+- **`usb_main`** (`outils/usb_main.asm`) : si la ligne tapée (`BUF`, `0x0F10`) commence par `ls` ou `cp`, une seule commande puis retour ; sinon l'invite `usb> `.
+- **Noms interdits en FAT** (§12 point 20) : `x_pnup` (`0x9004`) met en majuscule et refuse les codes sous `0x20` et `" * + , / : ; < = > ? [ \ ] |`. Il est appelé par `fs_pname`, donc il vaut pour `cat`, `rm`, `run` et l'API fichiers. Un fichier déjà créé avec un tel nom ne peut plus être effacé que sur le Mac. `outils/fs_fragment.asm` garde l'ancienne routine, que `usb.imx` recopie, pour que ce programme ne dépende pas de la ROM.
+
+### 21.3 Tests
+
+`python3 outils/test_usb_emu.py natif` : vraies ROM, `USB.IMX` lu sur la SD émulée, RAM des programmes salie avant chaque commande. Il vérifie les commandes dans les deux sens, le retour au moniteur à chaque fois, `ls` inchangé pour la SD, les refus, la clé absente, `USB.IMX` absent, 13 noms interdits et 4 noms permis, puis `fsck.fat` et `mtools` sur les deux supports. Quatre fautes volontaires, quatre détectées. Suite complète (21/12/2026, 6 travailleurs, 3 805 s) : **176 tests réussis sur 177**. Le test en échec, `test_im1convert`, ne concerne pas la carte E/S et n'a pas été modifié ici ; relancé seul, il passe (`echecs : 0`). Il vérifie qu'aucun dossier `im1convert-*` n'est apparu dans le dossier temporaire commun à tout le Mac : il échoue donc dès qu'un autre moteur IM-1 Convert tourne en même temps (reproduit en lançant six copies à la fois). La ligne exacte de l'échec pendant la suite n'a pas été conservée : cette cause est probable, pas prouvée.
+
+### 21.4 Synthèse (`outils/gw_build_cpu.sh`, 21/12/2026)
+
+| Carte CPU | Logique | Registres | BSRAM | Fmax `clk_pix` (25,2 MHz demandés) |
+|---|---|---|---|---|
+| `CPU_VIDEO = 1` | 2 897 | 1 410 | 44/46 | 44,46 MHz |
+| `CPU_VIDEO = 0` | 2 459 | 1 284 | 40/46 | 50,07 MHz |
+
+Mêmes chiffres qu'au rapport 16 §28.1 : le Verilog n'a pas changé, seul le contenu des ROM change. La ROM d'extension passe de 1 304 à 1 492 mots.
+
+### 21.5 Mise en route
+
+1. Copier `exemples/USB.IMX` sur la carte SD (il remplace l'ancien).
+2. **Carte CPU seulement** : charger le bitstream fait par `sh outils/gw_build_cpu.sh 1 build/cpu1` ; ou copier `monitor_uart.hex` **et** `monitor_ext.hex` dans `src/` du projet Gowin, le fermer, le rouvrir et resynthétiser. La carte E/S ne change pas.
+3. `h` montre les trois nouvelles lignes d'aide ; puis `ls /usb`, une copie dans chaque sens, `ls`.
+
+**Retour en arrière** : recharger l'ancien bitstream de la carte CPU. Le nouveau `USB.IMX` marche aussi avec l'ancienne ROM, par `run usb.imx`.
+
+### 21.6 Résultat sur les vraies cartes
+
+*À remplir après l'essai.*

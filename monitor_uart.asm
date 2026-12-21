@@ -1107,6 +1107,8 @@ msg_sderr:
 .equ EXT_BK,   0x9001         ; commande BK  (saut sans lien, R4 = reste de la ligne, retour par main)
 .equ EXT_MT,   0x9002         ; commande MT
 .equ EXT_GIF,  0x9003         ; commande GIF (lecteur de GIF animé, rapport 14)
+.equ EXT_PNUP, 0x9004         ; fs_pname : majuscule + refus des caractères interdits en FAT (rapport 15 §21)
+.equ EXT_TAB,  0x9005         ; table des mots-commandes (FS, LS, CP…), lue par wc_try
 
 ; =============================================================================
 ;  1. Nombres de 32 bits (2 mots : poids faible, poids fort)
@@ -1926,14 +1928,8 @@ pn_ret: POP  R5
         POP  R4
         POP  R7
         RET
-pn_up:  LLI  R2, 0x61           ; minuscule → majuscule
-        CMP  R1, R2
-        BLTU pu_r
-        LLI  R2, 0x7B
-        CMP  R1, R2
-        BGEU pu_r
-        ADDI R1, R1, -32
-pu_r:   RET
+pn_up:  LI   R3, EXT_PNUP      ; R1 → majuscule ; caractère interdit : part dans pn_bad (R3 est libre dans fs_pname)
+        JALR R0, R3, 0
 
 ; fs_find : cherche FS_N dans la racine → R1 = 0 (FS_SIZE, FS_CL, FS_ATTR, DLBA, DOFF) / E_NOTF / code
 fs_find:
@@ -3023,7 +3019,7 @@ fs_msgs: .word fs_m1, fs_m2, fs_m3, fs_m4, fs_m5, fs_m6, fs_m7, fs_m8
 ; espace ou de la fin), saute au gestionnaire avec R4 = reste de la ligne. Sinon revient (R1, R4 intacts).
 wc_try: PUSH R7
         PUSH R1
-        LI   R5, wc_tab
+        LI   R5, EXT_TAB
 wt_ent: LW   R1, 0(R5)
         TST  R1
         BEQ  wt_none            ; fin de la table
@@ -3065,23 +3061,7 @@ wt_none:
         POP  R7
         RET
 
-wc_tab: .string "FS"
-        .word cmd_fs
-        .string "LS"
-        .word cmd_ls
-        .string "CAT"
-        .word cmd_cat
-        .string "RM"
-        .word cmd_rm
-        .string "RUN"
-        .word cmd_run
-        .string "BK"
-        .word EXT_BK
-        .string "MT"
-        .word EXT_MT
-        .string "GIF"
-        .word EXT_GIF
-        .word 0
+; (la table des mots-commandes, EXT_TAB, est dans la ROM d'extension : outils/monitor_ext.asm ; 36 mots gagnés ici, rapport 15 §21)
 
 ; ---- sauts vers le début du moniteur (trop loin pour un CALL/JAL direct) ----
 fp_putc: LLI R2, 0x10           ; table de saut : putc
@@ -3301,7 +3281,11 @@ msg_help:
         .word 0x6669, 0x6368, 0x6572, 0x0D52, 0x4D20, 0x6E6F, 0x6D20, 0x2020
         .word 0x2020, 0x2073, 0x7570, 0x7072, 0x696D, 0x6572, 0x0D52, 0x554E
         .word 0x206E, 0x6F6D, 0x205B, 0x785D, 0x206C, 0x616E, 0x6365, 0x7220
-        .word 0x756E, 0x202E, 0x494D, 0x580D, 0x0000
+        .word 0x756E, 0x202E, 0x494D, 0x580D, 0x4C53, 0x202F, 0x7573, 0x6220
+        .word 0x2020, 0x2020, 0x636C, 0xE920, 0x5553, 0x420D, 0x4350, 0x202F
+        .word 0x7573, 0x622F, 0x6120, 0x5B2F, 0x7364, 0x2F62, 0x5D20, 0x636F
+        .word 0x7069, 0x6572, 0x0D43, 0x5020, 0x2F73, 0x642F, 0x6120, 0x5B2F
+        .word 0x7573, 0x622F, 0x625D, 0x2063, 0x6F70, 0x6965, 0x720D, 0x0000
 ; Tables HID -> caractere (AZERTY, Latin-1), compactees : 2 caracteres par mot (code HID pair = octet haut)
 .org 0x0E9A
 TAB_N:

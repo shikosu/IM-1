@@ -14,7 +14,7 @@ from im1asm import Asm, AsmError
 
 BASE, WORDS = 0x9000, 0x1000
 # routines du moniteur appelées par « CALL nom » depuis l'extension : remplacées par un relais (le CALL ne porte que de ±2048 mots)
-RELAYABLE = ['fs_ens', 'fsi_inv', 'fs_find', 'fs_slot', 'fat_get', 'fat_set', 'alloc_one', 'clu2lba', 'lba_rd', 'lba_wr',
+RELAYABLE = ['fs_ens', 'fs_pname', 'fsi_inv', 'fs_find', 'fs_slot', 'fat_get', 'fat_set', 'alloc_one', 'clu2lba', 'lba_rd', 'lba_wr',
              'nxt_end', 'm32cp', 'm32add', 'm32sub', 'm32addk', 'm32subk', 'm32cmp', 'm32shl', 'm32shr', 'parse_hex']
 
 mon_src = open('monitor_uart.asm', encoding='utf-8').read()
@@ -60,7 +60,7 @@ head = ['; =====================================================================
         '; Partie 1 : constantes et adresses du moniteur (monitor_uart.asm)',
         '; =============================================================================']
 for n, v in sorted(equs.items(), key=lambda kv: kv[0]):
-    if n in ('EXT_API', 'EXT_BK', 'EXT_MT', 'EXT_GIF'):
+    if n in ('EXT_API', 'EXT_BK', 'EXT_MT', 'EXT_GIF', 'EXT_PNUP', 'EXT_TAB'):
         continue
     head.append(f'.equ {n}, 0x{v:04X}')
 for n, v in sorted(mlabels.items(), key=lambda kv: kv[1]):
