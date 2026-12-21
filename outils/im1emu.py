@@ -20,6 +20,8 @@ Contenu :
             68 pour un mot SD_WORD),
             pour mesurer si un programme tient le temps réel
   Session   pilote le moniteur comme un terminal : taper une ligne, attendre l'invite « > »
+  Souris    SOU_ETAT / SOU_X / SOU_Y (0xF003-0xF005) et carte des touches TOUCHES (0xF008-0xF00F), bit 5 de USB_PORTS (rapport
+            Irchystem 01 §1 et §3) ; se pilotent par IM1.souris(dx, dy, boutons) et IM1.touche(code, enfoncee)
 """
 import re
 import sys
@@ -421,6 +423,15 @@ class IM1:
         self.aud_word = 0
         self.aud_next = AUD_FIRST  # cycle du prochain échantillon
         self.audio_out = []        # (cycle, échantillon 8 bits ou None = sous-débit) quand PLAY = 1
+        # souris et état des touches (rapport Irchystem 01 §1) : mêmes registres que la carte E/S
+        self.sou_pret = 0          # souris « prête » : vrai après le premier rapport (souris())
+        self.sou_btn = 0           # SOU_ETAT [2:0] : boutons enfoncés maintenant
+        self.sou_latch = 0         # SOU_ETAT [6:4] : appuis (relâché -> enfoncé) depuis la dernière lecture de SOU_ETAT
+        self.sou_x = 0             # SOU_X : somme des dx modulo 65 536
+        self.sou_y = 0             # SOU_Y : somme des dy modulo 65 536
+        self.touches = [0] * 8     # TOUCHES : 8 mots 0xF008-0xF00F ; la touche HID c = bit (c & 15) du mot c >> 4 ; mot 7 [7:0] = modificateurs
+        self.usb_souris_fs = False   # USB_PORTS : la souris est full-speed (0x3F) au lieu de low-speed (0x3D)
+        self.usb_souris_port = None  # USB_PORTS : port de la souris (1 = octet bas, 2 = octet haut) ; None = 1 sans clé USB émulée, 2 avec
 
     # ---- chargement ----
     def load_hex(self, path):
@@ -519,13 +530,30 @@ class IM1:
 
     def io_read(self, r):
         if self.key is not None and 0x80 <= r <= 0x8A:
-            return self.key.read(r, self.cycles)
+            v = self.key.read(r, self.cycles)
+            if r == 0x80 and self.sou_pret:
+                v |= self._usb_souris()
+            return v
         if self.gfx is not None and (0xA0 <= r <= 0xBF or r == 0xF0):   # registres de la carte graphique ; LINK_STAT [2], [3]
             return self.gfx.io_read(r, self)
-        if r == 0x00:
-            return 1 if self.kbd else 0       # clavier USB : file d'événements {modificateurs, code HID}
-        if r == 0x01:
-            return self.kbd.pop(0) if self.kbd else 0
+        if r < 0x10:
+            if r == 0x00:
+                return 1 if self.kbd else 0       # clavier USB : file d'événements {modificateurs, code HID}
+            if r == 0x01:
+                return self.kbd.pop(0) if self.kbd else 0
+            if r >= 0x08:
+                return self.touches[r - 0x08]     # TOUCHES (0 tant qu'aucune touche n'a été donnée)
+            if r == 0x03:                         # SOU_ETAT : la lecture remet à 0 les boutons « vus depuis la dernière lecture »
+                if not self.sou_pret:
+                    return 0
+                v = 0x100 | (self.sou_latch << 4) | self.sou_btn
+                self.sou_latch = 0
+                return v
+            if r == 0x04:
+                return self.sou_x
+            if r == 0x05:
+                return self.sou_y
+            return 0                              # 0xF002 (KBD_LEDS en lecture), 0xF006-0xF007 (molette, plus tard)
         if r == 0x10:
             return self.cursor
         if r == 0x11:
@@ -577,6 +605,8 @@ class IM1:
             return self.bank[1]                 # BANK1
         if r == 0x62:
             return 1                            # SDRAM_STAT : initialisation terminée (ici, tout de suite)
+        if r == 0x80 and self.sou_pret:         # USB_PORTS sans clé USB émulée : seulement la souris
+            return self._usb_souris()
         return 0
 
     def io_write(self, r, v):
@@ -645,6 +675,50 @@ class IM1:
         self.sd_word = (hi << 8) | lo
         if self.sd_timing:
             self.sd_busy_until = self.cycles + (SD_WORD_CYCLES if self.sd_fast else 2 * 513)
+
+    # ---- souris et touches (rapport Irchystem 01 §1 et §3) ----
+    def _usb_souris(self):
+        """Octet de la souris dans USB_PORTS (0xF080), à sa place (octet bas = port 1, haut = port 2) : type 3 (non géré), prêt [4],
+        souris [5], vitesse [1], connecté [0] : 0x3D en low-speed, 0x3F en full-speed."""
+        port = self.usb_souris_port or (1 if self.key is None else 2)
+        return (0x3F if self.usb_souris_fs else 0x3D) << (8 * (port - 1))
+
+    def souris(self, dx, dy, boutons):
+        """Un rapport USB de souris : ajoute dx et dy (−128 à 127) à SOU_X et SOU_Y (modulo 65 536), fixe les boutons (bit 0 gauche,
+        1 droit, 2 milieu) ; un bouton qui passe de relâché à enfoncé ajoute un APPUI à SOU_ETAT[6:4] (un bouton tenu n'en compte
+        qu'un, v1.1 du contrat). Le premier rapport rend la souris « prête » (les boutons enfoncés dans ce rapport sont des appuis)."""
+        if not (-128 <= dx <= 127 and -128 <= dy <= 127):
+            raise ValueError(f'souris : dx et dy doivent être entre -128 et 127 (reçu {dx}, {dy})')
+        boutons &= 7
+        self.sou_pret = 1
+        self.sou_x = (self.sou_x + dx) & MASK
+        self.sou_y = (self.sou_y + dy) & MASK
+        self.sou_latch |= boutons & ~self.sou_btn
+        self.sou_btn = boutons
+
+    def souris_retire(self):
+        """Souris débranchée : SOU_ETAT lit 0, les appuis sont effacés ; SOU_X et SOU_Y gardent leur valeur (rapport 01 §1)."""
+        self.sou_pret = self.sou_btn = self.sou_latch = 0
+
+    def touche(self, code, enfoncee):
+        """Une touche du clavier USB : code HID 4 à 0x6F, ou 0xE0 à 0xE7 pour un modificateur (Ctrl g., Maj g., Alt g., Cmd g., Ctrl d.,
+        Maj d., AltGr, Cmd d.). Met à jour TOUCHES ; quand une touche normale s'enfonce (elle ne l'était pas), ajoute aussi
+        l'événement {modificateurs, code} à KBD_DATA, comme le matériel. Relâcher et les modificateurs ne font pas d'événement."""
+        if 0xE0 <= code <= 0xE7:
+            bit = 1 << (code - 0xE0)
+            self.touches[7] = (self.touches[7] | bit) if enfoncee else (self.touches[7] & ~bit)
+            return
+        if not 0x04 <= code <= 0x6F:
+            raise ValueError(f'touche : code HID 0x04-0x6F ou 0xE0-0xE7 attendu (reçu 0x{code:X})')
+        mot, bit = code >> 4, 1 << (code & 15)
+        deja = self.touches[mot] & bit
+        self.touches[mot] = (self.touches[mot] | bit) if enfoncee else (self.touches[mot] & ~bit)
+        if enfoncee and not deja:
+            self.kbd.append(((self.touches[7] & 0xFF) << 8) | code)
+
+    def clavier_retire(self):
+        """Clavier débranché : TOUCHES lit 0 (rapport 01 §1)."""
+        self.touches = [0] * 8
 
     # ---- vidéo et son ----
     def vframe(self):

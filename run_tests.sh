@@ -96,6 +96,16 @@ case "$out" in "echecs : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_tone_emu
 out=$(python3 outils/test_tone_emu.py 2>&1 | tail -1); echo "$out"   # tone.asm : note pure 492 Hz sans trou, une touche = arret
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+# Irchystem (rapport 01 de ce depot-la) : souris, etat des touches, fenetre sur le Mac, programme de demonstration
+printf '%-21s ' test_souris_emu
+out=$(python3 outils/test_souris_emu.py 2>&1 | tail -1); echo "$out"   # registres 0xF003-0xF00F, USB_PORTS[5], souris() et touche()
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+printf '%-21s ' test_souris_asm_emu
+out=$(python3 outils/test_souris_asm_emu.py 2>&1 | tail -1); echo "$out"   # souris.asm : 48 images 1280 x 720 comparees au pixel pres
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+printf '%-21s ' test_fenetre_emu
+out=$(python3 outils/test_fenetre_emu.py 2>&1 | tail -1); echo "$out"   # fenetre du Mac : touches, conversion Swift, souris.asm par script (demande swiftc)
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_board_programs
 out=$(python3 outils/test_board_programs_emu.py 2>&1 | tail -1); echo "$out"   # programmes de test pour la carte : muldiv.asm (et panne detectee), couleurs.asm, clavier.asm
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
