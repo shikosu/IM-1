@@ -817,13 +817,15 @@ endmodule
 // 5. Attributs de couleur par case, miroir (rapport 16 §5.3, §7.4) : 384 mots de 16 bits = 1 bloc BSRAM
 // =============================================================================
 //  Copie de la mémoire d'attributs de la carte CPU (im1r_attr) : écrite par le cœur (clk_core) avec les écritures miroir
-//  0x8C00-0x8D7F, lue par le balayage (clk_pix) ; deux ports à horloges différentes (UG285 §2.1). Mot = 2 cases de 8 × 8 pixels,
+//  0x8C00-0x8D7F, lue par le balayage (clk_pix) ; deux ports à horloges différentes (UG285 §2.1). Étape 11 : le port du cœur
+//  relit aussi (wq) : quand la carte CPU n'a plus de mémoire d'attributs (CPU_VIDEO = 0), le CPU lit ses attributs ICI. Mot = 2 cases de 8 × 8 pixels,
 //  octet haut = case de gauche : {fond[7:4], encre[3:0]} chacun. Pas de reset (comme la carte CPU) ; 0 à la mise sous tension.
 module im1gfx_attr (
     input  wire        wclk,              // clk_core
     input  wire        we,
     input  wire [8:0]  waddr,             // 0 … 383
     input  wire [15:0] wdata,
+    output reg  [15:0] wq,                // étape 11 (CPU_VIDEO = 0, §16) : mot waddr relu dans le domaine wclk, 1 cycle après (sans écriture)
     input  wire        rclk,              // clk_pix
     input  wire [8:0]  raddr,             // 0 … 383 (au-delà : replié sur 0, comme la carte CPU)
     output reg  [15:0] q                  // mot lu, 1 cycle après l'adresse
@@ -834,7 +836,12 @@ module im1gfx_attr (
     initial for (i = 0; i < 384; i = i + 1) mem[i] = 16'h0000;
 `endif
     wire [8:0] rix = (raddr < 9'd384) ? raddr : 9'd0;
-    always @(posedge wclk) if (we && waddr < 9'd384) mem[waddr] <= wdata;
+    // port A (wclk) : écriture OU lecture à la même adresse, écrit exactement comme im1r_attr de la carte CPU (1 bloc BSRAM double
+    // port). Le décodeur n'envoie ici que 0x8C00-0x8D7F (waddr 0 … 383) ; wq n'est prise en compte que pour une lecture d'attribut.
+    always @(posedge wclk) begin
+        if (we) mem[waddr] <= wdata;
+        else    wq <= mem[waddr];
+    end
     always @(posedge rclk) q <= mem[rix];
 endmodule
 

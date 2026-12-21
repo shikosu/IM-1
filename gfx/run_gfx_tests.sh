@@ -142,6 +142,13 @@ for t in test_gfx_tex_emu test_gfx_tex_demo_emu; do
     out=$(python3 outils/$t.py 2>&1 | tail -1); echo "$out"
     case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 done
+# --- Étape 11 : carte CPU allégée, CPU_VIDEO = 0 (rapport 16 §16) ---
+# chaque banc met côte à côte une carte CPU CPU_VIDEO = 1 (référence) et une CPU_VIDEO = 0 : mêmes VID_FRAME / balayage (et une référence
+# indépendante), show_l au même instant, TMDS = 0, lecture d'un attribut = 0 sans blocage (carte absente) ou relue par la carte (card)
+python3 outils/im1asm.py gfx/verif/cv0_prog.asm build/cv0_prog.hex > /dev/null
+grun tb_cpuvid0_prog "" tb_cpuvid0.v sdram/sdram_model.v im1_ref.v
+grun tb_cpuvid0_mon "" tb_cpuvid0.v sdram/sdram_model.v im1_ref.v
+grun tb_cpuvid0_card "" tb_cpuvid0.v sdram/sdram_model.v gfx/verif/sdram_rafale_model.v im1_ref.v $GFX
 
 # émulateur : gfx_link_test.asm (carte présente, absente, muette, fils collés, paquets mal formés)
 printf '%-21s ' test_gfx_link_emu

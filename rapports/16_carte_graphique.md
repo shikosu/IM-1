@@ -858,6 +858,45 @@ continue de les faire avancer, pour PLAY/GIF), les registres vidéo locaux (relu
 IDIV = 15 (ou un multiple), donc une fréquence de comparaison de 27/15 = 1,8 MHz, sous le minimum de 3 MHz
 (DS226 p.50, tab. 4-18). La PLL reste, seule sa sortie série devient inutile.
 
+### 16.1 Résultats de l'étape 11 (21 décembre 2026)
+
+**Fait.** `im1_ref.v` : `parameter CPU_VIDEO = 1` dans `im1r_attr`, `im1r_vfetch`, `im1r_video`, `im1r_core` et `im1r_top`
+(un `generate if` par module ; les instances gardent leur nom, donc les bancs qui regardent `dut.u_video.x`, `.de_d2`…
+ne changent pas). Avec `CPU_VIDEO = 0` : police, tampon de ligne 4 bits, mémoire d'attributs, encodeurs TMDS, OSER10,
+TLVDS et logique de balayage sont retirés ; le front vidéo ne lit plus la SDRAM (il ne retarde donc plus jamais le CPU) ;
+un compteur 800 × 525 local fait avancer `VID_FRAME` (à x = 799, y = 479) et prend `FB_SHOW` (x = 1, ligne 94) ; les
+lectures 0x8C00-0x8D7F passent par la liaison (carte absente : 0, sans blocage). Dans `im1r_top`, `CPU_VIDEO` vaut 0 par
+défaut si la macro `IM1R_NO_HDMI` est définie (les ports `tmds_*` disparaissent), sinon 1.
+
+**Écart trouvé et corrigé :** la carte graphique ne savait pas **renvoyer** un attribut au CPU (l'en-tête de
+`gfx/gfx_ref.v` disait « lectures : 0x0000 »), alors que ce paragraphe compte sur elle. Chemin de lecture ajouté
+(`attr_rv`/`attr_rq` dans `gfx_ref.v`, port `wq` de `im1gfx_attr`), sans garde d'adresse : la forme avec garde coûtait
+une BSRAM de plus et ne laissait que +0,085 ns de marge, elle a été rejetée.
+
+| Carte CPU (gw_sh, `outils/gw_build_cpu.sh 1` ou `0`) | avant | `CPU_VIDEO = 1` | `CPU_VIDEO = 0` |
+|---|---|---|---|
+| Logique (LUT + ALU + SSRAM) | 2 880 | 2 881 | **2 434 (−447)** |
+| Registres | 1 410 | 1 410 | 1 284 (−126) |
+| BSRAM | 44/46 | 44/46 | **40/46** |
+| OSER10 | 4 | 4 | 0 |
+| Fmax `clk_pix` (cible 25,2 MHz) | 52,4 MHz | 49,5 MHz | 50,9 MHz |
+| Marge setup / hold | — | +16,10 / +0,187 ns | +16,58 / +0,313 ns |
+
+Le gain en BSRAM (4) est celui prévu ; la logique gagne 447 cases contre ≈ 370 LUT estimées. Carte graphique 720p après
+l'ajout de la lecture des attributs : 16 BSRAM (inchangé), logique +11, marge +1,624 ns (mesure faite sur l'étape 8 ;
+elle sera refaite sur la carte finale à l'étape 10). `.cst` : avec `CPU_VIDEO = 0`, retirer les 8 lignes `IO_LOC` /
+`IO_PORT` de `tmds_clk_p` et `tmds_d_p[0..2]` (broches 33-40), sinon gw_sh s'arrête (CT1135) ; `gw_build_cpu.sh 0` le
+fait (`grep -v tmds_`). [À VÉRIFIER : nom de l'option de l'IDE Gowin qui définit une macro Verilog.]
+
+Bancs (`tb_cpuvid0.v`, une carte CPU `CPU_VIDEO = 1` témoin à côté d'une `CPU_VIDEO = 0`) : `tb_cpuvid0_prog` (programme
+`gfx/verif/cv0_prog.asm` qui attend `VID_FRAME` et `FB_SHOW[1]` comme PLAY : mêmes résultats, `VID_FRAME` et balayage
+identiques au cycle près), `tb_cpuvid0_mon` (moniteur, VRAM, palette, `FB_SHOW`, attributs carte absente = 0 sans
+blocage), `tb_cpuvid0_card` (attribut écrit puis relu à travers la vraie carte graphique). **Mutants C01-C09 : tous
+détectés**, chaque banc en détecte au moins un (card : C01-C03 ; mon : C04, C07, C08 ; prog : C05, C06, C09).
+Suite complète, étape 9 + étape 11 (`run_tests_par.py -j 6`, 156 tests) : **tous passent, 2 763 s**
+(tb_cpuvid0_prog 151 s, tb_cpuvid0_mon 309 s, tb_cpuvid0_card 356 s). Contrôle croisé avec l'étape 8 non commitée de la carte E/S (`im1_ref.v` est touché ; `im1emu.py`, `run_tests.sh` et `tb_system_ref.v` fusionnés par `git merge-file` sans conflit) : **165 tests, tous passent, 2 659 s**.
+Non vérifié : rien n'a tourné sur la vraie carte.
+
 ---
 
 ## 17. Programmes touchés

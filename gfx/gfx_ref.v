@@ -53,7 +53,8 @@
 //    - ÉTAPE 8 (modes graphiques hérités) : attributs de couleur par case 0x8C00-0x8D7F (→ im1gfx_attr, BSRAM), BANK0/BANK1
 //      0xF060-0xF061 (registres miroir bank0 / bank1, reset 0 et 1 comme la carte CPU), fenêtres 0xA000-0xDFFF (écriture en
 //      SDRAM à A16 = {banque, A[12:0]} SEULEMENT si la banque est FB_BANK0 … +3, par le client 1 comme la fenêtre 0xE000 ;
-//      sinon ignorée), GFX_STAT[7] (image 4 bits affichée = demandée). Lectures de ces adresses : 0x0000.
+//      sinon ignorée), GFX_STAT[7] (image 4 bits affichée = demandée). Lectures de ces adresses : 0x0000, SAUF les attributs
+//      (étape 11, CPU_VIDEO = 0 : la carte CPU n'a plus de mémoire d'attributs, son CPU les lit ici : le mot écrit, 1 cycle de plus).
 //
 //  Vidéo (étape 2, §8 ; gfx/video_gfx.v) : 1280×720 (VIDEO_720P = 1) ou 640×480 ; MIRE tant que le bus est en reset ou
 //  que bus_clk ne bat plus, ou si GFX_DISP[1:0] = 2 ; TEXTE 80×30 de la carte CPU (GFX_DISP = 0, VID_MODE[0] = 0) ;
@@ -686,6 +687,10 @@ module im1gfx_core #(
 
     // ---- réponse d'une lecture : donnée d'abord, toggle au cycle suivant (la donnée est stable avant le toggle) ----
     //  Lecture de la fenêtre 0xE000 : la réponse part quand le mot arrive de la SDRAM (win_rv, 5.7).
+    //  Lecture d'un attribut (0x8C00-0x8D7F, étape 11) : la BSRAM rend le mot 1 cycle après l'adresse (c_a, stable pendant c_re) ;
+    //  la réponse part donc un cycle plus tard que celle d'un registre (attr_rv = 1 ce cycle-là, attr_rq = le mot).
+    reg         attr_rv;
+    wire [15:0] attr_rq;
     wire        win_rv;                   // mot lu par la fenêtre (impulsion)
     wire [15:0] win_q;                    // sa moitié de 16 bits
     reg  [15:0] resp_data_r;
@@ -695,7 +700,7 @@ module im1gfx_core #(
 
     always @(posedge clk_core or negedge rst_c_n) begin
         if (!rst_c_n) begin
-            c_v <= 1'b0; c_rd <= 1'b0; c_a <= 16'd0; c_d <= 16'd0;
+            c_v <= 1'b0; c_rd <= 1'b0; c_a <= 16'd0; c_d <= 16'd0; attr_rv <= 1'b0;
             resp_data_r <= 16'd0; resp_go <= 1'b0; resp_tgl_r <= 1'b0;
             gwin_bank <= 10'd0; gfx_disp <= 4'd0; disp_base_h <= 6'd0; disp_base_l <= 16'd0;
             disp_w <= 16'd640; disp_h <= DISP_H0; leds_reg <= 7'd0;
@@ -709,9 +714,11 @@ module im1gfx_core #(
             c_v <= cf_pop;
             if (cf_pop) {c_rd, c_a, c_d} <= cf_q;
             // lecture : réponse (tout de suite, sauf la fenêtre : quand la SDRAM a répondu)
-            resp_go <= (c_re & ~z_gwin) | win_rv;
-            if (c_re & ~z_gwin) resp_data_r <= c_rdata;
-            else if (win_rv)    resp_data_r <= win_q;
+            resp_go <= (c_re & ~z_gwin & ~z_attr) | win_rv | attr_rv;
+            if (c_re & ~z_gwin & ~z_attr) resp_data_r <= c_rdata;
+            else if (win_rv)              resp_data_r <= win_q;
+            else if (attr_rv)             resp_data_r <= attr_rq;
+            attr_rv <= c_re & z_attr;
             if (resp_go) resp_tgl_r <= ~resp_tgl_r;
             // compteurs remis à 0 par leur lecture (la valeur d'AVANT est rendue : c_rdata est pris au même front)
             // GFX_REJ : rejets du triangle (tri_rej) + rejets du cache de la géométrie (geo_rej) ; les deux impulsions ne tombent
@@ -842,7 +849,7 @@ module im1gfx_core #(
     wire [8:0]  vid_attr_addr;
     wire [15:0] vid_attr_q;
     im1gfx_attr u_attr (
-        .wclk(clk_core), .we(w_attr), .waddr(c_a[8:0]), .wdata(c_d),
+        .wclk(clk_core), .we(w_attr), .waddr(c_a[8:0]), .wdata(c_d), .wq(attr_rq),
         .rclk(clk_pix),  .raddr(vid_attr_addr), .q(vid_attr_q)
     );
     wire        l4_we, l4_buf;

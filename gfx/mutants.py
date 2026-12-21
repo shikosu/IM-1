@@ -23,6 +23,9 @@
 #   X01-Xnn : étape 9, tramage de Bayer et textures → bancs de tb_gtex.v (tb_gtex_bayer, tb_gtex_ale, tb_gtex, tb_gtex720) ; fautes dans
 #             gfx/tri_gfx.v (tramage, mémoire et lecture de texture, modulation), gfx/moteur_gfx.v (décodage de 0x15 / 0x16, longueurs)
 #             et gfx/gfx_ref.v (mot d'état). gfx/verif/gen_tex.py est lancé tout seul avant les bancs.
+#   C01-C09 : étape 11, CPU_VIDEO = 0 (carte CPU allégée) → bancs de tb_cpuvid0.v (tb_cpuvid0_prog, tb_cpuvid0_mon, tb_cpuvid0_card : une
+#             carte CPU CPU_VIDEO = 1 et une CPU_VIDEO = 0 côte à côte, la seconde avec ou sans carte graphique). Fautes dans im1_ref.v
+#             (lecture des attributs, miroir des attributs, balayage allégé, show_l, palette) ; gfx/verif/cv0_prog.asm est assemblé d'abord
 #
 #   python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v                             tous les mutants, chacun avec ses bancs
 #   python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v M05 V12                     ceux-là seulement
@@ -68,6 +71,10 @@ for _b in ("tb_ggeo", "tb_ggeo54", "tb_ggeo_ale", "tb_ggeo_rst"):               
     TB_FILE[_b] = "tb_ggeo.v"
 for _b in ("tb_gtex_bayer", "tb_gtex", "tb_gtex_ale", "tb_gtex720"):               # étape 9 : tramage de Bayer et textures
     TB_FILE[_b] = ("tb_gtex.v", "tb_gvid.v")
+CV0_BENCHES = ["tb_cpuvid0_prog", "tb_cpuvid0_mon", "tb_cpuvid0_card"]    # étape 11 (du plus court au plus long)
+CV0_HEX = os.path.join("build", "cv0_prog.hex")                       # relatif à ROOT, comme le défaut CV0_PROG de tb_cpuvid0.v
+for _b in CV0_BENCHES:
+    TB_FILE[_b] = "tb_cpuvid0.v"
 HER_TAG = {"tb_gher480a": "a480", "tb_gher480b": "b480", "tb_gher720a": "a720", "tb_gher720b": "b720",
            "tb_gherstat": "s", "tb_gherabs": "x"}                      # étape 8 : programme du CPU de chaque banc (build/gher/prog_<tag>.hex)
 for _b in HER_TAG:
@@ -559,6 +566,25 @@ MUTANTS = [
     # ---- charge : la SDRAM partagee avec le balayage et la fenetre du CPU ----
     ("X29", "SDRAM : le moteur (LOAD_TEX, TRI_TEX) passe avant la fenetre du CPU (latence de la fenetre non bornee)", "carte", "im1gfx_sdram", None,
      r"c_req\[1\]\s*\?\s*2'd1\s*:\s*c_req\[2\]\s*\?\s*2'd2", "c_req[2] ? 2'd2 : c_req[1] ? 2'd1", False),
+    # ---------------- étape 11 : CPU_VIDEO = 0 (bancs de tb_cpuvid0.v) ----------------
+    ("C01", "CPU_VIDEO = 0 : la lecture d'un attribut rend 0 au lieu de la reponse de la carte", "cpu", "im1r_core", None,
+     r"\(CPU_VIDEO\s*!=\s*0\)\s*\?\s*attr_loc\s*:\s*gb_rdata", "(CPU_VIDEO != 0) ? attr_loc : 16'h0000", False),
+    ("C02", "CPU_VIDEO = 0 : la lecture d'un attribut n'est pas envoyee a la carte (aucun paquet de lecture)", "cpu", "im1r_core", None,
+     r"wire\s+attr_rem\s*=\s*\(CPU_VIDEO\s*==\s*0\)\s*&", "wire attr_rem = 1'b0 &", False),
+    ("C03", "CPU_VIDEO = 0 : les ecritures d'attributs ne sont postees que si GFX_MIRROR[1] = 1", "cpu", "im1r_core", None,
+     r"\(GFX_MIRROR\[1\]\s*\|\s*\(CPU_VIDEO\s*==\s*0\)\)", "GFX_MIRROR[1]", False),
+    ("C04", "CPU_VIDEO = 1 : la lecture d'un attribut est aussi envoyee a la carte (attente du pont en trop)", "cpu", "im1r_core", None,
+     r"wire\s+attr_rem\s*=\s*\(CPU_VIDEO\s*==\s*0\)\s*&\s*sel_attr", "wire attr_rem = sel_attr", False),
+    ("C05", "balayage : VID_FRAME +1 une ligne trop tot (en (799, 478) au lieu de (799, 479))", "cpu", "im1r_video", None,
+     r"x\s*==\s*10'd799\s*&&\s*y\s*==\s*10'd479", "x == 10'd799 && y == 10'd478", False),
+    ("C06", "CPU_VIDEO = 0 : show_l pris en compte une ligne trop tard (ligne 95 au lieu de 94)", "cpu", "im1r_video", None,
+     r"\(y\s*==\s*10'd94\)", "(y == 10'd95)", False),
+    ("C07", "palette : l'ecriture de PAL_DATA ne change rien (la relecture rend la palette CGA)", "cpu", "im1r_video", None,
+     r"if\s*\(pal_we\)\s*pal\[pal_wa\]\s*<=\s*pal_wd", "if (1'b0) pal[pal_wa] <= pal_wd", False),
+    ("C08", "vf_go sans le mode image 4 bits : show_l suit FB_SHOW meme en texte", "cpu", "im1r_video", None,
+     r"gfx_mode\s*&\s*gfx_fb4\s*&\s*\(x\s*==\s*10'd0\)", "gfx_mode & (x == 10'd0)", False),
+    ("C09", "CPU_VIDEO = 0 : show_l reste a 1 (FB_SHOW = 0 n'est jamais pris en compte)", "cpu", "im1r_vfetch", None,
+     r"show_l\s*<=\s*fb_show", "show_l <= 1'b1", False),
 ]
 
 # famille d'un mutant → bancs lancés par défaut (option -b : ces bancs-là pour tous les mutants choisis)
@@ -577,6 +603,10 @@ HER_LISTE = {"H01": ["tb_gher720a", "tb_gher480a"], "H02": ["tb_gher720b", "tb_g
              "H23": ["tb_gherstat", "tb_gher720b"], "H24": ["tb_gherstat"], "H25": ["tb_gherstat", "tb_gher720b"],
              "H26": ["tb_gherstat", "tb_gher720b"], "H27": ["tb_gherstat"], "H28": ["tb_gherstat"],
              "H29": ["tb_gherabs", "tb_gherstat"], "H30": ["tb_gherstat"], "H31": ["tb_gher480b"]}
+BENCHES_CV0 = CV0_BENCHES                                              # étape 11 : C01-C09
+CV0_LISTE = {"C01": ["tb_cpuvid0_card"], "C02": ["tb_cpuvid0_card"], "C03": ["tb_cpuvid0_card"], "C04": ["tb_cpuvid0_mon"],
+             "C05": ["tb_cpuvid0_prog"], "C06": ["tb_cpuvid0_prog", "tb_cpuvid0_mon"], "C07": ["tb_cpuvid0_mon"], "C08": ["tb_cpuvid0_mon"],
+             "C09": ["tb_cpuvid0_prog", "tb_cpuvid0_mon"]}
 BENCHES_IMAGE = ["tb_gdbuf", "tb_gimg", "tb_gimg480", "tb_gimg720"]    # étape 4 : I01-I15 (du plus court au plus long : voir -k)
 BENCHES_MOTEUR = ["tb_g2dfifo", "tb_g2dswap", "tb_g2d", "tb_g2d720", "tb_g2d54"]   # étape 5 : D01-D25 (du plus court au plus long)
 BENCHES_TRI = ["tb_gtri_rej", "tb_gtri_z", "tb_gtri_maille", "tb_gtri", "tb_gtri720"]   # étape 6 : T01-Tnn (tb_gtri54 : -b)
@@ -588,6 +618,8 @@ BENCHES_GEO = ["tb_ggeo54", "tb_ggeo_ale", "tb_ggeo", "tb_ggeo_rst"]   # étape 
 def famille(name):
     if name.startswith("X"):
         return XLISTE.get(name, BENCHES_TEX)
+    if name.startswith("C"):
+        return CV0_LISTE.get(name, BENCHES_CV0)
     if name.startswith("G"):
         return BENCHES_GEO
     if name.startswith("H"):
@@ -680,6 +712,8 @@ def bench_cmd(bench, cpu, gfx, extra, exe):
         files += ES_FILES + [gfx] + extra + [PRIMS]
     else:
         files += [gfx] + extra
+    if bench in CV0_BENCHES:                                           # étape 11 : deux cartes CPU (CPU_VIDEO = 1 et 0) + puces SDRAM (+ carte graphique pour _card)
+        return ["iverilog", "-g2005", "-DIM1_SIM", "-s", bench, "-o", exe, "sdram/sdram_model.v"] + files
     if bench in HER_TAG:                                               # étape 8 : CPU réel + sa puce SDRAM (sdram/sdram_model.v) + carte
         return ["iverilog", "-g2005", "-DIM1_SIM", '-DGHER_PROG="build/gher/prog_%s.hex"' % HER_TAG[bench], "-s", bench, "-o", exe,
                 "sdram/sdram_model.v"] + files
@@ -720,7 +754,7 @@ def main():
             stop_kill = True; i += 1; continue
         if a == "-b":
             only_b = args[i + 1].split(","); i += 2; continue
-        if re.fullmatch(r"[MVSIDTGHX]\d+", a):
+        if re.fullmatch(r"[MVSIDTGHXC]\d+", a):
             wanted.add(a)
         else:
             files.append(a)
@@ -731,7 +765,7 @@ def main():
     if only_b:
         benches = list(only_b)
     else:
-        benches = [b for b in BENCHES + BENCHES_VIDEO + BENCHES_SDRAM + BENCHES_MODELE + BENCHES_IMAGE + BENCHES_MOTEUR + BENCHES_TRI + BENCHES_GEO + BENCHES_TEX + BENCHES_HERITE if any(b in mb(m[0]) for m in sel)]
+        benches = [b for b in BENCHES + BENCHES_VIDEO + BENCHES_SDRAM + BENCHES_MODELE + BENCHES_IMAGE + BENCHES_MOTEUR + BENCHES_TRI + BENCHES_GEO + BENCHES_TEX + BENCHES_HERITE + BENCHES_CV0 if any(b in mb(m[0]) for m in sel)]
     role, others = {}, []
     for f in files:
         p = f if os.path.isabs(f) else os.path.join(ROOT, f)
@@ -791,6 +825,13 @@ def main():
         r = subprocess.run([sys.executable, os.path.join(ROOT, "gfx", "verif", "gen_tex.py")], capture_output=True, text=True, cwd=ROOT)
         if r.returncode != 0:
             print("ECHEC gfx/mutants.py : gfx/verif/gen_tex.py : " + (r.stdout + r.stderr)[-300:])
+            sys.exit(2)
+    if any(b in CV0_BENCHES for b in benches):                         # programme du banc tb_cpuvid0_prog (étape 11)
+        os.makedirs(os.path.join(ROOT, "build"), exist_ok=True)
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "outils", "im1asm.py"), os.path.join(ROOT, "gfx", "verif", "cv0_prog.asm"),
+                            os.path.join(ROOT, CV0_HEX)], capture_output=True, text=True)
+        if r.returncode != 0:
+            print("ECHEC gfx/mutants.py : assemblage de gfx/verif/cv0_prog.asm impossible : " + r.stderr[:200])
             sys.exit(2)
     if any(b in HER_TAG for b in benches):                             # programmes du CPU et images attendues des bancs de l'étape 8
         r = subprocess.run([sys.executable, os.path.join(ROOT, "gfx", "verif", "gen_her.py")], capture_output=True, text=True, cwd=ROOT)

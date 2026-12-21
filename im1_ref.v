@@ -414,7 +414,9 @@ endmodule
 //    octet HAUT = case de GAUCHE (colonne paire), octet BAS = case de DROITE (colonne impaire).
 //  Mot k = ligne de cases k/16, colonne de cases (k mod 16) × 2 et × 2 + 1  →  384 mots = 1 bloc BSRAM.
 //  Port A : CPU. Port B : contrôleur vidéo (lecture).
-module im1r_attr (
+module im1r_attr #(
+    parameter CPU_VIDEO = 1             // 0 (étape 11) : pas de mémoire, la carte graphique garde les attributs ; les lectures rendent 0
+) (
     input  wire        clk,
     input  wire [8:0]  a_addr,
     input  wire [15:0] a_wdata,
@@ -423,18 +425,22 @@ module im1r_attr (
     input  wire [8:0]  b_addr,
     output reg  [15:0] b_q
 );
-    reg [15:0] mem [0:383];
+    generate if (CPU_VIDEO != 0) begin : g_mem
+        reg [15:0] mem [0:383];
 `ifdef IM1_SIM
-    integer i;
-    initial for (i = 0; i < 384; i = i + 1) mem[i] = 16'h0000;
+        integer i;
+        initial for (i = 0; i < 384; i = i + 1) mem[i] = 16'h0000;
 `endif
-    // Adresses 384..511 : n'existent pas (le décodeur ne les envoie pas au port A ; port B replié sur 0)
-    wire [8:0] b_ix = (b_addr < 9'd384) ? b_addr : 9'd0;
-    always @(posedge clk) begin
-        if (a_we) mem[a_addr] <= a_wdata;
-        else      a_q <= mem[a_addr];
-    end
-    always @(posedge clk) b_q <= mem[b_ix];
+        // Adresses 384..511 : n'existent pas (le décodeur ne les envoie pas au port A ; port B replié sur 0)
+        wire [8:0] b_ix = (b_addr < 9'd384) ? b_addr : 9'd0;
+        always @(posedge clk) begin
+            if (a_we) mem[a_addr] <= a_wdata;
+            else      a_q <= mem[a_addr];
+        end
+        always @(posedge clk) b_q <= mem[b_ix];
+    end else begin : g_off
+        always @(posedge clk) begin a_q <= 16'h0000; b_q <= 16'h0000; end
+    end endgenerate
 endmodule
 
 
@@ -454,7 +460,8 @@ endmodule
 //  Arbitrage (fait par im1r_core) : le CPU et ce module partagent le contrôleur de la SDRAM ; le CPU n'est jamais
 //  perdu (sa demande est mémorisée), il attend au plus la fin de l'accès en cours (une dizaine de cycles).
 module im1r_vfetch #(
-    parameter [8:0] FB_BANK0 = 9'd504
+    parameter [8:0] FB_BANK0 = 9'd504,
+    parameter       CPU_VIDEO = 1     // 0 (étape 11) : ni tampon de ligne ni lecture de la SDRAM ; seul show_l est tenu (voir g_lite)
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -473,45 +480,57 @@ module im1r_vfetch #(
     input  wire [6:0]  rd_addr,
     output reg  [15:0] rd_q
 );
-    reg        act, inflight, has_go;
-    reg [5:0]  idx;                     // mot en cours (0 … 63)
-    reg [7:0]  cur_line, nl;
-    reg [8:0]  bank;
-    reg [15:0] lb [0:127];
-`ifdef IM1_SIM
-    integer li;
-    initial for (li = 0; li < 128; li = li + 1) lb[li] = 16'h0000;
-`endif
-    assign v_req  = act & ~inflight & ~(go | has_go) & grant_ok;
-    assign v_addr = {bank, 13'd0} | {8'd0, cur_line, idx};          // FB_BANK0 est pair : les 14 bits bas de la base sont nuls
-    wire   start  = ~inflight & (go | has_go);
-    wire   [7:0] sl = go ? line : nl;                               // ligne à démarrer
-    wire   s_eff  = (sl == 8'd0) ? fb_show : show_l;                // l'image ne change qu'au début de l'image
-    wire   done   = inflight & ~busy;                               // la lecture est finie : rdata est valide
-    wire   drop   = go | has_go;                                    // une nouvelle ligne arrive : on jette la lecture en cours
-    wire   wr     = done & ~drop;
-    always @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            act <= 1'b0; inflight <= 1'b0; has_go <= 1'b0; idx <= 6'd0; cur_line <= 8'd0; nl <= 8'd0;
-            bank <= FB_BANK0; show_l <= 1'b0;
-        end else begin
-            if (go) begin nl <= line; has_go <= 1'b1; end
-            if (start) begin
-                act <= 1'b1; idx <= 6'd0; cur_line <= sl; has_go <= 1'b0;
-                show_l <= s_eff; bank <= FB_BANK0 + {7'd0, s_eff, 1'b0};
-            end else if (done) begin
-                inflight <= 1'b0;
-                if (!drop) begin
-                    idx <= idx + 6'd1;
-                    if (idx == 6'd63) act <= 1'b0;
-                end
-            end else if (v_req) inflight <= 1'b1;
+    generate if (CPU_VIDEO != 0) begin : g_full
+        reg        act, inflight, has_go;
+        reg [5:0]  idx;                     // mot en cours (0 … 63)
+        reg [7:0]  cur_line, nl;
+        reg [8:0]  bank;
+        reg [15:0] lb [0:127];
+    `ifdef IM1_SIM
+        integer li;
+        initial for (li = 0; li < 128; li = li + 1) lb[li] = 16'h0000;
+    `endif
+        assign v_req  = act & ~inflight & ~(go | has_go) & grant_ok;
+        assign v_addr = {bank, 13'd0} | {8'd0, cur_line, idx};          // FB_BANK0 est pair : les 14 bits bas de la base sont nuls
+        wire   start  = ~inflight & (go | has_go);
+        wire   [7:0] sl = go ? line : nl;                               // ligne à démarrer
+        wire   s_eff  = (sl == 8'd0) ? fb_show : show_l;                // l'image ne change qu'au début de l'image
+        wire   done   = inflight & ~busy;                               // la lecture est finie : rdata est valide
+        wire   drop   = go | has_go;                                    // une nouvelle ligne arrive : on jette la lecture en cours
+        wire   wr     = done & ~drop;
+        always @(posedge clk or negedge rst_n) begin
+            if (!rst_n) begin
+                act <= 1'b0; inflight <= 1'b0; has_go <= 1'b0; idx <= 6'd0; cur_line <= 8'd0; nl <= 8'd0;
+                bank <= FB_BANK0; show_l <= 1'b0;
+            end else begin
+                if (go) begin nl <= line; has_go <= 1'b1; end
+                if (start) begin
+                    act <= 1'b1; idx <= 6'd0; cur_line <= sl; has_go <= 1'b0;
+                    show_l <= s_eff; bank <= FB_BANK0 + {7'd0, s_eff, 1'b0};
+                end else if (done) begin
+                    inflight <= 1'b0;
+                    if (!drop) begin
+                        idx <= idx + 6'd1;
+                        if (idx == 6'd63) act <= 1'b0;
+                    end
+                end else if (v_req) inflight <= 1'b1;
+            end
         end
-    end
-    always @(posedge clk) begin
-        if (wr) lb[{cur_line[0], idx}] <= rdata;
-        rd_q <= lb[rd_addr];
-    end
+        always @(posedge clk) begin
+            if (wr) lb[{cur_line[0], idx}] <= rdata;
+            rd_q <= lb[rd_addr];
+        end
+    end else begin : g_lite
+        // Pas de tampon : rien ne vient de la SDRAM, la vidéo n'a rien à récupérer. show_l (image affichée) prend FB_SHOW au début
+        // de l'image 4 bits (go de la ligne 0), comme ci-dessus au cycle du go, sauf qu'ici aucune lecture de la SDRAM ne peut le retarder.
+        assign v_req  = 1'b0;
+        assign v_addr = 22'd0;
+        always @(posedge clk or negedge rst_n) begin
+            if (!rst_n) show_l <= 1'b0;
+            else if (go && line == 8'd0) show_l <= fb_show;
+        end
+        always @(posedge clk) rd_q <= 16'h0000;
+    end endgenerate
 endmodule
 
 
@@ -753,7 +772,8 @@ endmodule
 //    t+3 : symboles TMDS en sortie (registre de l'encodeur)
 //  hsync, vsync, de, px, ligne, attr, curseur sont retardés pour rester alignés.
 module im1r_video #(
-    parameter FONT_HEX = "font_ref.hex"
+    parameter FONT_HEX  = "font_ref.hex",
+    parameter CPU_VIDEO = 1             // 1 = vidéo complète ; 0 = balayage allégé (étape 11, rapport 16 §16) : voir plus bas
 ) (
     input  wire        clk,             // 25,2 MHz
     input  wire        rst_n,
@@ -796,105 +816,26 @@ module im1r_video #(
     wire hs0 = ~((x >= 10'd656) && (x < 10'd752));     // synchro active basse
     wire vs0 = ~((y >= 10'd490) && (y < 10'd492));
 
-    // ---------------- Étage t : adresse de case ----------------
-    wire [6:0]  col  = x[9:3];
-    wire [5:0]  row  = y[9:4];
-    wire [3:0]  line = y[3:0];
-    // index = row*80 + col = (row<<6) + (row<<4) + col (pas de multiplieur)
-    wire [11:0] index = {row, 6'b0} + {2'b0, row, 4'b0} + {5'b0, col};
 
-    // Mode graphique : coordonnées dans l'image (gx, gy en pixels d'écran depuis le coin de l'image)
-    wire [9:0]  gx = x - 10'd64;
-    wire [9:0]  gy = y - 10'd48;
-    wire        in_img = (x >= 10'd64) && (x < 10'd576) && (y >= 10'd48) && (y < 10'd432);
-    // pixel de l'image = (gx/2, gy/2) ; mot = ligne*16 + colonne/16 ; bit = colonne mod 16
-    wire [11:0] bm_addr = {gy[8:1], gx[8:5]};
-    // Image 4 bits : ligne = (y - 96) / 2 (0…143), mot = ligne × 64 + (x - 64) / 8
-    wire [9:0]  gy4  = y - 10'd96;
-    wire        in_img4 = (x >= 10'd64) && (x < 10'd576) && (y >= 10'd96) && (y < 10'd384);
-    // Le tampon de ligne contient la ligne de l'image à afficher : ping-pong, un demi-tampon par parité de ligne
-    assign ext_addr  = {gy4[1], gx[8:3]};
-    // La ligne L (affichée sur les lignes d'écran 96 + 2L et 97 + 2L) est récupérée pendant les deux lignes
-    // d'écran qui précèdent : déclenchement au début des lignes d'écran paires 94 … 380.
-    assign vf_go     = gfx_mode & gfx_fb4 & (x == 10'd0) & ~y[0] & (y >= 10'd94) & (y <= 10'd380);
-    assign vf_line   = y[8:1] - 8'd47;
-    assign vram_addr = gfx_mode ? bm_addr : index;
-    // Attributs : case = (gy/16, gx/16) ; mot = ligne de cases × 16 + colonne de cases / 2 ; octet haut = case paire
-    assign attr_addr = {gy[8:4], gx[8:5]};
-
-    // Curseur : comparaison faite au cycle t, puis retardée
-    reg [5:0] frame;                    // compteur d'images (clignotement)
-    reg       vs_prev;
-    always @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin frame <= 6'd0; vs_prev <= 1'b1; end
-        else begin
-            vs_prev <= vs0;
-            if (vs_prev && !vs0) frame <= frame + 6'd1;    // début de vsync
-        end
-    end
+    // ---------------- Communs aux deux variantes ----------------
+    // vf_go : impulsion qui déclenche la récupération de la ligne vf_line de l'image 4 bits par im1r_vfetch.
+    //   CPU_VIDEO = 1 : au début des lignes d'écran paires 94 … 380 (la ligne L est récupérée pendant les deux lignes qui précèdent
+    //   son affichage, sur les lignes 96 + 2L et 97 + 2L) ; vf_line = y[8:1] - 47.
+    //   CPU_VIDEO = 0 : seulement au début de l'image 4 bits (ligne 94, vf_line = 0) : im1r_vfetch n'en fait que prendre FB_SHOW en compte.
+    assign vf_go   = gfx_mode & gfx_fb4 & (x == 10'd0) &
+                     ((CPU_VIDEO != 0) ? (~y[0] & (y >= 10'd94) & (y <= 10'd380)) : (y == 10'd94));
+    assign vf_line = (CPU_VIDEO != 0) ? (y[8:1] - 8'd47) : 8'd0;
     // VID_FRAME : +1 quand le balayage entre dans le blanking vertical (fin de la ligne 479).
     // Un programme qui attend ce changement a alors 45 lignes (≈ 1,4 ms) avant le haut de l'écran.
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) vframe <= 16'd0;
         else if (x == 10'd799 && y == 10'd479) vframe <= vframe + 16'd1;
     end
-    wire blink_on = ~cursor_ctrl[1] | frame[5];         // bit 5 : ≈ 0,53 s
-    wire cur0 = (index == cursor_pos) && (line >= 4'd14) && cursor_ctrl[0] && blink_on && !gfx_mode;
-
-    // ---------------- Étage t+1 ----------------
-    reg [3:0] line_d1;
-    reg [2:0] px_d1;
-    reg       hs_d1, vs_d1, de_d1, cur_d1;
-    reg [3:0] bit_d1;                   // mode graphique : n° du pixel dans le mot (0 = bit 15)
-    reg       in_d1;
-    always @(posedge clk) begin
-        line_d1 <= line; px_d1 <= x[2:0];
-        hs_d1 <= hs0; vs_d1 <= vs0; de_d1 <= de0; cur_d1 <= cur0;
-        bit_d1 <= gx[4:1]; in_d1 <= gfx_fb4 ? in_img4 : in_img;
-    end
-
-    // Police : 256 caractères × 16 lignes × 8 bits, bit 7 = pixel de gauche
-    reg [7:0] font [0:4095];
-`ifdef IM1_SIM
-    integer fi;
-`endif
-    initial begin
-`ifdef IM1_SIM
-        for (fi = 0; fi < 4096; fi = fi + 1) font[fi] = 8'h00;
-`endif
-        $readmemh(FONT_HEX, font);
-    end
-    reg [7:0] font_q;
-    always @(posedge clk) font_q <= font[{vram_q[7:0], line_d1}];
-
-    // ---------------- Étage t+2 ----------------
-    reg [2:0] px_d2;
-    reg [7:0] attr_d2;
-    reg       hs_d2, vs_d2, de_d2, cur_d2;
-    reg [15:0] word_d2;                 // mode graphique : le mot de 16 pixels
-    reg [15:0] cell_d2;                 // mode graphique : les 2 attributs (cases de gauche et de droite)
-    reg [3:0]  bit_d2;
-    reg        in_d2;
-    always @(posedge clk) begin
-        px_d2 <= px_d1; attr_d2 <= vram_q[15:8];
-        hs_d2 <= hs_d1; vs_d2 <= vs_d1; de_d2 <= de_d1; cur_d2 <= cur_d1;
-        word_d2 <= gfx_fb4 ? ext_q : vram_q; cell_d2 <= attr_q; bit_d2 <= bit_d1; in_d2 <= in_d1;
-    end
-    // pixels 0–7 du mot = case de gauche (octet haut), 8–15 = case de droite (octet bas)
-    wire [7:0] cell_attr = bit_d2[3] ? cell_d2[7:0] : cell_d2[15:8];
-    wire       pixel_on = font_q[3'd7 - px_d2] | cur_d2;
-    wire       gpix     = in_d2 & word_d2[4'd15 - bit_d2];
-    wire [3:0] nib      = (bit_d2[1:0] == 2'd0) ? word_d2[15:12] : (bit_d2[1:0] == 2'd1) ? word_d2[11:8] :
-                          (bit_d2[1:0] == 2'd2) ? word_d2[7:4]   : word_d2[3:0];      // pixel n° (x/2) mod 4 du mot
-    wire [3:0] gcolor   = (gfx_fb4 & in_d2) ? nib :
-                          (gfx_attr & in_d2) ? (gpix ? cell_attr[3:0] : cell_attr[7:4])   // une paire par case
-                                             : (gpix ? gfx_colors[3:0]  : gfx_colors[7:4]);  // une paire pour tout l'écran (bordure : fond)
-    wire [3:0] color    = gfx_mode ? gcolor
-                                   : (pixel_on ? attr_d2[3:0] : attr_d2[7:4]);   // texte : fond
 
     // Palette programmable (rapport 12, v3) : 16 entrées de 12 bits {R, V, B}, chaque quartet est doublé pour faire
     // un octet (0x0 -> 0x00, 0xF -> 0xFF, 0xA -> 0xAA : les 16 couleurs CGA sont donc représentables exactement).
     // Au démarrage elle contient la palette CGA ; VID_MODE bit 3 choisit la palette programmable.
+    // Gardée avec CPU_VIDEO = 0 : le CPU la relit (PAL_DATA, 0xF017).
     reg [11:0] pal [0:15];
     initial begin
         pal[0]  = 12'h000; pal[1]  = 12'h00A; pal[2]  = 12'h0A0; pal[3]  = 12'h0AA;
@@ -904,32 +845,136 @@ module im1r_video #(
     end
     always @(posedge clk) if (pal_we) pal[pal_wa] <= pal_wd;
     assign pal_rq = pal[pal_wa];
-    wire [11:0] pal_c = pal[color];
-    wire [23:0] rgb_p = {pal_c[11:8], pal_c[11:8], pal_c[7:4], pal_c[7:4], pal_c[3:0], pal_c[3:0]};
 
-    // Palette CGA 16 couleurs (rapport 04 §5)
-    reg [23:0] rgb_c;
-    always @(*) begin
-        case (color)
-            4'h0: rgb_c = 24'h000000;  4'h1: rgb_c = 24'h0000AA;
-            4'h2: rgb_c = 24'h00AA00;  4'h3: rgb_c = 24'h00AAAA;
-            4'h4: rgb_c = 24'hAA0000;  4'h5: rgb_c = 24'hAA00AA;
-            4'h6: rgb_c = 24'hAA5500;  4'h7: rgb_c = 24'hAAAAAA;
-            4'h8: rgb_c = 24'h555555;  4'h9: rgb_c = 24'h5555FF;
-            4'hA: rgb_c = 24'h55FF55;  4'hB: rgb_c = 24'h55FFFF;
-            4'hC: rgb_c = 24'hFF5555;  4'hD: rgb_c = 24'hFF55FF;
-            4'hE: rgb_c = 24'hFFFF55;  default: rgb_c = 24'hFFFFFF;
-        endcase
-    end
-    wire [23:0] rgb = pal_en ? rgb_p : rgb_c;
+    // Signaux que les bancs lisent par u_video.<nom> (tb_av_ref, tb_fb4_sys, tb_gher) : au niveau du module, pilotés par la variante complète.
+    reg         hs_d2, vs_d2, de_d2;
+    wire [23:0] rgb;
 
-    // ---------------- Encodeurs TMDS ----------------
-    im1r_tmds_encoder u_enc_r (.clk(clk), .rst_n(rst_n), .d(rgb[23:16]), .c(2'b00),
-                               .de(de_d2), .q(tmds_r));
-    im1r_tmds_encoder u_enc_g (.clk(clk), .rst_n(rst_n), .d(rgb[15:8]),  .c(2'b00),
-                               .de(de_d2), .q(tmds_g));
-    im1r_tmds_encoder u_enc_b (.clk(clk), .rst_n(rst_n), .d(rgb[7:0]),   .c({vs_d2, hs_d2}),
-                               .de(de_d2), .q(tmds_b));
+    generate if (CPU_VIDEO != 0) begin : g_full
+        // ---------------- Étage t : adresse de case ----------------
+        wire [6:0]  col  = x[9:3];
+        wire [5:0]  row  = y[9:4];
+        wire [3:0]  line = y[3:0];
+        // index = row*80 + col = (row<<6) + (row<<4) + col (pas de multiplieur)
+        wire [11:0] index = {row, 6'b0} + {2'b0, row, 4'b0} + {5'b0, col};
+
+        // Mode graphique : coordonnées dans l'image (gx, gy en pixels d'écran depuis le coin de l'image)
+        wire [9:0]  gx = x - 10'd64;
+        wire [9:0]  gy = y - 10'd48;
+        wire        in_img = (x >= 10'd64) && (x < 10'd576) && (y >= 10'd48) && (y < 10'd432);
+        // pixel de l'image = (gx/2, gy/2) ; mot = ligne*16 + colonne/16 ; bit = colonne mod 16
+        wire [11:0] bm_addr = {gy[8:1], gx[8:5]};
+        // Image 4 bits : ligne = (y - 96) / 2 (0…143), mot = ligne × 64 + (x - 64) / 8
+        wire [9:0]  gy4  = y - 10'd96;
+        wire        in_img4 = (x >= 10'd64) && (x < 10'd576) && (y >= 10'd96) && (y < 10'd384);
+        // Le tampon de ligne contient la ligne de l'image à afficher : ping-pong, un demi-tampon par parité de ligne
+        assign ext_addr  = {gy4[1], gx[8:3]};
+        // La ligne L (affichée sur les lignes d'écran 96 + 2L et 97 + 2L) est récupérée pendant les deux lignes
+        // d'écran qui précèdent : déclenchement au début des lignes d'écran paires 94 … 380.
+        assign vram_addr = gfx_mode ? bm_addr : index;
+        // Attributs : case = (gy/16, gx/16) ; mot = ligne de cases × 16 + colonne de cases / 2 ; octet haut = case paire
+        assign attr_addr = {gy[8:4], gx[8:5]};
+
+        // Curseur : comparaison faite au cycle t, puis retardée
+        reg [5:0] frame;                    // compteur d'images (clignotement)
+        reg       vs_prev;
+        always @(posedge clk or negedge rst_n) begin
+            if (!rst_n) begin frame <= 6'd0; vs_prev <= 1'b1; end
+            else begin
+                vs_prev <= vs0;
+                if (vs_prev && !vs0) frame <= frame + 6'd1;    // début de vsync
+            end
+        end
+        wire blink_on = ~cursor_ctrl[1] | frame[5];         // bit 5 : ≈ 0,53 s
+        wire cur0 = (index == cursor_pos) && (line >= 4'd14) && cursor_ctrl[0] && blink_on && !gfx_mode;
+
+        // ---------------- Étage t+1 ----------------
+        reg [3:0] line_d1;
+        reg [2:0] px_d1;
+        reg       hs_d1, vs_d1, de_d1, cur_d1;
+        reg [3:0] bit_d1;                   // mode graphique : n° du pixel dans le mot (0 = bit 15)
+        reg       in_d1;
+        always @(posedge clk) begin
+            line_d1 <= line; px_d1 <= x[2:0];
+            hs_d1 <= hs0; vs_d1 <= vs0; de_d1 <= de0; cur_d1 <= cur0;
+            bit_d1 <= gx[4:1]; in_d1 <= gfx_fb4 ? in_img4 : in_img;
+        end
+
+        // Police : 256 caractères × 16 lignes × 8 bits, bit 7 = pixel de gauche
+        reg [7:0] font [0:4095];
+    `ifdef IM1_SIM
+        integer fi;
+    `endif
+        initial begin
+    `ifdef IM1_SIM
+            for (fi = 0; fi < 4096; fi = fi + 1) font[fi] = 8'h00;
+    `endif
+            $readmemh(FONT_HEX, font);
+        end
+        reg [7:0] font_q;
+        always @(posedge clk) font_q <= font[{vram_q[7:0], line_d1}];
+
+        // ---------------- Étage t+2 ----------------
+        reg [2:0] px_d2;
+        reg [7:0] attr_d2;
+        reg       cur_d2;
+        reg [15:0] word_d2;                 // mode graphique : le mot de 16 pixels
+        reg [15:0] cell_d2;                 // mode graphique : les 2 attributs (cases de gauche et de droite)
+        reg [3:0]  bit_d2;
+        reg        in_d2;
+        always @(posedge clk) begin
+            px_d2 <= px_d1; attr_d2 <= vram_q[15:8];
+            hs_d2 <= hs_d1; vs_d2 <= vs_d1; de_d2 <= de_d1; cur_d2 <= cur_d1;
+            word_d2 <= gfx_fb4 ? ext_q : vram_q; cell_d2 <= attr_q; bit_d2 <= bit_d1; in_d2 <= in_d1;
+        end
+        // pixels 0–7 du mot = case de gauche (octet haut), 8–15 = case de droite (octet bas)
+        wire [7:0] cell_attr = bit_d2[3] ? cell_d2[7:0] : cell_d2[15:8];
+        wire       pixel_on = font_q[3'd7 - px_d2] | cur_d2;
+        wire       gpix     = in_d2 & word_d2[4'd15 - bit_d2];
+        wire [3:0] nib      = (bit_d2[1:0] == 2'd0) ? word_d2[15:12] : (bit_d2[1:0] == 2'd1) ? word_d2[11:8] :
+                              (bit_d2[1:0] == 2'd2) ? word_d2[7:4]   : word_d2[3:0];      // pixel n° (x/2) mod 4 du mot
+        wire [3:0] gcolor   = (gfx_fb4 & in_d2) ? nib :
+                              (gfx_attr & in_d2) ? (gpix ? cell_attr[3:0] : cell_attr[7:4])   // une paire par case
+                                                 : (gpix ? gfx_colors[3:0]  : gfx_colors[7:4]);  // une paire pour tout l'écran (bordure : fond)
+        wire [3:0] color    = gfx_mode ? gcolor
+                                       : (pixel_on ? attr_d2[3:0] : attr_d2[7:4]);   // texte : fond
+
+        wire [11:0] pal_c = pal[color];
+
+        wire [23:0] rgb_p = {pal_c[11:8], pal_c[11:8], pal_c[7:4], pal_c[7:4], pal_c[3:0], pal_c[3:0]};
+
+        // Palette CGA 16 couleurs (rapport 04 §5)
+        reg [23:0] rgb_c;
+        always @(*) begin
+            case (color)
+                4'h0: rgb_c = 24'h000000;  4'h1: rgb_c = 24'h0000AA;
+                4'h2: rgb_c = 24'h00AA00;  4'h3: rgb_c = 24'h00AAAA;
+                4'h4: rgb_c = 24'hAA0000;  4'h5: rgb_c = 24'hAA00AA;
+                4'h6: rgb_c = 24'hAA5500;  4'h7: rgb_c = 24'hAAAAAA;
+                4'h8: rgb_c = 24'h555555;  4'h9: rgb_c = 24'h5555FF;
+                4'hA: rgb_c = 24'h55FF55;  4'hB: rgb_c = 24'h55FFFF;
+                4'hC: rgb_c = 24'hFF5555;  4'hD: rgb_c = 24'hFF55FF;
+                4'hE: rgb_c = 24'hFFFF55;  default: rgb_c = 24'hFFFFFF;
+            endcase
+        end
+        assign rgb = pal_en ? rgb_p : rgb_c;
+
+        // ---------------- Encodeurs TMDS ----------------
+        im1r_tmds_encoder u_enc_r (.clk(clk), .rst_n(rst_n), .d(rgb[23:16]), .c(2'b00),
+                                   .de(de_d2), .q(tmds_r));
+        im1r_tmds_encoder u_enc_g (.clk(clk), .rst_n(rst_n), .d(rgb[15:8]),  .c(2'b00),
+                                   .de(de_d2), .q(tmds_g));
+        im1r_tmds_encoder u_enc_b (.clk(clk), .rst_n(rst_n), .d(rgb[7:0]),   .c({vs_d2, hs_d2}),
+                                   .de(de_d2), .q(tmds_b));
+    end else begin : g_lite               // CPU_VIDEO = 0 : ni police, ni tampon, ni attributs, ni encodeurs ; sorties à 0
+        assign vram_addr = 12'd0;
+        assign ext_addr  = 7'd0;
+        assign attr_addr = 9'd0;
+        assign tmds_r    = 10'd0;
+        assign tmds_g    = 10'd0;
+        assign tmds_b    = 10'd0;
+        assign rgb       = 24'd0;
+    end endgenerate
 endmodule
 
 
@@ -2462,7 +2507,13 @@ module im1r_core #(
     //   GFX_WIN    : 1 → 0xE000–0xEFFF est une fenêtre sur la SDRAM de la carte graphique (lecture bloquante, écriture postée).
     parameter [15:0] GFX_MASK   = 16'h0000,
     parameter [2:0]  GFX_MIRROR = 3'b000,
-    parameter        GFX_WIN    = 0
+    parameter        GFX_WIN    = 0,
+    // Étape 11 (rapport 16 §16) : 1 (défaut) = la carte CPU affiche elle-même (police, tampon de ligne de l'image 4 bits,
+    // attributs, encodeurs TMDS : l'IM-1 d'avant, strictement). 0 = la carte graphique affiche seule : ces blocs sont retirés
+    // (tmds_r/g/b = 0), les LECTURES des attributs 0x8C00-0x8D7F partent vers la carte graphique (écritures postées comme avant,
+    // carte absente : lit 0, sans blocage) ; sont gardés la VRAM, les registres vidéo (relus par le CPU), la palette, VID_FRAME et
+    // FB_SHOW, que le balayage allégé im1r_vidlite fait avancer aux mêmes instants. Le pont graphique est alors toujours présent.
+    parameter        CPU_VIDEO  = 1
 ) (
     input  wire       clk_pix,
     input  wire       rst_pix_n,          // reset CPU/E-S synchronisé sur clk_pix (PLL + S1)
@@ -2565,7 +2616,8 @@ module im1r_core #(
     wire [15:0] sdr_rdata;                // lecture de la SDRAM (contrôleur plus bas ; déclaré ici avant son emploi dans d_rdata)
     wire [15:0] ext_q, ext_i_q;           // ROM d'extension : port données, port instructions
     wire [15:0] ram_i_q;                  // instruction lue dans la RAM (avant le multiplexeur d'instructions)
-    wire [15:0] ram_q, vram_q, attr_rd;
+    wire [15:0] ram_q, vram_q;
+    wire [15:0] attr_rd;
     reg  [15:0] io_q;
     wire [15:0] br_rdata;                 // réponse de la carte E/S (pont de bus)
     wire        br_rfail;                 // la lecture distante n'a pas abouti (carte absente / délai dépassé)
@@ -2607,11 +2659,14 @@ module im1r_core #(
     );
     wire [8:0]  vid_attr_addr;
     wire [15:0] vid_attr_q;
-    im1r_attr u_attr (
+    wire [15:0] attr_loc;                 // lecture de la mémoire d'attributs locale (0 si CPU_VIDEO = 0 : pas de mémoire)
+    im1r_attr #(.CPU_VIDEO(CPU_VIDEO)) u_attr (
         .clk(clk_pix),
-        .a_addr(d_addr[8:0]), .a_wdata(d_wdata), .a_we(attr_we), .a_q(attr_rd),
+        .a_addr(d_addr[8:0]), .a_wdata(d_wdata), .a_we(attr_we), .a_q(attr_loc),
         .b_addr(vid_attr_addr), .b_q(vid_attr_q)
     );
+    // CPU_VIDEO = 0 : la lecture d'un attribut (rsel = 4) est la réponse de la carte graphique (attr_rem, plus bas)
+    assign attr_rd = (CPU_VIDEO != 0) ? attr_loc : gb_rdata;
 
     // ======================= SDRAM : contrôleur, banques (rapport 08 §3.3, §3.4) =======================
     // adresse SDRAM (22 bits, en mots) = { BANKn[8:0] , adresse_CPU[12:0] } : 512 banques de 8 192 mots = 8 Mo
@@ -2662,7 +2717,7 @@ module im1r_core #(
     wire [6:0]  vid_ext_addr;
     wire [15:0] vid_ext_q;
     reg         fb_show;                  // FB_SHOW (0xF015) : image 0 ou 1
-    im1r_vfetch #(.FB_BANK0(FB_BANK0)) u_vfetch (
+    im1r_vfetch #(.FB_BANK0(FB_BANK0), .CPU_VIDEO(CPU_VIDEO)) u_vfetch (
         .clk(clk_pix), .rst_n(rst_pix_n),
         .go(vf_go), .line(vf_line), .fb_show(fb_show), .show_l(show_l),
         .grant_ok(v_grant), .v_req(v_req), .v_addr(v_addr), .busy(sdr_busy), .rdata(sdr_rdata),
@@ -2738,18 +2793,19 @@ module im1r_core #(
     wire [8:0] fb_rel   = win_bank - FB_BANK0;                   // 0 … 3 : une des 4 banques de l'image 4 bits (rapport 12)
     wire mir_vram = GFX_MIRROR[0] & (d_addr[15:12] == 4'h8) & (d_addr[11:10] != 2'b11);   // 0x8000–0x8BFF (pas les attributs)
     wire mir_vreg = GFX_MIRROR[0] & (d_addr[15:3] == 13'h1E02);                          // 0xF010–0xF017 (registres vidéo)
-    wire mir_attr = GFX_MIRROR[1] & sel_attr;                                            // 0x8C00–0x8D7F
+    wire mir_attr = (GFX_MIRROR[1] | (CPU_VIDEO == 0)) & sel_attr;                       // 0x8C00–0x8D7F ; CPU_VIDEO = 0 : la carte graphique est leur seule mémoire, ils partent toujours
     wire mir_bank = GFX_MIRROR[2] & (d_addr[15:1] == 15'h7830);                          // 0xF060–0xF061 (BANK0, BANK1)
     wire mir_win  = GFX_MIRROR[2] & sel_sdr & (fb_rel < 9'd4);                           // fenêtre SDRAM sur l'image 4 bits
     wire gfx_rd   = io_gfx | sel_gwin;                                                   // lectures sur la carte graphique
+    wire attr_rem = (CPU_VIDEO == 0) & sel_attr;                                         // CPU_VIDEO = 0 : lire un attribut = lire la carte graphique (rsel = 4, voir attr_rd)
     wire gfx_wr   = io_gfx | sel_gwin | mir_vram | mir_vreg | mir_attr | mir_bank | mir_win;
     // UNE écriture postée par SW : d_we est une impulsion d'UN cycle (im1r_cpu), même si le CPU reste ensuite bloqué en
     // FETCH par la SDRAM, le pont E/S ou la FIFO pleine ; le pont graphique la garde (FIFO ou attente) jusqu'à ce qu'elle parte.
     wire [1:0] gb_stat;                   // LINK_STAT [2] carte graphique prête, [3] délai dépassé côté graphique
-    generate if ((GFX_MASK != 16'h0000) || (GFX_MIRROR != 3'b000) || (GFX_WIN != 0)) begin : g_gfx
+    generate if ((GFX_MASK != 16'h0000) || (GFX_MIRROR != 3'b000) || (GFX_WIN != 0) || (CPU_VIDEO == 0)) begin : g_gfx
         im1r_gbridge #(.RX_NEG(BUS_RX_NEG)) u_gbridge (
             .clk(clk_pix), .rst_n(rst_pix_n),
-            .start_rd(d_re & gfx_rd), .start_wr(d_we & gfx_wr),
+            .start_rd(d_re & (gfx_rd | attr_rem)), .start_wr(d_we & gfx_wr),
             .addr(d_addr), .wdata(d_wdata), .stall(gb_stall), .rdata(gb_rdata), .rfail(),
             .stat(gb_stat), .stat_clr(io_re & (d_addr[7:0] == 8'hF0)),
             .bus_free(~br_on_bus & ~br_stall), .on_bus(gb_on_bus),   // la carte E/S passe d'abord (br_stall : demande en cours)
@@ -2953,7 +3009,7 @@ module im1r_core #(
     );
 
     // ======================= Vidéo =======================
-    im1r_video #(.FONT_HEX(FONT_HEX)) u_video (
+    im1r_video #(.FONT_HEX(FONT_HEX), .CPU_VIDEO(CPU_VIDEO)) u_video (
         .clk(clk_pix), .rst_n(rst_vid_n),
         .vram_addr(vid_addr), .vram_q(vid_q),
         .cursor_pos(cursor_pos), .cursor_ctrl(cursor_ctrl),
@@ -3060,6 +3116,12 @@ endmodule
 //
 //  Carte graphique (rapport 16) : fils bus_req_gfx (72), bus_ack_gfx (71), bus_rdy_n_gfx (41) ; AD, WE, CLK et RST_N sont
 //  ceux du bus partagé de la carte E/S.
+//  Étape 11 (rapport 16 §16) : CPU_VIDEO = 0 → la carte CPU n'affiche plus (la carte graphique le fait) : plus de police, de
+//  tampon de ligne, d'attributs ni de TMDS dans im1r_core, plus d'OSER10 ni de TLVDS_OBUF ici ; les 8 broches HDMI (33-40)
+//  sont libres. La rPLL #1 RESTE : elle fabrique clk_pix (126 MHz ÷ 5 = 25,2 MHz), seule sa sortie série ne sert plus à rien.
+//  Macro IM1R_NO_HDMI (synthèse seulement, voir outils/gw_build_cpu.sh) : les ports tmds_* n'existent plus dans le sommet
+//  (le .cst n'a alors plus les lignes des broches 33-40) et CPU_VIDEO vaut 0 par défaut. Sans la macro (simulation, et
+//  synthèse CPU_VIDEO = 1) les ports existent ; avec CPU_VIDEO = 0 ils sont tenus à 0.
 `ifdef IM1_SIM
  `ifndef IM1_NO_LOCAL_USB
   `define IM1R_USB_LOCAL                     // macro locale à im1r_top (retirée par `undef à la fin du module)
@@ -3077,7 +3139,12 @@ module im1r_top #(
     // carte graphique (rapport 16 §5.5) : étape 1 = registres 0xF0Ax/0xF0Bx seulement, pas encore de miroir ni de fenêtre
     parameter [15:0] GFX_MASK   = 16'h0C00,  // registres 0xF0A0–0xF0BF sur la carte graphique
     parameter [2:0]  GFX_MIRROR = 3'b111,    // étape 8 : 3'b111 (VRAM + registres vidéo, attributs, BANK0/BANK1 + fenêtres de l'image 4 bits) ; étapes 2-7 : 3'b001
-    parameter        GFX_WIN    = 0          // à partir de l'étape 3 : 1 (fenêtre 0xE000–0xEFFF)
+    parameter        GFX_WIN    = 0,         // à partir de l'étape 3 : 1 (fenêtre 0xE000–0xEFFF)
+`ifdef IM1R_NO_HDMI
+    parameter        CPU_VIDEO  = 0          // étape 11 : 1 = la carte CPU affiche (HDMI), 0 = la carte graphique affiche seule
+`else
+    parameter        CPU_VIDEO  = 1
+`endif
 ) (
     input  wire       clk27,            // quartz 27 MHz (broche 4)
     input  wire       s1,               // bouton S1 = reset (actif haut)
@@ -3094,8 +3161,10 @@ module im1r_top #(
     inout  wire       usb_dp,           // connecteur USB-A soudé (2 × 15 kΩ vers GND) : SIMULATION seulement (voir l'en-tête)
     inout  wire       usb_dm,
 `endif
+`ifndef IM1R_NO_HDMI
     output wire       tmds_clk_p, tmds_clk_n,
     output wire [2:0] tmds_d_p, tmds_d_n,  // [0] bleu, [1] vert, [2] rouge
+`endif
     output wire       hp_bck,           // ampli MAX98357A de la carte : BCLK (broche 56)
     output wire       hp_ws,            //   LRCLK / WS (broche 55)
     output wire       hp_din,           //   DIN (broche 54)
@@ -3232,7 +3301,7 @@ module im1r_top #(
     wire        bus_ad_oe;
     im1r_core #(.MONITOR_HEX(MONITOR_HEX), .EXT_HEX(EXT_HEX), .FONT_HEX(FONT_HEX), .LED_MODE(LED_MODE),
                 .REMOTE_MASK(REMOTE_MASK), .REMOTE_SAFE(REMOTE_SAFE), .BUS_RX_NEG(BUS_RX_NEG),
-                .GFX_MASK(GFX_MASK), .GFX_MIRROR(GFX_MIRROR), .GFX_WIN(GFX_WIN)) u_core (
+                .GFX_MASK(GFX_MASK), .GFX_MIRROR(GFX_MIRROR), .GFX_WIN(GFX_WIN), .CPU_VIDEO(CPU_VIDEO)) u_core (
         .clk_pix(clk_pix), .rst_pix_n(rst_pix_n), .rst_vid_n(rst_vid_n),
         .clk_usb(clk_usb), .rst_usb_n(rst_usb_n),
         .btn_s2(s2), .leds(leds), .uart_tx(uart_tx), .uart_rx(uart_rx),
@@ -3283,22 +3352,32 @@ module im1r_top #(
 
     // ---------------- Sérialisation TMDS + sorties différentielles ----------------
     // OSER10 envoie D0 en premier : le TMDS part bit de poids faible en tête.
-    wire [39:0] syms = {10'b1111100000, q_r, q_g, q_b};   // [3] horloge, [2] rouge, [1] vert, [0] bleu
-    wire [3:0]  ser;
+    // CPU_VIDEO = 0 : ni OSER10 ni TLVDS_OBUF (q_r, q_g, q_b valent 0 et ne servent à rien) ; sorties tenues à 0 si les ports existent.
+`ifndef IM1R_NO_HDMI
     genvar gi;
-    generate for (gi = 0; gi < 4; gi = gi + 1) begin : g_lane
-        OSER10 #(.GSREN("false"), .LSREN("true")) u_ser (
-            .Q(ser[gi]),
-            .D0(syms[gi*10+0]), .D1(syms[gi*10+1]), .D2(syms[gi*10+2]), .D3(syms[gi*10+3]),
-            .D4(syms[gi*10+4]), .D5(syms[gi*10+5]), .D6(syms[gi*10+6]), .D7(syms[gi*10+7]),
-            .D8(syms[gi*10+8]), .D9(syms[gi*10+9]),
-            .PCLK(clk_pix), .FCLK(clk_ser), .RESET(~rst_vid_n)
-        );
+    generate if (CPU_VIDEO != 0) begin : g_hdmi
+        wire [39:0] syms = {10'b1111100000, q_r, q_g, q_b};   // [3] horloge, [2] rouge, [1] vert, [0] bleu
+        wire [3:0]  ser;
+        for (gi = 0; gi < 4; gi = gi + 1) begin : g_lane
+            OSER10 #(.GSREN("false"), .LSREN("true")) u_ser (
+                .Q(ser[gi]),
+                .D0(syms[gi*10+0]), .D1(syms[gi*10+1]), .D2(syms[gi*10+2]), .D3(syms[gi*10+3]),
+                .D4(syms[gi*10+4]), .D5(syms[gi*10+5]), .D6(syms[gi*10+6]), .D7(syms[gi*10+7]),
+                .D8(syms[gi*10+8]), .D9(syms[gi*10+9]),
+                .PCLK(clk_pix), .FCLK(clk_ser), .RESET(~rst_vid_n)
+            );
+        end
+        TLVDS_OBUF u_obuf_d0  (.I(ser[0]), .O(tmds_d_p[0]), .OB(tmds_d_n[0]));
+        TLVDS_OBUF u_obuf_d1  (.I(ser[1]), .O(tmds_d_p[1]), .OB(tmds_d_n[1]));
+        TLVDS_OBUF u_obuf_d2  (.I(ser[2]), .O(tmds_d_p[2]), .OB(tmds_d_n[2]));
+        TLVDS_OBUF u_obuf_clk (.I(ser[3]), .O(tmds_clk_p),  .OB(tmds_clk_n));
+    end else begin : g_nohdmi
+        assign tmds_d_p   = 3'b000;
+        assign tmds_d_n   = 3'b000;
+        assign tmds_clk_p = 1'b0;
+        assign tmds_clk_n = 1'b0;
     end endgenerate
-    TLVDS_OBUF u_obuf_d0  (.I(ser[0]), .O(tmds_d_p[0]), .OB(tmds_d_n[0]));
-    TLVDS_OBUF u_obuf_d1  (.I(ser[1]), .O(tmds_d_p[1]), .OB(tmds_d_n[1]));
-    TLVDS_OBUF u_obuf_d2  (.I(ser[2]), .O(tmds_d_p[2]), .OB(tmds_d_n[2]));
-    TLVDS_OBUF u_obuf_clk (.I(ser[3]), .O(tmds_clk_p),  .OB(tmds_clk_n));
+`endif
 endmodule
 `ifdef IM1R_USB_LOCAL
  `undef IM1R_USB_LOCAL
