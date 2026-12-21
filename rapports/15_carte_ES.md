@@ -1,7 +1,7 @@
 # Rapport 15 — La carte d'entrées/sorties (« panel control »)
 
 > Une **deuxième Tang Nano 20K** prend en charge le clavier, la clé USB, l'UART vers le Mac, l'audio, les LEDs et les boutons. Le CPU la voit à travers un **pont de bus** : les adresses `0xF0xx` ne changent pas, donc **tous les programmes existants marchent sans modification**.
-> Statut : **v1.0 — 12/12/2026**. Conception décidée avec Téo ; **étape 1 validée sur les vraies cartes** (§13.5) ; **étape 2 (UART sur la carte E/S) validée en simulation et sur les vraies cartes** (§14.6) ; **étape 3 (clavier USB sur la carte E/S) validée en simulation et sur les vraies cartes** (§15.7) ; **étape 4 (son sur la carte E/S) validée en simulation et sur les vraies cartes** (§16.7) : Bad Apple fonctionne, image et son. **étape 5 (deux ports USB, low-speed et full-speed) validée en simulation et sur les vraies cartes pour le port 1** (clavier low-speed `0015`, clé full-speed `001B`, §17.7) ; le port 2 reste à essayer (pas de 2e connecteur pour l'instant). **étape 6 (lecture de secteurs d'une clé USB : BOT + SCSI, registres `DSK_*`) validée en simulation (14 bancs dédiés, §18) et sur les vraies cartes** (§18.8) ; **étape 7 (programme `usb` : `ls` et `cp /usb/… /sd/…`, lecture FAT32 de la clé) validée en simulation (émulateur + banc RTL, §19) ; à essayer sur les vraies cartes** (§19.5). Les points encore ouverts sont marqués **[À VÉRIFIER]** (§12).
+> Statut : **v1.1 — 21/12/2026**. Conception décidée avec Téo ; **étape 1 validée sur les vraies cartes** (§13.5) ; **étape 2 (UART sur la carte E/S) validée en simulation et sur les vraies cartes** (§14.6) ; **étape 3 (clavier USB sur la carte E/S) validée en simulation et sur les vraies cartes** (§15.7) ; **étape 4 (son sur la carte E/S) validée en simulation et sur les vraies cartes** (§16.7) : Bad Apple fonctionne, image et son. **étape 5 (deux ports USB, low-speed et full-speed) validée en simulation et sur les vraies cartes pour le port 1** (clavier low-speed `0015`, clé full-speed `001B`, §17.7) ; le port 2 reste à essayer (pas de 2e connecteur pour l'instant). **étape 6 (lecture de secteurs d'une clé USB : BOT + SCSI, registres `DSK_*`) validée en simulation (14 bancs dédiés, §18) et sur les vraies cartes** (§18.8) ; **étape 7 (programme `usb` : `ls` et `cp /usb/… /sd/…`, lecture FAT32 de la clé) validée en simulation (émulateur + banc RTL, §19) ; validée sur les vraies cartes** (§19.8) ; **étape 8 (écriture sur la clé : `cp /sd/NOM /usb/NOM`, `WRITE(10)` + mise à jour de la FAT32 de la clé) validée en simulation (11 scénarios USB, banc RTL avec `fsck.fat`, émulateur avec injection d'erreurs, §20) et relue le 21/12/2026 ; à essayer sur les vraies cartes avec une clé de TEST** (§20.5). Les points encore ouverts sont marqués **[À VÉRIFIER]** (§12).
 
 ---
 
@@ -349,9 +349,9 @@ C'est la carte CPU qui fournit l'horloge, c'est donc elle qui décide du reset :
 |---|---|---|---|
 | `0xF080` | `USB_PORTS` | L | pour chaque port (octet bas = port 1, octet haut = port 2) : [0] connecté, [1] full-speed, [3:2] type (0 rien, 1 clavier, 2 clé, 3 non géré), [4] prêt (clavier : scrutation en cours ; clé : configurée ; étape 5, §17.1) |
 | `0xF081` | `DSK_STAT` | L | [0] prête, [1] occupé, [2] erreur (code dans `DSK_ERR`), [3] clé présente |
-| `0xF082` | `DSK_CMD` | É | 1 = lire le secteur `DSK_LBA` dans le tampon ; 2 = écrire (**pas géré à l'étape 6** : erreur `0x20`) |
+| `0xF082` | `DSK_CMD` | É | 1 = lire le secteur `DSK_LBA` dans le tampon ; 2 = **écrire** le tampon d'émission dans le secteur `DSK_LBA` (étape 8, §20) |
 | `0xF083`–`0xF084` | `DSK_LBA_LO` / `_HI` | L/É | numéro de secteur sur 32 bits |
-| `0xF085` | `DSK_DATA` | L | tampon de 256 mots (512 octets), **pointeur qui avance tout seul** à chaque lecture |
+| `0xF085` | `DSK_DATA` | L | **lecture** : tampon de réception de 256 mots (512 octets), pointeur qui avance à chaque lecture ; **écriture** (étape 8) : tampon d'émission de 256 mots, pointeur qui avance à chaque écriture |
 | `0xF086` | `DSK_PTR` | L/É | pointeur du tampon (écrire = le placer ; 8 bits) |
 | `0xF087`–`0xF088` | `DSK_SIZE_LO` / `_HI` | L | nombre de secteurs de la clé (`READ CAPACITY` + 1) |
 | `0xF089` | `DSK_ERR` | L | `{sense key, code}` de la dernière commande (§18.3) |
@@ -409,8 +409,10 @@ Fini quand : copie de 100 Ko dans les deux sens, `cmp` identique sur le Mac, et 
 | 3 ✅ cartes | Clavier low-speed déplacé (port 1) | on tape au clavier branché sur la carte E/S ; `link_test`, `tone`, `play` comme avant (12/12/2026, §15.7) |
 | 4 ✅ cartes | Audio déplacé | Bad Apple de bout en bout : **0 coupure**, son toujours synchrone. Simulation : flux continu de 1 400 mots sans un trou, trames espacées de 1 600 cycles exactement (§16) ; essayé sur les cartes le 12/12/2026 : Bad Apple joué, image et son (§16.7) |
 | 5 ✅ cartes (port 1) | PHY full-speed + détection de vitesse, 2 ports | `USB_PORTS` juste ; clavier qui marche **sur les 2 ports**. Simulation : 9 scénarios `tb_usb5_*` (§17.2) ; essayé sur les cartes le 13/12/2026 : clavier LS `0015` et clé FS `001B` sur le port 1 (§17.7) ; port 2 non câblé |
-| 6 ✅ simulation | Clé : énumération, BOT, SCSI | lire le secteur 0 de la clé et l'afficher, taille de la clé juste. Simulation : 9 bancs `tb_usb6u_s*` (hôte seul) + 5 bancs `tb_usb6_*` (CPU + carte E/S), §18.4 ; **à essayer sur les cartes** (§18.5) |
-| 7 | Pilote disque `/usb` + commande `cp` : **fait en lecture** (programme `usb.imx`, §19) ; l'**écriture** `WRITE(10)` et la syntaxe `/usb/` dans le moniteur restent à faire (étape 8, si voulue) | §9 « fini quand » (sens clé → SD) |
+| 6 ✅ cartes (port 1) | Clé : énumération, BOT, SCSI | lire le secteur 0 de la clé et l'afficher, taille de la clé juste. Simulation : 9 bancs `tb_usb6u_s*` (hôte seul) + 5 bancs `tb_usb6_*` (CPU + carte E/S), §18.4 ; essayé sur les cartes le 13/12/2026 (§18.8) |
+| 7 ✅ cartes | Pilote disque `/usb` + commande `cp`, **lecture** (programme `usb.imx`, §19) | §9 « fini quand » (sens clé → SD) ; copie d'un `.txt` réussie sur les cartes le 13/12/2026 (§19.8) ; gros fichier et `cmp` sur le Mac encore à faire |
+| 8 ✅ simulation | **Écriture** sur la clé : `WRITE(10)` + FAT32 (`cp /sd/… /usb/…` dans `usb.imx`, §20) | §9 « fini quand » (sens SD → clé) ; **à essayer sur les cartes avec une clé de test** (§20.5) |
+| plus tard, si voulu | Syntaxe `cp /usb/…` dans le moniteur lui-même | demande de changer la ROM et de resynthétiser la carte CPU |
 
 Après l'étape 4, la carte CPU n'a plus ni hôte USB actif ni FIFO du son (la synthèse les retire : `REMOTE_MASK[0]` et `[7]`) : resynthèse, et contrôle des BSRAM dans le rapport de Gowin (un bloc de moins que pendant l'étape 3).
 
@@ -424,8 +426,8 @@ Après l'étape 4, la carte CPU n'a plus ni hôte USB actif ni FIFO du son (la s
 | 3 | État des broches Gowin pendant la configuration (tirage faible vers le haut ?) | doc Gowin (UG289 / datasheet GW2AR) |
 | 4 | rPLL : ≈ 48 MHz à partir de 25,2 MHz ? | ✅ étape 5 : **non** à partir de 25,2 MHz (fréquence de comparaison trop basse), **oui à partir du quartz 27 MHz de la carte E/S** : ÷9 → 3 MHz, ×16 = 48 MHz, VCO 768 MHz (`IDIV_SEL=8`, `FBDIV_SEL=15`, `ODIV_SEL=16`) ; à confirmer par le journal de Gowin (§17.4) |
 | 5 | Courant disponible sur VBUS pour la clé | schéma + mesure |
-| 6 | Place dans la ROM d'extension pour le pilote USB + `cp` | à l'étape 7 |
-| 16 | Étape 6 : le tampon de secteur (256 × 16 bits, écrit à 48 MHz, lu à 25,2 MHz) doit être **inféré en BSRAM** par Gowin (un bloc) et non en 4 096 bascules : à lire dans le rapport de synthèse (« Block SRAM ») | à la synthèse de l'étape 6 |
+| 6 | Place dans la ROM d'extension : 1 304 mots utilisés sur 4 096 (21/12/2026). `usb.imx` entier n'y tient pas ; une commande du moniteur pourrait le lancer depuis la SD | si voulu |
+| 16 | Étapes 6 et 8 : les deux tampons de secteur sont bien inférés en BSRAM (3 blocs en tout avec la FIFO du son, §20.7) | ✅ |
 | 17 | Étape 6 : vraies clés : délai de mise en route (`TEST UNIT READY` en boucle, 100 ms entre deux essais), clés qui répondent `STALL` à `READ CAPACITY` ou au `CBW`, lecteurs de cartes sans carte (restent « présents, pas prêts ») | 1er essai de l'étape 6 |
 | 18 | Étape 6 : pas de `CLEAR_FEATURE(ENDPOINT_HALT)` : tout `STALL` provoque un reset du bus et une ré-énumération (robuste mais ≈ 1 s) ; un vrai « clear halt » peut venir plus tard | optionnel |
 | 19 | Étape 7 : vitesse réelle de `cp /usb → /sd` (lecture clé à travers le pont E/S + écriture SD), et clés avec FAT32 « exotiques » (partition ≠ type 0B/0C, noms longs seuls, sous-dossiers : non gérés) | 1er essai de l'étape 7 |
@@ -831,7 +833,7 @@ Non essayé sur les cartes : le **port 2** (broches 72 / 71, mêmes modules que 
 | Adresse | Nom | Accès | Contenu |
 |---|---|---|---|
 | `0xF081` | `DSK_STAT` | L | [0] **prête** et libre (clé initialisée, aucune commande en cours), [1] **occupé** (commande en cours), [2] **erreur** (la dernière commande a échoué : détail dans `DSK_ERR`), [3] **clé présente** (configurée). Valeurs : au repos `0009`, pendant une lecture `000A`, après une erreur `000D`, sans clé `0000` (ou `0004` si une commande a échoué avant) |
-| `0xF082` | `DSK_CMD` | É | `1` : lire le secteur `DSK_LBA` dans le tampon. `2` : écriture, refusée (erreur `0x20`). Une écriture pendant « occupé » est ignorée |
+| `0xF082` | `DSK_CMD` | É | `1` : lire le secteur `DSK_LBA` dans le tampon. `2` : écriture du tampon d'émission dans le secteur `DSK_LBA` (étape 8, §20 ; à l'étape 6 : erreur `0x20`). Une écriture pendant « occupé » est ignorée. Toute autre valeur : erreur `0x20` |
 | `0xF083` / `0xF084` | `DSK_LBA_LO` / `_HI` | L/É | numéro du secteur (32 bits) |
 | `0xF085` | `DSK_DATA` | L | mot du tampon pointé par `DSK_PTR` ; **chaque lecture avance le pointeur de 1** (le mot rendu est celui d'avant l'incrément). Mot `k` = `{octet 2k, octet 2k+1}` (le premier octet du disque en poids fort), comme la carte SD |
 | `0xF086` | `DSK_PTR` | L/É | pointeur de lecture (8 bits : 256 mots) |
@@ -855,7 +857,7 @@ Non essayé sur les cartes : le **port 2** (broches 72 / 71, mêmes modules que 
 | `07` | taille de bloc ≠ 512 | la clé n'est jamais « prête » (`DSK_STAT = 0008`) |
 | `08` | clé pas prête (`TEST UNIT READY` en échec) | le moteur réessaie toutes les 100 ms |
 | `09` | délai dépassé (NAK pendant plus de 5 s) | reset du bus et ré-énumération |
-| `20` | écriture non gérée (`DSK_CMD = 2`) | rien n'est envoyé |
+| `20` | commande inconnue (ni 1 ni 2 ; à l'étape 6, `DSK_CMD = 2` donnait aussi ce code) | rien n'est envoyé |
 | `21` | secteur hors limites (`DSK_LBA` ≥ `DSK_SIZE`) | rien n'est envoyé |
 
 ### 18.4 Ce que les bancs vérifient
@@ -934,7 +936,7 @@ R F08A          -> débogage (état du moteur : ...11 au repos)
 - Le comportement de **vraies clés** : délai avant « prête », `STALL` sur des commandes que le modèle accepte, clés qui veulent un `GET_MAX_LUN`, lecteurs multi-LUN.
 - L'inférence du **tampon en BSRAM** et le timing du double domaine d'horloge (rapport de Gowin).
 - Le **port 2** avec une vraie clé (non essayé : pas de 2e connecteur).
-- L'**écriture** : `DSK_CMD = 2` est prévu dans le registre mais refusé ; ce sera l'étape 7 (`WRITE(10)`), si tu veux la copie `SD → clé`.
+- L'**écriture** : faite à l'étape 8 (§20) : `DSK_CMD = 2` = `WRITE(10)`.
 
 ### 18.8 Résultat sur les vraies cartes (13/12/2026)
 
@@ -963,13 +965,14 @@ Essai de Téo, clé dans le port 1 (commandes par l'UART) :
 | `cp /usb/NOM.EXT /sd/AUTRE.EXT` | copie le fichier de la clé sur la SD (remplace s'il existe), puis **le relit sur la SD et le compare** à celui de la clé |
 | `cp /usb/NOM.EXT` | idem, avec le même nom sur la SD |
 | `help` ou `?` | rappel des commandes |
+| `cp /sd/NOM.EXT /usb/AUTRE.EXT` | **(étape 8, §20)** copie un fichier de la SD sur la clé |
 | `q`, `quit`, `exit` | retour au moniteur |
 
 - **Le code FAT32 est celui du moniteur** (`outils/fs_fragment.asm`, partie *lecture* : nombres 32 bits, montage, `clu2lba`, `fat_get`, parcours de répertoire, `fs_find`, nom 8.3), **réutilisé et déplacé** par `outils/mk_usb.py` : ses variables passent de `0x7EA0–0x7EFB` à `0x2E00–0x2E5B`, ses tampons de `SECBUF`/`FATBUF` (`0x7C00`/`0x7D00`) à `0x7A00`/`0x7B00`, pour ne **pas écraser l'état FAT de la SD** que garde le moniteur (le programme lit la clé avec *sa* copie du code FAT et écrit la SD avec l'API du moniteur). Seule la fonction « lire un secteur » (`lba_rd`) est remplacée par la version USB (`outils/usb_drv.asm`) : `DSK_LBA` ← LBA, `DSK_CMD` ← 1, attente de la fin (`DSK_STAT` bit 1, garde de 9 s par `TIMER`), contrôle du bit d'erreur, puis lecture de 256 mots par `DSK_DATA`. **Le format d'un mot (octet pair en poids fort) est le même que pour la SD** : les secteurs de la clé passent directement dans le code FAT et dans l'opération 9 de l'API.
 - **Fichiers générés** : `exemples/usb.asm` = `outils/usb_main.asm` (interpréteur, `ls`, `cp`, vérification, textes) + `outils/usb_drv.asm` (pilote) + code FAT32 déplacé ; `exemples/usb_fat_sim.asm` = programme de test nu pour le banc RTL (`outils/usb_sim_main.asm` + mêmes pilote et code FAT). Générateur : `python3 outils/mk_usb.py` (`--check` : vérifie qu'ils sont à jour ; il refuse aussi un code FAT qui appellerait une routine du moniteur ou de la SD). `exemples/USB.IMX` est `usb.asm` assemblé (≈ 3 000 mots).
-- **Plan mémoire** : code à partir de `0x1100` ; variables FAT `0x2E00–0x2E5B` ; variables du programme `0x2E80–0x2E8D` ; tampon de copie `CHB` `0x3000` (8 secteurs = 4 096 octets par tour) ; tampon de relecture SD `CHB2` `0x4000` ; tampons FAT `0x7A00` et `0x7B00` (le moniteur garde `0x7C00` et au-dessus).
+- **Plan mémoire** : code à partir de `0x1100` ; variables FAT `0x2E00–0x2E5B` ; variables du programme `0x2E80–0x2EA1` (celles à partir de `0x2E8E` servent à l'étape 8 ; à l'étape 8 le programme finit en `0x23E6`, soit 2 585 mots libres avant `0x2E00`) ; tampon de copie `CHB` `0x3000` (8 secteurs = 4 096 octets par tour) ; tampon de relecture SD `CHB2` `0x4000` ; tampons FAT `0x7A00` et `0x7B00` (le moniteur garde `0x7C00` et au-dessus).
 - **Vérification après copie** : le programme rouvre le fichier SD, compare sa taille à celle copiée, puis relit SD et clé par blocs de 4 096 octets et compare mot à mot (dernier mot masqué si la taille est impaire). Une différence affiche un message et le code `0x4083`.
-- **Limites** : lecture seule côté clé ; **racine uniquement** (pas de sous-dossiers) ; noms **8.3** (un nom long s'affiche et se tape sous sa forme courte `LONGFI~1.TXT`) ; **FAT32** seulement ; partition de type `0B`/`0C` dans le MBR (ou « superfloppy » sans MBR) ; blocs de 512 octets, LUN 0. Les noms avec un caractère interdit en FAT (`* ? / : ; < = > [ \ ] | " + ,`, caractères de contrôle) sont refusés (`nom invalide (8.3)`), pour la source comme pour la destination.
+- **Limites** (étape 7 ; l'écriture sur la clé est ajoutée à l'étape 8, §20) : lecture seule côté clé ; **racine uniquement** (pas de sous-dossiers) ; noms **8.3** (un nom long s'affiche et se tape sous sa forme courte `LONGFI~1.TXT`) ; **FAT32** seulement ; partition de type `0B`/`0C` dans le MBR (ou « superfloppy » sans MBR) ; blocs de 512 octets, LUN 0. Les noms avec un caractère interdit en FAT (`* ? / : ; < = > [ \ ] | " + ,`, caractères de contrôle) sont refusés (`nom invalide (8.3)`), pour la source comme pour la destination.
 - **Messages d'erreur de la clé** : `cle : absente ou pas prete`, `cle : erreur SCSI`, `cle : retiree pendant l'operation`, etc. ; après une erreur en cours de copie, le fichier SD est refermé et signalé `incomplet`.
 
 ### 19.2 Ce que les tests vérifient
@@ -1018,8 +1021,106 @@ Rien n'a changé côté cartes. Supprimer `usb.imx` de la SD (ou ne pas le lance
 
 - La **vitesse** réelle (point 19 du §12) et le comportement de vraies clés en lecture continue (échauffement, `STALL`).
 - Les clés **FAT32 avec noms longs ou sous-dossiers** : le programme ne lit que la racine en 8.3.
-- L'**écriture sur la clé** (`WRITE(10)` + mise à jour de la FAT) : pas faite ; à faire en étape 8 **sur une clé de test sans données importantes** si tu veux le sens SD → clé.
+- L'**écriture sur la clé** (`WRITE(10)` + mise à jour de la FAT) : faite à l'étape 8 (§20), **sur une clé de test sans données importantes**.
 
 ### 19.8 Résultat sur les vraies cartes (13/12/2026)
 
 Essai de Téo : `usb.imx` chargé (programme envoyé avec `im1send.py … --sd`), clé dans le port 1 : **la lecture de la clé et la copie `cp /usb/… /sd/…` d'un fichier `.txt` fonctionnent**, et le fichier copié s'affiche ensuite sur le processeur. Pas encore essayé : fichiers volumineux (vitesse, §12 point 19), clé retirée en cours d'opération, comparaison `cmp` / `fsck_msdos -n` sur le Mac.
+
+---
+
+## 20. Étape 8 : écrire sur la clé (`cp /sd/NOM /usb/NOM`)
+
+> ⚠ **Clé de TEST uniquement.** Cette étape écrit des secteurs sur la clé (données, deux copies de la FAT, dossier racine, FSInfo). Les tests (simulation + `fsck.fat`) sont propres, mais le code n'a pas encore tourné sur une vraie clé : utilise une clé dont le contenu ne compte pas, et sauvegarde-la si tu hésites.
+
+### 20.1 Ce qui change
+
+- **La carte E/S doit être resynthétisée** (`es/es_ref.v`, `es/usb_host_es.v` ont changé). **La carte CPU ne change pas** (ni le moniteur ni son bitstream). Dans Gowin : **fermer puis rouvrir** le projet `es/im1_es.gprj` (Gowin ne recharge pas les sources modifiées pendant qu'un projet est ouvert), puis synthèse, place & route et flash de la **carte E/S seulement**.
+- **Côté carte E/S** : le moteur USB sait envoyer `WRITE(10)` (CBW `0x2A`, 512 octets, un secteur) puis les 512 octets en paquets OUT (toggle DATA0/DATA1 ; NAK → même paquet renvoyé ; STALL → réinitialisation du bus, comme en lecture), puis lit le CSW. Un CSW d'état 1 déclenche un `REQUEST SENSE` : code `05` + sense key (7 = clé **protégée en écriture**, 3 = erreur de média). Les données viennent d'un **tampon d'émission** de 256 mots (une RAM de plus : **+1 BSRAM**, confirmé à la synthèse, §20.7), séparé du tampon de réception.
+- **Registres** : `DSK_CMD = 2` lance l'écriture du secteur `DSK_LBA` (contrôle clé prête et `DSK_LBA < DSK_SIZE`) ; **écrire `DSK_DATA`** remplit le tampon d'émission au pointeur `DSK_PTR`, qui avance à chaque écriture (lire `DSK_DATA` lit toujours le tampon de réception). `DSK_ERR` : même codage qu'avant ; une clé protégée donne `0x0705`. Voir §18.2.
+- **Logiciel** : `usb.imx` gagne `cp /sd/NOM.EXT [/usb/AUTRE.EXT]`. Le code d'écriture FAT vient du moniteur (`outils/fs_fragment.asm` : entrée libre de la racine, allocation de clusters, copie double de la FAT, entrée de dossier), déplacé comme le code de lecture et complété par `outils/usb_wr.asm` ; `lba_wr` (`outils/usb_drv.asm`) écrit enfin un secteur par `DSK_CMD = 2`.
+- **Règles de sécurité du programme** :
+  - un fichier qui **existe déjà** sur la clé (même nom) est **refusé** (`existe deja sur la cle`) : **jamais de remplacement ni de modification d'un fichier existant** ; le refus n'écrit **rien** sur la clé (pas même le FSInfo) ;
+  - l'**entrée de dossier est écrite en dernier** : si la copie échoue en route (erreur d'écriture, clé retirée), il n'y a pas d'entrée de dossier et les clusters déjà pris sont libérés ; message `copie annulee : aucune entree n'a ete creee sur la cle` ;
+  - **une erreur rendue par la clé ne prouve pas que rien n'a été écrit** (délai dépassé, CSW perdu). Si c'est l'écriture du dossier qui échoue, le programme **relit** ce secteur avant de décider (`kw_wcheck`) :
+
+    | Ce qu'il relit | Ce qu'il fait |
+    |---|---|
+    | emplacement encore libre | libère les clusters, `copie annulee` |
+    | l'entrée complète (nom, 1er cluster, taille) | ne libère rien, continue par la vérification du contenu |
+    | relecture impossible, ou autre chose | ne libère **rien**, `l'etat de la cle est INCERTAIN […] verifier la cle sur le Mac (fsck)` |
+
+    Si la libération elle-même échoue, le message dit que des clusters ont pu rester occupés (sans danger pour les autres fichiers ; `fsck` les récupère) ;
+  - un fichier **caché ou système** du même nom est vu, donc refusé (`ls` montre aussi ces fichiers) ;
+  - après une copie réussie, le fichier est **relu sur la clé et comparé** à celui de la SD (taille et contenu) ; message `OK : N octets copies et verifies`.
+- **Limites** : **racine uniquement** (la racine ne grandit pas : `repertoire plein` quand toutes les entrées sont prises) ; noms **8.3** (nom long non créé) ; **FSInfo marqué « inconnu »** (`0xFFFFFFFF` : Windows et macOS le recalculent) ; **date constante** (`0x835D`) dans l'entrée de dossier ; pas de `SYNCHRONIZE CACHE` (ne pas retirer la clé avant le message `OK`) ; pas de `CLEAR_FEATURE(ENDPOINT_HALT)` (un `STALL` provoque une ré-énumération) ; FAT32 seulement.
+- **Limites connues, non corrigées** (relecture du 21/12/2026) :
+  - la recherche d'un cluster libre repart du début à chaque copie : environ 1 675 cycles par cluster occupé (mesuré dans l'émulateur), donc de l'ordre d'une minute, sans message, sur une clé de 16 Go presque pleine ;
+  - si le dossier racine contient d'anciens restes **après** la marque de fin (`0x00`), un ancien nom peut réapparaître dans la liste quand cette marque est remplacée ;
+  - le moteur USB ne lit pas le « résidu » du CSW : une clé qui répondrait « réussi » sans avoir tout écrit n'est détectée que par la relecture finale, qui porte sur le contenu du fichier et son entrée de dossier (la 2e copie de la FAT n'est pas relue) ;
+  - rien n'identifie la clé pendant une copie : ne pas la remplacer par une autre en cours de route. En pratique, une clé retirée n'est plus « prête » et toute commande est refusée ; il faudrait l'échanger en quelques millisecondes ;
+  - une clé qui annoncerait des paquets bulk autres que 8, 16, 32 ou 64 octets (interdit en full-speed) recevrait trop d'octets.
+
+### 20.2 Ce que les tests vérifient
+
+| Test | Ce qu'il vérifie |
+|---|---|
+| `tb_usb8u` s0 à s10 (RTL, hôte USB seul) | écriture d'un secteur puis relecture, secteurs voisins intacts, 4 `WRITE(10)` ; paquets de 8 et 16 octets ; NAK + « pas prête » ; NAK sur les données et ACK perdu (doublon ignoré par la clé) ; **clé protégée** (code 5, sense 7) puis reprise ; **STALL** (code 3, ré-énumération) ; **erreur de média** (sense 3) ; **clé débranchée en pleine écriture** puis réécriture ; ACK perdu sur le dernier paquet (paquets de 32 octets) ; aucune écriture rejouée après un rebranchement ; NAK sans fin → délai dépassé (code 9) puis reprise |
+| `tb_usb8` (RTL, système complet) | le vrai code d'écriture FAT32 sur le CPU RTL + la carte E/S RTL + la clé simulée : crée `NEW.BIN` (5 001 octets), refuse `A.BIN` (existant, `E_EXIST`), relit `NEW.BIN` et `A.BIN` ; puis `outils/mk_usb8.py --verifie` : **`fsck.fat` propre**, `NEW.BIN`, `A.BIN`, `FRAG.BIN`, `B.TXT` identiques par `mcopy`, MBR intact |
+| `test_usb_emu.py ecrire` | `cp /sd/X /usb/X` pour 15 tailles (0, 1, 2, 3, 511 … 20 000) avec clusters de 512 / 4 096 / 16 384 octets (clé avec un fichier existant et un nom long) : `fsck.fat` de la clé, **contenu relu par `mcopy`**, fichier existant refusé et intact, nom de destination différent, nom par défaut, MBR jamais écrit, SD intacte |
+| `test_usb_emu.py ecrire_err` | FAT fragmentée (trous de 5 000 octets), source absente, noms invalides, destination `/sd` refusée, refus sans écriture, **clé protégée** (`protegee en ecriture`), clé absente, **erreur d'écriture en cours de copie** (rien dans le dossier, `fsck.fat` propre, 2e essai OK), **racine pleine** |
+| `test_usb_emu.py ecrire_inj` | **injection d'erreurs** : on fait échouer tour à tour chaque écriture et chaque lecture d'une petite copie, avec « rien écrit » ou « écrit mais erreur rendue », une fois ou pour toujours (204 cas). Aucune entrée vers un cluster libre, pas de clusters croisés, fichiers existants intacts, message vrai, `fsck.fat` propre et 2e copie réussie si la clé remarche. **Avant correction : 28 échecs sur 204** |
+| `test_usb_emu.py ecrire_dossier` | l'écriture du dossier rend une erreur et l'entrée relue est intacte, déformée (taille, cluster, nom, attribut) ou absente : conduite du tableau du §20.1, et **rien n'est libéré** dans les cas incertains |
+| `test_usb_emu.py ecrire_plus` | fichier caché / système de même nom refusé ; clé qui perd les données en silence (131 072 octets) détectée ; 4 bits réservés des entrées FAT conservés ; **clé creuse de 16 Go** (clusters de 16 Ko, comme celle de Téo) avec un cluster libre au-delà de 65 535 ; clé qui se remplit pendant la copie : FAT rendue identique |
+
+Modifications de `tb_system_ref.v` (clé simulée) : `WRITE(10)` (écriture dans l'image, doublons ignorés, injection : protégée, STALL, NAK, ACK perdu, erreur de média) ; `fake_keyboard` ouvre l'image en lecture/écriture. `tb_usb6` : le test « commande 2 » devient « commande 3 » (inconnue, erreur `0x20`).
+
+### 20.3 Fichiers de l'étape 8
+
+Carte E/S : `es/es_ref.v`, `es/usb_host_es.v`. Programme : `exemples/usb.asm`, `exemples/USB.IMX`, `outils/usb_main.asm`, `outils/usb_drv.asm`, `outils/usb_wr.asm` (nouveau), `outils/mk_usb.py`. Tests : `tb_usb8.v`, `tb_usb8u.v`, `exemples/usb_fat_wsim.asm`, `outils/usb_sim_wmain.asm`, `outils/mk_usb8.py`, `outils/mk_usb8u.py`, `outils/test_usb_emu.py`, `outils/im1emu.py` (`DiskKey` : écriture), `tb_system_ref.v`, `tb_usb6.v`, `tb_usb6u.v`, `exemples/usb_disk.asm`, `run_tests.sh`. Sauvegardes des versions précédentes : `build/step8_backup/`.
+
+### 20.4 Retour en arrière
+
+La carte CPU n'a pas changé. Pour revenir à l'étape 7 : reflasher la carte E/S avec l'ancien bitstream (ou resynthétiser avec les sources de `build/step8_backup/`), et ne pas lancer la nouvelle version de `usb.imx`.
+
+### 20.5 Mise en route, dans l'ordre
+
+1. **Fermer puis rouvrir** `es/im1_es.gprj` dans Gowin ; synthèse, place & route, flash de la **carte E/S**. Contrôler dans le rapport : 3 BSRAM environ, **0 violation de setup** et l'horloge USB au-dessus de 48 MHz (§20.7).
+2. Vérifier que **rien n'a régressé** : clavier (`R F080` = `0015`), `ls` du programme `usb` sur ta clé, `cp /usb/… /sd/…` (étape 7).
+3. **Test au bas niveau avec la clé de TEST** (au moniteur) : `W F086 0000`, puis 256 fois `W F085 xxxx` (par exemple `1234`), `W F083 yyyy` / `W F084 0000` avec un LBA **en dehors du système de fichiers** (par exemple le secteur `0001` : la zone entre le MBR et le début de la partition, qui commence au secteur 32 sur une clé formatée comme les tiennes ; `R F087` / `R F088` donnent la taille de la clé), `W F082 0002`, attendre `R F081` = `0009`, `R F089` = `0000` ; relire avec `W F082 0001` puis `W F086 0000` et lire `R F085`.
+4. **Le vrai test** : mettre sur la SD un petit fichier (par exemple un `.txt`), `run usb.imx`, `cp /sd/TEST.TXT /usb/TEST.TXT` : des points, puis `OK : N octets copies et verifies`. Puis `ls` : le fichier est là.
+5. **Sur le Mac** : brancher la clé, comparer (`shasum -a 256` du fichier de la SD et de celui de la clé), puis `diskutil unmount` et `fsck_msdos -n /dev/diskNsM` sur la clé (ou « Premiers secours » dans Utilitaire de disque).
+6. Essais à faire ensuite : un fichier de quelques Mo (vitesse d'écriture réelle), un nom déjà présent (refus), une clé protégée en écriture si elle a un interrupteur (message `protegee en ecriture`).
+
+### 20.6 Si ça ne marche pas
+
+| Symptôme | Cause probable |
+|---|---|
+| `cle : erreur SCSI (0x4xxx)` dès la première écriture | clé qui refuse `WRITE(10)` ou protégée : lire `R F089` (§18.3) |
+| `cle : protegee en ecriture` | interrupteur de la clé ou clé en lecture seule |
+| `existe deja sur la cle` | le nom est déjà dans la racine (fichier **ou dossier**) ; choisir un autre nom : `cp /sd/NOM.EXT /usb/AUTRE.EXT` |
+| `repertoire plein` | la racine de la clé n'a plus d'entrée libre (elle ne grandit pas) |
+| `plus de cluster libre` | clé pleine |
+| `l'etat de la cle est INCERTAIN` ou `des clusters […] ont pu rester occupes` | la clé a cessé de répondre pendant le nettoyage : la passer à `fsck_msdos` sur le Mac avant de s'en resservir (§20.1) |
+| `ERREUR : la taille du fichier de la cle est fausse` / différence à la vérification | à me signaler avec le nom et la taille |
+| rien ne change après resynthèse | l'ancien bitstream est encore chargé : Gowin n'a pas rechargé les sources, refermer/rouvrir le projet |
+
+### 20.7 Synthèse d'essai (21/12/2026, `gw_sh`, copie du projet)
+
+| | Étape 7 (13/12) | Étape 8 |
+|---|---|---|
+| Logique | 6 134 / 20 736 (30 %) | 6 977 / 20 736 (34 %) |
+| Bascules | 4 052 | 5 123 |
+| BSRAM | 2 / 46 | 3 / 46 |
+| Horloge du bus (25,2 MHz demandés) | 93,5 MHz | 61,4 MHz |
+| Horloge USB (48 MHz demandés) | 51,07 MHz | **50,71 MHz**, marge 1,115 ns |
+
+Aucune violation de setup ni de hold. La marge à 48 MHz est faible : la relire dans le rapport de Gowin après **ta** synthèse, qui peut placer les cellules autrement.
+
+### 20.8 Ce qui reste hors bancs (à voir sur les cartes)
+
+Vraies clés (les modèles réagissent différemment : cache d'écriture interne, temps d'écriture, `NAK` longs), vitesse réelle d'écriture, lecteur Mac qui relit un FSInfo « inconnu » sans se plaindre.
+
+### 20.9 Résultat sur les vraies cartes
+
+*À remplir après l'essai (clé de test).*

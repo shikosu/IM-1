@@ -952,7 +952,7 @@ endmodule
 //  Chaque paquet bulk est DATA0 / DATA1 en alternance (un bit de « toggle » par endpoint, remis à 0 par SET_CONFIGURATION).
 //
 //  Commandes SCSI utilisées : TEST UNIT READY (00), REQUEST SENSE (03, 18 octets), READ CAPACITY(10) (25, 8 octets),
-//  READ(10) (28, 1 secteur de 512 octets). L'écriture (WRITE(10)) n'est pas faite à l'étape 6.
+//  READ(10) (28, 1 secteur de 512 octets) ; étape 8 : WRITE(10) (2A, 1 secteur de 512 octets, phase de données hôte → clé).
 //    Au branchement : attente 20 ms, puis TEST UNIT READY en boucle (REQUEST SENSE après un échec, 100 ms entre deux essais)
 //    jusqu'à « prête » (aucun délai maximal : un lecteur de cartes sans carte reste « présent, pas prêt »), puis READ CAPACITY.
 //    Si la taille des blocs n'est pas 512 : erreur 7, on ne prête pas la clé. Prête → ready = 1.
@@ -963,6 +963,12 @@ endmodule
 //  Codes d'erreur (err_code) : 00 aucune, 02 clé perdue, 03 STALL, 04 CSW invalide / erreur de protocole,
 //    05 commande SCSI échouée (sense = « sense key »), 06 erreur de transfert USB (3 essais), 07 blocs de ≠ 512 octets,
 //    08 clé pas prête (REQUEST SENSE en cours), 09 délai dépassé.
+//
+//  Étape 8 : WRITE(10). Les 256 mots du secteur à écrire sont dans le tampon d'émission du cœur (écrit par le CPU, lu ici par
+//  txr_idx / txr_q : RAM à deux horloges, lecture synchrone). Avant chaque paquet de données OUT (mpo octets : 8, 16, 32 ou 64), le
+//  moteur recopie les mots du paquet dans « wbuf » (64 octets, lecture combinatoire comme tbuf / rbuf de la couche transactions) :
+//  c'est x_ob_byte pendant la phase de données. CBW (flags 0x00, hôte → clé) → paquets OUT (toggle de l'endpoint de sortie, NAK : on
+//  renvoie le même paquet) → CSW. Échec (CSW d'état 1) : REQUEST SENSE, code 05 + sense key (7 = clé protégée en écriture).
 module im1es_ubot #(
     parameter TO_MS   = 5000,          // délai maximal d'une commande, en ms
     parameter INIT_MS = 20,            // attente après SET_CONFIGURATION
@@ -991,6 +997,9 @@ module im1es_ubot #(
     // commande venue du CPU (domaine du bus, via la poignée de main du cœur)
     input  wire        cmd_go,         // impulsion : lire le secteur cmd_lba (pas de commande si pas prête)
     input  wire [31:0] cmd_lba,
+    input  wire        cmd_wr,         // 1 : la commande est une ÉCRITURE (WRITE(10)) ; fixe pendant la commande, comme cmd_lba
+    output reg  [7:0]  txr_idx,        // lecture du tampon d'émission du cœur (mot n° txr_idx) ; txr_q = ce mot, 2 cycles plus tard
+    input  wire [15:0] txr_q,
     // état
     output reg         ready,          // clé prête (capacité connue)
     output reg         busy,           // une commande du CPU est en cours
@@ -1007,18 +1016,19 @@ module im1es_ubot #(
     localparam [2:0] RES_ACK = 3'd0, RES_NAK = 3'd1, RES_STALL = 3'd2,
                      RES_DATA0 = 3'd3, RES_DATA1 = 3'd4, RES_ERR = 3'd5;
     localparam [1:0] C_IN = 2'd1, C_OUT = 2'd2, C_MARK = 2'd3;
-    localparam [1:0] K_TUR = 2'd0, K_SENSE = 2'd1, K_CAP = 2'd2, K_READ = 2'd3;
+    localparam [2:0] K_TUR = 3'd0, K_SENSE = 3'd1, K_CAP = 3'd2, K_READ = 3'd3, K_WRITE = 3'd4;
     localparam [2:0] Q_TUR = 3'd0, Q_SNS0 = 3'd1, Q_CAP = 3'd2, Q_RD = 3'd3, Q_SNS1 = 3'd4;
 
     localparam [4:0] S_OFF = 5'd0,  S_PRE = 5'd1,  S_MARKW = 5'd2, S_GAP = 5'd3,  S_ISS = 5'd4,  S_XW = 5'd5,
                      S_DLY = 5'd6,  S_START = 5'd7, S_CBW = 5'd8,  S_CBWR = 5'd9, S_DIN = 5'd10, S_DINR = 5'd11,
                      S_COPY = 5'd12, S_CSW = 5'd13, S_CSWR = 5'd14, S_CSWC = 5'd15, S_AFTER = 5'd16, S_IDLE = 5'd17,
-                     S_FIN = 5'd18, S_FAT = 5'd19;
+                     S_FIN = 5'd18, S_FAT = 5'd19,
+                     S_DOUT = 5'd20, S_WF0 = 5'd21, S_WF1 = 5'd22, S_WF2 = 5'd23, S_DOUTI = 5'd24, S_DOUTR = 5'd25;
 
     reg [4:0]  ms;
     reg [4:0]  ret;                    // état à rejoindre quand la transaction est finie
     reg [4:0]  dly_nx;                 // état à rejoindre quand l'attente est finie
-    reg [1:0]  ck;                     // commande SCSI en cours
+    reg [2:0]  ck;                     // commande SCSI en cours
     reg [2:0]  seq;                    // où on en est dans la séquence d'initialisation / commande du CPU
     reg [31:0] tag;
     reg [5:0]  off;                    // octets du CBW déjà envoyés
@@ -1039,17 +1049,21 @@ module im1es_ubot #(
     reg [2:0]  last_res;
     reg [4:0]  fcnt;
     reg        cmd_q;                  // une commande est arrivée (mémorisée jusqu'à ce que le moteur soit au repos)
+    reg        dph;                    // phase de données OUT : x_ob_byte vient de wbuf (et non du CBW)
+    reg [5:0]  fi;                     // mots déjà copiés dans wbuf pour le paquet en cours
+    reg [6:0]  wchunk;                 // taille du paquet de données en cours
+    reg [7:0]  wbuf [0:63];            // paquet de données à émettre (lecture combinatoire)
     wire [6:0] mpi_e = (mpi == 7'd0) ? 7'd64 : mpi;
     wire [6:0] mpo_e = (mpo == 7'd0) ? 7'd64 : mpo;
     assign dbg = {csw_stat[3:0], itog, otog, errc, last_res, ms};
 
     // ---- Longueur des données selon la commande ----
-    wire [9:0] xl = (ck == K_SENSE) ? 10'd18 : (ck == K_CAP) ? 10'd8 : (ck == K_READ) ? 10'd512 : 10'd0;
+    wire [9:0] xl = (ck == K_SENSE) ? 10'd18 : (ck == K_CAP) ? 10'd8 : (ck == K_READ || ck == K_WRITE) ? 10'd512 : 10'd0;
 
     // ---- Octet n° i du CBW ----
     function [7:0] cbw_byte;
         input [4:0] i;
-        input [1:0] k;
+        input [2:0] k;
         input [31:0] tg;
         input [31:0] lb;
         begin
@@ -1063,23 +1077,23 @@ module im1es_ubot #(
                 5'd6:  cbw_byte = tg[23:16];
                 5'd7:  cbw_byte = tg[31:24];
                 5'd8:  cbw_byte = (k == K_SENSE) ? 8'd18 : (k == K_CAP) ? 8'd8 : 8'd0;      // dCBWDataTransferLength (LSB)
-                5'd9:  cbw_byte = (k == K_READ) ? 8'h02 : 8'h00;                             // 512 = 0x0200
+                5'd9:  cbw_byte = (k == K_READ || k == K_WRITE) ? 8'h02 : 8'h00;                             // 512 = 0x0200
                 5'd10, 5'd11: cbw_byte = 8'h00;
-                5'd12: cbw_byte = (k == K_TUR) ? 8'h00 : 8'h80;                              // bmCBWFlags : 0x80 = clé → hôte
+                5'd12: cbw_byte = (k == K_TUR || k == K_WRITE) ? 8'h00 : 8'h80;              // bmCBWFlags : 0x80 = clé → hôte, 0x00 = hôte → clé
                 5'd13: cbw_byte = 8'h00;                                                     // LUN 0
                 5'd14: cbw_byte = (k == K_TUR || k == K_SENSE) ? 8'd6 : 8'd10;               // longueur de la commande SCSI
-                5'd15: cbw_byte = (k == K_TUR) ? 8'h00 : (k == K_SENSE) ? 8'h03 : (k == K_CAP) ? 8'h25 : 8'h28;
-                5'd17: cbw_byte = (k == K_READ) ? lb[31:24] : 8'h00;
-                5'd18: cbw_byte = (k == K_READ) ? lb[23:16] : 8'h00;
-                5'd19: cbw_byte = (k == K_READ) ? lb[15:8]  : (k == K_SENSE) ? 8'd18 : 8'h00;  // READ : LBA ; REQUEST SENSE : longueur
-                5'd20: cbw_byte = (k == K_READ) ? lb[7:0]   : 8'h00;
-                5'd23: cbw_byte = (k == K_READ) ? 8'h01 : 8'h00;                             // 1 secteur
+                5'd15: cbw_byte = (k == K_TUR) ? 8'h00 : (k == K_SENSE) ? 8'h03 : (k == K_CAP) ? 8'h25 : (k == K_WRITE) ? 8'h2A : 8'h28;
+                5'd17: cbw_byte = (k == K_READ || k == K_WRITE) ? lb[31:24] : 8'h00;
+                5'd18: cbw_byte = (k == K_READ || k == K_WRITE) ? lb[23:16] : 8'h00;
+                5'd19: cbw_byte = (k == K_READ || k == K_WRITE) ? lb[15:8]  : (k == K_SENSE) ? 8'd18 : 8'h00;  // READ / WRITE : LBA ; REQUEST SENSE : longueur
+                5'd20: cbw_byte = (k == K_READ || k == K_WRITE) ? lb[7:0]   : 8'h00;
+                5'd23: cbw_byte = (k == K_READ || k == K_WRITE) ? 8'h01 : 8'h00;              // 1 secteur
                 default: cbw_byte = 8'h00;
             endcase
         end
     endfunction
     wire [5:0] cb_i = x_ob_idx[5:0] + off;
-    assign x_ob_byte = cbw_byte(cb_i[4:0], ck, tag, cmd_lba);   // cmd_lba est figé par le cœur pendant toute la commande
+    assign x_ob_byte = dph ? wbuf[x_ob_idx[5:0]] : cbw_byte(cb_i[4:0], ck, tag, cmd_lba);   // cmd_lba est figé par le cœur pendant toute la commande
 
     // ---- Octet attendu n° i du CSW (les octets 8 à 11, le résidu, sont ignorés) ----
     function [7:0] csw_exp;
@@ -1115,7 +1129,7 @@ module im1es_ubot #(
             x_go <= 1'b0; x_cmd <= C_MARK; x_out <= 1'b0; x_ep <= 4'd0; x_n <= 7'd0; x_dtog <= 1'b0; x_rd_idx <= 7'd0;
             ready <= 1'b0; busy <= 1'b0; done <= 1'b0; err_code <= 8'd0; sense <= 8'd0; size <= 32'd0;
             bw_we <= 1'b0; bw_idx <= 8'd0; bw_data <= 16'd0; fatal <= 1'b0;
-            capl <= 32'd0; blk_bad <= 1'b0;
+            capl <= 32'd0; blk_bad <= 1'b0; dph <= 1'b0; fi <= 6'd0; wchunk <= 7'd0; txr_idx <= 8'd0;
         end else begin
             x_go <= 1'b0; done <= 1'b0; bw_we <= 1'b0; fatal <= 1'b0;
             if (cmd_go) cmd_q <= 1'b1;
@@ -1153,7 +1167,7 @@ module im1es_ubot #(
             end
             // ---------- début d'une commande SCSI ----------
             S_START: begin
-                tag <= tag + 32'd1; off <= 6'd0; wcnt <= 10'd0; errc <= 2'd0; to_ms <= 13'd0; blk_bad <= 1'b0; ms <= S_CBW;
+                tag <= tag + 32'd1; off <= 6'd0; wcnt <= 10'd0; errc <= 2'd0; to_ms <= 13'd0; blk_bad <= 1'b0; dph <= 1'b0; ms <= S_CBW;
             end
             // ---------- phase CBW : 31 octets en morceaux de taille mpo ----------
             S_CBW: begin
@@ -1168,7 +1182,7 @@ module im1es_ubot #(
             S_CBWR: begin
                 if (x_res == RES_ACK) begin
                     errc <= 2'd0; otog <= ~otog; off <= off + cn[5:0];
-                    if ({1'b0, off} + cn >= 7'd31) ms <= (xl != 10'd0) ? S_DIN : S_CSW;
+                    if ({1'b0, off} + cn >= 7'd31) ms <= (ck == K_WRITE) ? S_DOUT : (xl != 10'd0) ? S_DIN : S_CSW;
                     else ms <= S_CBW;
                 end else if (x_res == RES_NAK) ms <= S_CBW;          // la clé n'est pas prête : on recommence
                 else if (x_res == RES_STALL) die(8'h03);
@@ -1203,6 +1217,41 @@ module im1es_ubot #(
                     wcnt <= wcnt + 10'd1; x_rd_idx <= x_rd_idx + 7'd1;
                 end else if (wcnt >= xl || x_rlen < mpi_e) ms <= S_CSW;      // toutes les données, ou paquet court
                 else ms <= S_DIN;
+            end
+            // ---------- phase données (hôte → clé) : étape 8, WRITE(10) ----------
+            S_DOUT: begin                                       // un paquet de plus : on le copie du tampon d'émission dans wbuf
+                if (to_ms >= TO_MS) die(8'h09);
+                else begin
+                    dph <= 1'b1; fi <= 6'd0;
+                    wchunk <= mpo_e;                                   // 8, 16, 32 ou 64 : divise 512, le dernier paquet est plein
+                    ms <= S_WF0;
+                end
+            end
+            S_WF0: begin
+                if ({fi, 1'b0} >= {1'b0, wchunk}) ms <= S_DOUTI;
+                else begin txr_idx <= wcnt[8:1] + {2'd0, fi}; ms <= S_WF1; end
+            end
+            S_WF1: ms <= S_WF2;                                 // le cœur lit sa RAM à ce front : txr_q est valide au suivant
+            S_WF2: begin
+                wbuf[{fi[4:0], 1'b0}] <= txr_q[15:8];
+                wbuf[{fi[4:0], 1'b1}] <= txr_q[7:0];
+                fi <= fi + 6'd1; ms <= S_WF0;
+            end
+            S_DOUTI: begin
+                if (to_ms >= TO_MS) die(8'h09);
+                else begin
+                    t_cmd <= C_OUT; t_out <= 1'b1; t_ep <= ep_out; t_dtog <= otog; t_n <= wchunk; ret <= S_DOUTR; ms <= S_PRE;
+                end
+            end
+            S_DOUTR: begin
+                if (x_res == RES_ACK) begin
+                    errc <= 2'd0; otog <= ~otog; wcnt <= wcnt + {3'd0, wchunk};
+                    if (wcnt + {3'd0, wchunk} >= 10'd512) begin dph <= 1'b0; ms <= S_CSW; end
+                    else ms <= S_DOUT;
+                end else if (x_res == RES_NAK) ms <= S_DOUTI;       // la clé écrit encore : même paquet, même toggle
+                else if (x_res == RES_STALL) die(8'h03);
+                else if (errc == 2'd2) die(8'h06);
+                else begin errc <= errc + 2'd1; ms <= S_DOUTI; end
             end
             // ---------- phase CSW ----------
             S_CSW: begin
@@ -1261,7 +1310,7 @@ module im1es_ubot #(
                 busy <= 1'b0;
                 if (cmd_go || cmd_q) begin
                     cmd_q <= 1'b0; err_code <= 8'd0; sense <= 8'd0;
-                    busy <= 1'b1; ck <= K_READ; seq <= Q_RD; ms <= S_START;
+                    busy <= 1'b1; ck <= cmd_wr ? K_WRITE : K_READ; seq <= Q_RD; ms <= S_START;
                 end else if (mark_due) begin
                     mark_due <= 1'b0; mark_only <= 1'b1; ret <= S_IDLE;
                     x_cmd <= C_MARK; x_out <= 1'b0; x_go <= 1'b1; ms <= S_MARKW;
@@ -1310,6 +1359,9 @@ module im1es_uhost #(
     // clé USB (étape 6) : commandes du CPU et état (domaine clk ; le cœur de la carte fait les passages de domaine)
     input  wire        cmd_go,
     input  wire [31:0] cmd_lba,
+    input  wire        cmd_wr,
+    output wire [7:0]  txr_idx,
+    input  wire [15:0] txr_q,
     output wire        dsk_present, dsk_ready, dsk_busy, dsk_done,
     output wire [7:0]  dsk_code, dsk_sense,
     output wire [31:0] dsk_size,
@@ -1390,7 +1442,7 @@ module im1es_uhost #(
         .x_go(b_go), .x_cmd(b_cmd), .x_out(b_out), .x_ep(b_ep), .x_n(b_n), .x_dtog(b_dtog),
         .x_done(x_done), .x_res(x_res), .x_rlen(x_rlen), .x_rd_idx(b_rd_idx), .x_rd_byte(x_rd_byte),
         .x_ob_idx(x_ob_idx), .x_ob_byte(x_ob_byte),
-        .cmd_go(cmd_go), .cmd_lba(cmd_lba),
+        .cmd_go(cmd_go), .cmd_lba(cmd_lba), .cmd_wr(cmd_wr), .txr_idx(txr_idx), .txr_q(txr_q),
         .ready(dsk_ready), .busy(dsk_busy), .done(dsk_done), .err_code(dsk_code), .sense(dsk_sense), .size(dsk_size),
         .bw_we(bw_we), .bw_idx(bw_idx), .bw_data(bw_data), .fatal(bot_fatal), .dbg(dsk_dbg)
     );

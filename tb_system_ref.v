@@ -36,7 +36,8 @@ module fake_keyboard (inout wire dp, inout wire dm);
     parameter      MPS  = 8;                   // taille des paquets de l'EP0
     parameter      BMPS = 64;                  // KIND 1 : taille des paquets des endpoints bulk (8, 16, 32 ou 64)
     parameter      NSEC = 1000;                // KIND 1 : nombre de secteurs de 512 octets
-    parameter      IMG  = "";                  // KIND 1 : si non vide, fichier image lu a la demande (secteur L = octets 512*L ...) au lieu du motif de secbyte
+    parameter      IMG  = "";                  // KIND 1 : si non vide, fichier image lu a la demande (secteur L = octets 512*L ...) au lieu du motif de secbyte ;
+                                               //          ouvert en lecture/ecriture : WRITE(10) (etape 8) y ecrit les secteurs
     localparam [1:0] JV = FS ? 2'b10 : 2'b01;  // {D+, D-} à l'état J
     localparam [1:0] KV = FS ? 2'b01 : 2'b10;  //             à l'état K
     wire is_J = FS ? (dp === 1'b1 && dm === 1'b0) : (dp === 1'b0 && dm === 1'b1);
@@ -171,6 +172,9 @@ module fake_keyboard (inout wire dp, inout wire dm);
     endfunction
 
     // ---- Réception d'un paquet (gère aussi reset bus et keep-alive) ----
+    // (declarees ici, avant la tache rx_pkt qui les remet a 0 : Icarus 13 refuse une variable employee avant sa declaration)
+    reg        ep2_tog = 1'b0;
+    integer    bphase = 0, cbw_n = 0, b_dlen = 0, b_off = 0, nak_left = 0;
     reg have_pending = 1'b0;            // un paquet déjà reçu reste à traiter
     task rx_pkt;
         integer ones, nb, done, err;
@@ -271,8 +275,6 @@ module fake_keyboard (inout wire dp, inout wire dm);
     //  Clé USB (KIND 1) : protocole BOT (« Bulk-Only Transport ») + commandes SCSI, comme un vrai lecteur
     //   EP1 IN (bulk), EP2 OUT (bulk). Phases : 0 repos, 1 données à envoyer, 2 CSW à envoyer, 3 STALL (erreur)
     // =========================================================================
-    reg        ep2_tog = 1'b0;
-    integer    bphase = 0, cbw_n = 0, b_dlen = 0, b_off = 0, nak_left = 0;
     reg  [7:0] cbw  [0:30];
     reg  [7:0] bdat [0:511];
     reg [31:0] b_tag = 32'd0;
@@ -287,6 +289,17 @@ module fake_keyboard (inout wire dp, inout wire dm);
     reg        inj_nak_out_once = 1'b0;     // le prochain paquet OUT reçoit un NAK
     reg        inj_bad_csw = 1'b0;          // le prochain CSW porte une mauvaise signature
     reg [31:0] bad_blk = 32'd0;             // si non nul : taille de bloc annoncée par READ CAPACITY (au lieu de 512)
+    // etape 8 : WRITE(10) (2A) : phase de donnees OUT (bphase 4) de 512 octets, ecrite dans l'image IMG ; sinon dans le journal wlog
+    reg  [7:0] wdat [0:511];
+    integer    w_off = 0, n_write = 0, n_wdup = 0;
+    reg [31:0] w_lba = 32'd0, last_wlba = 32'hFFFF_FFFF;
+    reg        inj_wp = 1'b0;               // le prochain WRITE(10) : donnees recues puis CSW d'etat 1, sense key 7 (cle protegee), RIEN n'est ecrit
+    reg        inj_stall_wr = 1'b0;         // le prochain paquet de donnees OUT recoit un STALL (une seule fois)
+    integer    nak_wr_left = 0;             // les n prochains paquets de donnees OUT recoivent un NAK
+    reg        inj_drop_ack_wr = 1'b0;      // le prochain paquet de donnees OUT est pris mais SON ACK N'EST PAS ENVOYE (l'hote renverra le meme : doublon)
+    integer    drop_off = -1;               // l'ACK du paquet de donnees OUT qui commence a cet octet du secteur n'est pas envoye (une seule fois)
+    reg [31:0] wfail_lba = 32'hFFFF_FFFF;   // ecrire ce secteur : CSW d'etat 1, sense key 3 (erreur support), rien d'ecrit
+    reg [7:0]  wlog [0:511];                // dernier secteur recu (sans IMG)
     // statistiques
     integer    n_cbw = 0, n_tur = 0, n_sense = 0, n_cap = 0, n_read = 0, n_csw = 0, n_bad_cbw = 0, n_out_dup = 0, n_stall_sent = 0, n_lost_ack = 0;
     reg [31:0] last_lba = 32'hFFFF_FFFF;
@@ -299,7 +312,7 @@ module fake_keyboard (inout wire dp, inout wire dm);
         end
     endfunction
     integer img_fd = 0, img_r;
-    initial if (IMG != "") img_fd = $fopen(IMG, "rb");
+    initial if (IMG != "") img_fd = $fopen(IMG, "r+b");
     task process_cbw;
         integer k; reg [31:0] lb;
         begin
@@ -327,6 +340,12 @@ module fake_keyboard (inout wire dp, inout wire dm);
                     bdat[0] = lb[31:24]; bdat[1] = lb[23:16]; bdat[2] = lb[15:8]; bdat[3] = lb[7:0];
                     {bdat[4], bdat[5], bdat[6], bdat[7]} = (bad_blk != 0) ? bad_blk : 32'h0000_0200;
                     b_dlen = 8; bphase = 1;
+                end
+                8'h2A: begin
+                    lb = {cbw[17], cbw[18], cbw[19], cbw[20]};
+                    w_lba = lb; w_off = 0;
+                    if (lb >= NSEC) begin b_stat = 1; sense_key = 5; end    // (l'hote ne devrait pas arriver la : il verifie la taille)
+                    else bphase = 4;
                 end
                 8'h28: begin
                     lb = {cbw[17], cbw[18], cbw[19], cbw[20]};
@@ -389,6 +408,28 @@ module fake_keyboard (inout wire dp, inout wire dm);
             rx_pkt;
             if (configured && pk_ok && (pk[0] == P_D0 || pk[0] == P_D1) && crc16_pk(1, plen) == 16'h800D) begin
                 if (inj_nak_out_once) begin inj_nak_out_once = 1'b0; tx_hs(P_NAK); end
+                else if (bphase == 4 && inj_stall_wr) begin inj_stall_wr = 1'b0; tx_hs(P_STALL); end
+                else if (bphase == 4 && nak_wr_left > 0) begin nak_wr_left = nak_wr_left - 1; tx_hs(P_NAK); end
+                else if (bphase == 4) begin                             // WRITE(10) : paquets de donnees
+                    if ((pk[0] == P_D1) == ep2_tog) begin
+                        nb = plen - 3;
+                        for (k = 0; k < nb; k = k + 1) if (w_off + k < 512) wdat[w_off + k] = pk[1+k];
+                        w_off = w_off + nb; ep2_tog = ~ep2_tog;
+                        if (inj_drop_ack_wr) inj_drop_ack_wr = 1'b0; else if (drop_off == w_off - nb) drop_off = -1; else tx_hs(P_ACK);
+                        if (w_off >= 512) begin
+                            n_write = n_write + 1; last_wlba = w_lba;
+                            if (inj_wp) begin inj_wp = 1'b0; b_stat = 1; sense_key = 7; end
+                            else if (w_lba == wfail_lba) begin wfail_lba = 32'hFFFF_FFFF; b_stat = 1; sense_key = 3; end
+                            else if (IMG != "") begin
+                                img_r = $fseek(img_fd, w_lba * 512, 0);
+                                for (k = 0; k < 512; k = k + 1) $fwrite(img_fd, "%c", wdat[k]);
+                                $fflush(img_fd);
+                            end else
+                                for (k = 0; k < 512; k = k + 1) wlog[k] = wdat[k];
+                            bphase = 2; nak_left = nak_per_cmd;
+                        end
+                    end else begin n_wdup = n_wdup + 1; tx_hs(P_ACK); end   // doublon : on acquitte sans le prendre
+                end
                 else if ((pk[0] == P_D1) == ep2_tog) begin
                     nb = plen - 3;
                     for (k = 0; k < nb; k = k + 1) if (cbw_n + k < 31) cbw[cbw_n + k] = pk[1+k];

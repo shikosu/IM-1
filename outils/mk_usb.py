@@ -28,6 +28,7 @@ def build():
     frag = open(os.path.join(HERE, 'fs_fragment.asm'), encoding='utf-8').read()
     main = open(os.path.join(HERE, 'usb_main.asm'), encoding='utf-8').read()
     drv = open(os.path.join(HERE, 'usb_drv.asm'), encoding='utf-8').read()
+    wr = open(os.path.join(HERE, 'usb_wr.asm'), encoding='utf-8').read()
     # --- equ : variables relogees
     eq = []
     for m in re.finditer(r'^\.equ\s+(\w+),\s+(0x[0-9A-Fa-f]+)', frag, re.M):
@@ -41,8 +42,29 @@ def build():
     # --- code FAT32 : on prend les parties de lecture
     core = between(frag, r'^m32cp:', r'^lba_rd:')                       # nombres de 32 bits, swap16
     core += between(frag, r'^sb_get:', r'^fs_slot:')                    # octets d'un secteur, montage, FAT, repertoire, noms
-    core += between(frag, r'^div10:', r'^; =+\n;  8\.')                 # affichage decimal
+    dec = between(frag, r'^div10:', r'^; =+\n;  8\.')                  # affichage decimal
+    # putc (dans le programme principal) serait trop loin pour un CALL (+/-2048) : petit relais local (R2 est libre a cet endroit)
+    dec = dec.replace('CALL putc', 'CALL putc_f') + '\nputc_f:  LI   R2, putc\n         JALR R0, R2, 0\n'
+    core += dec
+    # etape 8 : parties d'ECRITURE (entree libre du dossier, allocation de clusters, FSInfo, mise a jour de l'entree de dossier)
+    core += between(frag, r'^fs_slot:', r'^; =+\n;\s+6\.')
+    core += between(frag, r'^alloc_one:', r'^fill_sec:')                # alloc_one, chain_free
+    core += between(frag, r'^fsi_inv:', r'^; fs_wr :')
+    core += between(frag, r'^fw_ent:', r'^; fs_del :')                  # fw_ent ... fw_ret (utilise par kw_wclose)
     core = re.sub(r'^; =+\n;\s+\d\.[^\n]*\n; =+\n', '', core, flags=re.M)
+    # --- deux corrections propres a la COPIE pour la cle (le code du moniteur, outils/fs_fragment.asm, n'est pas touche) ---
+    # (A) de_kind ignore les fichiers caches (2) et systeme (4) : fs_find ne les verrait pas, « cp /sd/X /usb/X » creerait un DOUBLON de nom. Sur la cle on
+    #     n'ignore que les noms longs (0F) et le volume (8) : un fichier cache ou systeme existant est un nom pris (et ls le montre).
+    old = '        LLI  R2, 0x0E\n        AND  R3, R1, R2\n        BNE  dk_skip            ; caché (2), système (4) ou volume (8)\n'
+    assert core.count(old) == 1, 'mk_usb : de_kind (masque 0x0E) introuvable ou en double'
+    core = core.replace(old, '        LLI  R2, 0x08            ; (cle) volume seulement : un fichier cache ou systeme existant est un nom pris\n        AND  R3, R1, R2\n        BNE  dk_skip            ; (cle) volume (8) seulement\n')
+    # (C) fat_set : une entree de FAT32 n'a que 28 bits utiles ; les 4 bits de poids fort sont RESERVES et doivent etre conserves.
+    #     En FATBUF les octets sont echanges (swap16) : mot haut brut = {octet 2, octet 3}, le quartet reserve est le haut de l'octet 3 = bits 7..4 du mot brut (0x00F0).
+    old = '        LI   R2, NXT\n        LW   R1, 1(R2)\n        CALL swap16\n        SW   R1, 1(R4)\n'
+    assert core.count(old) == 1, 'mk_usb : fat_set (mot haut) introuvable ou en double'
+    core = core.replace(old, '        LI   R2, NXT\n        LW   R1, 1(R2)\n        LI   R3, 0x0FFF         ; (cle) 28 bits seulement ...\n        AND  R1, R1, R3\n'
+                        '        CALL swap16\n        LW   R2, 1(R4)          ; ... et le quartet reserve de l\'ancienne entree est conserve (bits 7..4 du mot brut)\n'
+                        '        LLI  R3, 0xF0\n        AND  R2, R2, R3\n        OR   R1, R1, R2\n        SW   R1, 1(R4)\n')
     # ce qui doit rester absent : tout appel au moniteur ou a la carte SD
     for bad in ('sd_rdx', 'sd_wrx', 'msg_', 'fp_putc', 'fp_puts', 'fp_getc', 'fp_main', 'fp_parse', 'main', 'parse_hex', 'putsp'):
         if re.search(r'\b' + bad, re.sub(r';[^\n]*', '', core)):
@@ -51,16 +73,32 @@ def build():
     cfat = '\n; =============================================================================\n;  Code FAT32 du moniteur (outils/fs_fragment.asm), parties de lecture\n; =============================================================================\n' + core
     cut = main.index('; ---- textes')
     main, texts = main[:cut], main[cut:]               # les textes passent apres le code FAT32 : sinon les CALL (+-2048 mots) ne portent pas
-    out = main.replace('.org 0x1100\n', '.org 0x1100\n\n' + eqtxt, 1) + '\n' + drv + cfat + '\n' + texts
+    tramp = """
+; ---- tremplins : les routines d'ecriture (usb_wr.asm) sont trop loin pour un CALL (+/-2048) ; R1 n'est pas un argument de ces routines, R7 reste celui de l'appelant ----
+t_wopen:  LI   R1, kw_wopen
+          JALR R0, R1, 0
+t_wapp:   LI   R1, kw_wapp
+          JALR R0, R1, 0
+t_wclose: LI   R1, kw_wclose
+          JALR R0, R1, 0
+t_wabort: LI   R1, kw_wabort
+          JALR R0, R1, 0
+t_wcheck: LI   R1, kw_wcheck
+          JALR R0, R1, 0
+"""
+    out = main.replace('.org 0x1100\n', '.org 0x1100\n\n' + eqtxt, 1) + '\n' + tramp + drv + cfat + '\n' + wr + '\n' + texts
     sim = open(os.path.join(HERE, 'usb_sim_main.asm'), encoding='utf-8').read()
-    sim = sim.replace('.org 0x0000\n', '.org 0x0000\n\n' + eqtxt + '\n', 1) + '\n' + drv + cfat
-    return out, sim
+    sim = sim.replace('.org 0x0000\n', '.org 0x0000\n\n' + eqtxt + '\n', 1) + '\n' + drv + cfat + '\n' + wr
+    wsim = open(os.path.join(HERE, 'usb_sim_wmain.asm'), encoding='utf-8').read()
+    wsim = wsim.replace('.org 0x0000\n', '.org 0x0000\n\n' + eqtxt + '\n', 1) + '\n' + tramp + drv + cfat + '\n' + wr
+    return out, sim, wsim
 
 
 
 if __name__ == '__main__':
-    out, sim = build()
-    targets = {os.path.join(ROOT, 'exemples', 'usb.asm'): out, os.path.join(ROOT, 'exemples', 'usb_fat_sim.asm'): sim}
+    out, sim, wsim = build()
+    targets = {os.path.join(ROOT, 'exemples', 'usb.asm'): out, os.path.join(ROOT, 'exemples', 'usb_fat_sim.asm'): sim,
+               os.path.join(ROOT, 'exemples', 'usb_fat_wsim.asm'): wsim}
     rc = 0
     for dst, text in targets.items():
         if '--check' in sys.argv:

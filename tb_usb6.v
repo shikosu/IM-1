@@ -151,7 +151,7 @@ module usb6_sys #(
             res(1, 16'h000A, 16'h0009, 16'h0000, "secteur 7");
             res(2, 16'h000A, 16'h0009, 16'h0000, "secteur 999");
             res(3, 16'h000D, 16'h000D, 16'h0021, "secteur 1000 (hors limites)");
-            res(4, 16'h000D, 16'h000D, 16'h0020, "ecriture (non geree)");
+            res(4, 16'h000D, 16'h000D, 16'h0020, "commande inconnue (3)");
             res(5, 16'h000A, 16'h0009, 16'h0000, "secteur 3 apres les erreurs");
             if (SCEN == 1) begin
                 chk_sec2(16'h1000, 0); chk_sec2(16'h1100, 7); chk_sec2(16'h1200, 999); chk_sec2(16'h1500, 3);
@@ -172,7 +172,7 @@ module usb6_sys #(
             chk(ram(16'h0F81), 16'h0000, "DSK_STAT = 0 (pas de cle)");
             chk(ram(16'h0F82), 16'h0000, "DSK_SIZE_LO");
             res(0, 16'h0004, 16'h0004, 16'h0001, "secteur 0 sans cle");
-            res(4, 16'h0004, 16'h0004, 16'h0020, "ecriture sans cle");
+            res(4, 16'h0004, 16'h0004, 16'h0020, "commande inconnue sans cle");
         end
         // ---------------------------------------------------------------- d : clé débranchée en pleine lecture
         3: begin

@@ -228,6 +228,37 @@ else
     echo "$out"
     case "$out" in OK*) ;; *) status=1 ;; esac
 fi
+# etape 8 (rapport 15 §20) : ECRITURE sur la cle (WRITE(10) + mise a jour de la FAT32 de la cle) ; exemples/usb_fat_wsim.asm est genere par mk_usb.py comme les autres.
+# tb_usb8u (SCEN 0 a 10) : l'hote USB de la carte E/S seul qui ECRIT des secteurs sur la cle simulee (image) : paquets de 64 / 8 / 16 octets, NAK sur les donnees, ACK perdu (doublon),
+# cle protegee en ecriture (code 5, sense 7), STALL (re-enumeration), erreur de media (sense 3), cle debranchee en pleine ecriture ; dernier ACK perdu
+# (paquets de 32 octets), rebranchement sans ecriture rejouee, NAK sans fin (delai, code 9) ; les secteurs voisins restent intacts.
+# tb_usb8 : le code FAT32 reel d'ecriture sur le CPU RTL + la carte E/S RTL + la cle simulee : cree NEW.BIN (5001 octets), refuse un nom existant, relit tout ;
+# puis mk_usb8.py --verifie : fsck.fat + mtools sur l'image de la cle (aucun secteur du MBR modifie).
+for sc in 0 1 2 3 4 5 6 7 8 9 10; do
+    bm=64; [ $sc = 1 ] && bm=8; [ $sc = 2 ] && bm=16; [ $sc = 8 ] && bm=32
+    tbm="tb_usb8u_s$sc"
+    python3 outils/mk_usb8u.py > /dev/null
+    printf '%-21s ' "$tbm"
+    if ! iverilog -g2005 -DIM1_SIM -Ptb_usb8u.SCEN=$sc -Ptb_usb8u.BM=$bm -s tb_usb8u -o "build/$tbm" tb_usb8u.v tb_system_ref.v im1_ref.v es/usb_host_es.v 2> "build/$tbm.log"; then
+        echo "ECHEC de compilation (voir build/$tbm.log)"; status=1; continue
+    fi
+    out=$(vvp -n "build/$tbm" | tee -a "build/$tbm.log" | grep -E '^(OK|ECHEC)' | tail -1)
+    echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+done
+python3 outils/im1asm.py exemples/usb_fat_wsim.asm build/usb_fat_wsim.hex > /dev/null
+python3 outils/mk_usb8.py > /dev/null
+printf '%-21s ' tb_usb8
+if ! iverilog -g2005 -DIM1_SIM -s tb_usb8 -o build/tb_usb8 tb_usb8.v tb_usb6.v tb_system_ref.v es/es_ref.v es/usb_host_es.v es/audio_es.v im1_ref.v 2> build/tb_usb8.log; then
+    echo "ECHEC de compilation (voir build/tb_usb8.log)"; status=1
+else
+    out=$(vvp -n build/tb_usb8 | tee -a build/tb_usb8.log | grep -E '^(OK|ECHEC)' | tail -1)
+    echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+    printf '%-21s ' tb_usb8_fsck
+    out=$(python3 outils/mk_usb8.py --verifie | tail -1); echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+fi
 run tb_system_ref tb_system_ref.v      # le plus long (environ 1 minute)
 [ $status -eq 0 ] && echo "Tous les tests passent." || echo "Au moins un test a echoue."
 exit $status

@@ -10,7 +10,7 @@
 ;     b. lire le secteur 7     -> 0x1100..
 ;     c. lire le secteur 999   -> 0x1200..
 ;     d. lire le secteur 1000  (hors limites : erreur 0x21)           -> 0x1300..
-;     e. DSK_CMD = 2 (ecriture, pas geree : erreur 0x20)              -> 0x1400..
+;     e. DSK_CMD = 3 (commande inconnue ; l'ecriture, 2, existe depuis l'etape 8 : erreur 0x20) -> 0x1400..
 ;     f. lire le secteur 3 (apres les erreurs : tout redevient normal) -> 0x1500..
 ;  Resultats :   0x0F80 USB_PORTS   0x0F81 DSK_STAT au depart   0x0F82/83 taille   0x0F84.. les 6 x 4 mots   0x0FA0 = 0xD0E6 (fini)
 ;                0x0FA1 DSK_DBG a la fin
@@ -63,8 +63,8 @@ w_ok:
         CALL rds                  ; d. hors limites
         LI   R5, 0x1400
         LI   R6, 0
-        LLI  R4, 2
-        CALL rds                  ; e. ecriture
+        LLI  R4, 3
+        CALL rds                  ; e. commande inconnue (0x20)
         LI   R5, 0x1500
         LI   R6, 3
         LLI  R4, 1

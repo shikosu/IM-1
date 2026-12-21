@@ -35,7 +35,7 @@ module tb_usb6u #(parameter SCEN = 0, parameter BM = 64, parameter NSEC = 1000) 
         .clk(clk), .rst_n(rst_n), .dp_i(dp), .dm_i(dm), .dp_o(dp_o), .dm_o(dm_o), .oe(oe),
         .want_kbd(w_k), .want_dsk(w_d), .own_kbd(o_k), .own_dsk(o_d), .busy_kbd(b_k), .busy_dsk(b_d),
         .ev_data(), .ev_tgl(), .ev_ack_tgl(1'b0), .step(step), .dtype(dtype), .fs(), .enumerated(), .connected(), .err_seen(), .line_idle(),
-        .cmd_go(cmd_go & o_d), .cmd_lba(cmd_lba),
+        .cmd_go(cmd_go & o_d), .cmd_lba(cmd_lba), .cmd_wr(1'b0), .txr_idx(), .txr_q(16'd0),
         .dsk_present(present), .dsk_ready(ready), .dsk_busy(busy), .dsk_done(done), .dsk_code(code), .dsk_sense(sense), .dsk_size(size),
         .bw_we(bwe), .bw_idx(bwi), .bw_data(bwd), .dsk_dbg(dbg));
     reg [15:0] sb [0:255];

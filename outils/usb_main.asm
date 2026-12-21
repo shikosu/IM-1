@@ -9,13 +9,15 @@
 ;       ls                              liste la racine de la cle (fichiers et dossiers, avec les tailles)
 ;       cp /usb/NOM.EXT /sd/NOM.EXT     copie un fichier de la cle vers la racine de la carte SD, puis le RELIT et le COMPARE
 ;       cp /usb/NOM.EXT                 idem, avec le meme nom sur la SD
+;       cp /sd/NOM.EXT /usb/NOM.EXT     copie un fichier de la carte SD vers la racine de la cle (etape 8, WRITE(10)), puis le RELIT et le COMPARE
+;       cp /sd/NOM.EXT                  idem, avec le meme nom sur la cle. Un fichier qui existe deja sur la cle (cache ou systeme compris) n'est JAMAIS remplace.
 ;       q                               retour au moniteur
-;  Lecture seule cote cle : la copie carte SD -> cle n'est pas geree (pas de WRITE(10) dans la carte E/S a l'etape 7).
+;  Ecriture sur la cle : le dossier n'est ecrit qu'en dernier ; apres une erreur, rien n'est libere sans preuve que l'entree n'existe pas (usb_wr.asm).
 ;  Noms 8.3 en majuscules seulement : un nom long s'affiche et se tape sous sa forme courte (PHOTO~1.JPG).
 ;
 ;  Fonctionnement : le code FAT32 est celui du moniteur (SD) avec trois changements : ses tampons et ses variables sont
 ;  ailleurs (pour ne pas se marcher dessus : la copie lit la cle ET ecrit la SD par l'API du moniteur), la lecture d'un
-;  secteur (lba_rd) passe par les registres DSK_* de la carte E/S (0xF081-0xF08A, etape 6) et l'ecriture est refusee.
+;  secteur (lba_rd) et l'ecriture d'un secteur (lba_wr, etape 8) passent par les registres DSK_* de la carte E/S (0xF081-0xF08A).
 ;  Memoire : code 0x1100 et suite ; variables FAT 0x2E00 ; tampons : 0x3000 (4 Kio, lecture de la cle), 0x4000 (verification),
 ;  secteur de la cle 0x7A00, secteur de FAT 0x7B00 (les tampons du moniteur 0x7C00-0x7DFF ne sont pas touches).
 ; =============================================================================
@@ -181,7 +183,7 @@ perr:   PUSH R7
         J    pe_hx
 pe_fs:  SUB  R1, R4, R2           ; 1..9 : message du systeme de fichiers
         BEQ  pe_hx
-        ADDI R3, R0, 9
+        ADDI R3, R0, 11
         CMP  R1, R3
         BGEU pe_hx
         LI   R3, fs_tab
@@ -193,6 +195,21 @@ pe_key: LI   R1, m_cle
         CALL ps
         LLI  R3, 0xFF
         AND  R1, R4, R3           ; code de la cle
+        LLI  R2, 5
+        CMP  R1, R2
+        BNE  pe_n5
+        LLI  R3, 8                ; code 5 (SCSI) : sense key (poids faible de l'octet haut) = 7 : cle protegee en ecriture
+        SRL  R2, R4, R3
+        LLI  R3, 0x0F
+        AND  R2, R2, R3
+        LLI  R3, 7
+        CMP  R2, R3
+        BNE  pe_n5
+        LI   R1, m_wp
+        CALL ps
+        J    pe_hx
+pe_n5:  LLI  R3, 0xFF
+        AND  R1, R4, R3
         LLI  R2, 0x20
         CMP  R1, R2
         BEQ  pe_20
@@ -357,13 +374,10 @@ do_cp:  PUSH R7
         CALL pfx
         TST  R1
         BNE  cp_s1
-        LI   R1, p_sd             ; cp /sd/... /usb/... : pas gere
+        LI   R1, p_sd             ; cp /sd/... [/usb/...] : ecriture sur la cle (etape 8)
         CALL pfx
         TST  R1
-        BEQ  cp_bad
-        LI   R1, m_ro
-        CALL ps
-        J    cp_ret
+        BNE  cw
 cp_bad: LI   R1, m_syn
         CALL ps
         J    cp_ret
@@ -480,6 +494,152 @@ cp_ret: POP  R5
         POP  R7
         RET
 
+; ---- cp /sd/NOM [/usb/AUTRE] : copie d'un fichier de la SD sur la CLE (etape 8). R4 = apres « /sd/ » (R7, R4, R5 deja empiles par do_cp) ----
+;      Un fichier qui existe deja sur la cle n'est jamais remplace. Rien n'est ecrit dans le dossier tant que la copie n'est pas finie.
+cw:     MOV  R5, R4               ; nom de la source sur la SD
+        MOV  R1, R4
+        CALL namechk
+        TST  R1
+        BNE  cp_err
+        MOV  R1, R4
+        CALL fs_pname             ; valide la forme 8.3 ; R2 = apres le nom et les espaces
+        TST  R1
+        BNE  cp_err
+        MOV  R4, R2
+        LW   R1, 0(R4)
+        TST  R1
+        BEQ  cw_df                ; pas de destination : meme nom sur la cle
+        LI   R1, p_usb
+        CALL pfx
+        TST  R1
+        BEQ  cp_bad
+        MOV  R1, R4
+        CALL namechk
+        TST  R1
+        BNE  cp_err
+        J    cw_go
+cw_df:  MOV  R4, R5
+cw_go:  STV  R5, U_ARG, R2        ; nom SD (API et verification)
+        MOV  R1, R4
+        CALL fs_pname             ; FS_N = nom sur la cle
+        TST  R1
+        BNE  cp_err
+        STV  R0, FS_OK, R2        ; on remonte la cle a chaque commande
+        CLR32 U_TOT
+        LLI  R1, 0                ; monte la SD
+        CALL api
+        TST  R1
+        BNE  cp_err
+        LDV  R2, U_ARG
+        LLI  R1, 1                ; nom du fichier SD
+        CALL api
+        TST  R1
+        BNE  cp_err
+        LLI  R1, 2                ; sa taille : R2 = poids faible, R3 = poids fort
+        CALL api
+        TST  R1
+        BNE  cp_err
+        LI   R1, U_SZ
+        SW   R2, 0(R1)
+        SW   R3, 1(R1)
+        LLI  R1, 6                ; ouvre la SD en lecture
+        CALL api
+        TST  R1
+        BNE  cp_err
+        CALL t_wopen             ; cree le fichier sur la cle (E_EXIST s'il y est deja)
+        TST  R1
+        BNE  cp_err
+        LI   R1, m_copie
+        CALL ps
+cw_lp:  LI   R2, CHB              ; lit jusqu'a 2048 mots (4096 octets) de la SD
+        LLI  R3, 0
+        LI   R4, 2048
+        LLI  R1, 7
+        CALL api
+        TST  R1
+        BNE  cw_fl
+        TST  R2
+        BEQ  cw_cl                ; fin du fichier SD
+        ADD  R1, R2, R2
+        STV  R1, U_CH, R2         ; octets du morceau
+        CP32 T1, U_TOT            ; fichier de taille impaire : on ne depasse pas la taille annoncee
+        LI   R1, T1
+        LDV  R2, U_CH
+        CALL m32addk
+        LI   R1, T1
+        LI   R2, U_SZ
+        CALL m32cmp
+        ADDI R1, R1, -1
+        BNE  cw_ok                ; pas > : le morceau entier est a ecrire
+        CP32 T2, U_SZ
+        LI   R1, T2
+        LI   R2, U_TOT
+        CALL m32sub
+        LDV  R1, T2
+        STV  R1, U_CH, R2         ; reste (< 4096) = taille - deja ecrit
+cw_ok:  LI   R2, CHB
+        LLI  R3, 0
+        LDV  R4, U_CH
+        CALL t_wapp              ; ecrit sur la cle (secteurs, FAT)
+        TST  R1
+        BNE  cw_fl
+        LI   R1, U_TOT
+        LDV  R2, U_CH
+        CALL m32addk
+        LLI  R1, 0x2E
+        CALL putc
+        LI   R1, U_TOT
+        LI   R2, U_SZ
+        CALL m32cmp
+        TST  R1
+        BNE  cw_lp                ; pas encore toute la taille
+cw_cl:  CALL t_wclose            ; ecrit l'entree de dossier (nom, 1er cluster, taille) : en dernier
+        TST  R1
+        BNE  cw_cf
+cw_cd:  LLI  R1, 13
+        CALL putc
+        CALL fs_find              ; relit l'entree que l'on vient d'ecrire (FS_N est revenu au nom de la cle)
+        TST  R1
+        BNE  cp_err
+        CALL ur_open
+        CALL verif                ; relit le fichier de la CLE et la SD : identiques ?
+        TST  R1
+        BEQ  cp_vo
+        LI   R2, 0x4083
+        CMP  R1, R2
+        BEQ  cp_ret
+        J    cp_err
+cw_cf:  STV  R1, U_E, R2          ; la fermeture a rendu une erreur : mais la cle a pu ECRIRE le dossier quand meme, on ne libere rien sans preuve
+        CALL t_wcheck             ; relit le dossier de la cle -> 0 : entree absente (prouve), clusters liberes ; 1 : entree complete ; 2 : incertain ; 3 : absente, liberation ratee
+        TST  R1
+        BEQ  cw_ab
+        ADDI R1, R1, -1
+        BEQ  cw_pr
+        ADDI R1, R1, -1
+        BEQ  cw_unc
+        J    cw_lk
+cw_pr:  LLI  R1, 13               ; l'entree est bien ecrite et complete malgre l'erreur : on verifie le contenu
+        CALL putc
+        LI   R1, m_ferm
+        CALL ps
+        J    cw_cd
+cw_fl:  STV  R1, U_E, R2          ; erreur en cours de copie : abandon (le dossier n'a PAS ete ecrit : seule la fermeture l'ecrit)
+        CALL t_wabort
+        TST  R1
+        BNE  cw_lk
+cw_ab:  LI   R5, m_abort
+        J    cw_ms
+cw_lk:  LI   R5, m_fuite
+        J    cw_ms
+cw_unc: LI   R5, m_incert
+cw_ms:  LLI  R1, 13
+        CALL putc
+        LDV  R1, U_E
+        CALL perr
+        MOV  R1, R5
+        CALL ps
+        J    cp_ret
+
 ; ---- verif : relit le fichier SD et le fichier de la cle, compare tout -> R1 = 0 (identiques) / code ; 0x4083 = difference (message deja affiche) ----
 verif:  PUSH R7
         PUSH R4
@@ -500,6 +660,16 @@ verif:  PUSH R7
         BNE  vf_sz
         CMP  R3, R5
         BNE  vf_sz
+        LI   R1, FS_SIZE          ; taille inscrite dans le dossier de la cle = taille copiee ?
+        LW   R4, 0(R1)
+        LW   R5, 1(R1)
+        LI   R1, U_TOT
+        LW   R2, 0(R1)
+        LW   R3, 1(R1)
+        CMP  R2, R4
+        BNE  vf_szk
+        CMP  R3, R5
+        BNE  vf_szk
         LLI  R1, 6                ; ouvre la SD en lecture
         CALL api
         TST  R1
@@ -552,6 +722,7 @@ vf_c:   LW   R1, 0(R4)
         BEQ  vf_s
         LDV  R1, U_CMP
         ADDI R1, R1, 1
+        BEQ  vf_s                 ; deborde : le compteur reste SATURE a 0xFFFF (sinon 65536 mots faux = « 0 difference »)
         STV  R1, U_CMP, R2
 vf_s:   ADDI R4, R4, 1
         ADDI R5, R5, 1
@@ -568,6 +739,12 @@ vf_end: LDV  R1, U_CMP
         CALL ps
         LDV  R1, U_CMP
         CALL ph
+        LDV  R1, U_CMP
+        ADDI R1, R1, 1
+        BNE  vf_nm2
+        LI   R1, m_plus           ; 0xFFFF = compteur sature : « au moins »
+        CALL ps
+vf_nm2:
         LLI  R1, 13
         CALL putc
         J    vf_bad
@@ -575,6 +752,9 @@ vf_sh:  LI   R1, m_court
         CALL ps
         J    vf_bad
 vf_sz:  LI   R1, m_taille
+        CALL ps
+        J    vf_bad
+vf_szk: LI   R1, m_tailleK
         CALL ps
 vf_bad: LI   R1, 0x4083
 vf_r:   POP  R5
@@ -601,13 +781,17 @@ k_help:  .string "help"
 k_qm:    .string "?"
 p_usb:   .string "/usb/"
 p_sd:    .string "/sd/"
-m_titre: .string "USB : lecture d'une cle FAT32 (racine, noms 8.3). ? = aide\r"
+m_titre: .string "USB : cle FAT32 (racine, noms 8.3) : ls, cp /usb/.. /sd/.., cp /sd/.. /usb/.. ? = aide\r"
 m_prompt: .string "usb> "
 m_inc:   .string "commande inconnue\r"
-m_aide:  .string "ls | cp /usb/NOM /sd/NOM | q\r"
+m_aide:  .string "ls | cp /usb/NOM /sd/NOM | cp /sd/NOM /usb/NOM | q\r"
 m_dir:   .string "<DIR>"
-m_ro:    .string "ERREUR : ecriture sur la cle non geree (copie /usb -> /sd seulement)\r"
-m_syn:   .string "ERREUR : syntaxe : cp /usb/NOM.EXT /sd/NOM.EXT\r"
+m_abort: .string "copie annulee : aucune entree n'a ete creee sur la cle\r"
+m_fuite: .string "copie annulee : aucune entree n'a ete creee, mais des clusters de la cle ont pu rester occupes : verifier la cle sur le Mac (fsck)\r"
+m_incert: .string "copie interrompue : l'etat de la cle est INCERTAIN (le dossier a peut-etre ete ecrit) : verifier la cle sur le Mac (fsck) avant de s'en servir\r"
+m_ferm:  .string "la cle a signale une erreur a la fermeture, mais l'entree du dossier est bien ecrite : verification\r"
+m_wp:    .string "protegee en ecriture"
+m_syn:   .string "ERREUR : syntaxe : cp /usb/NOM.EXT /sd/NOM.EXT  ou  cp /sd/NOM.EXT /usb/NOM.EXT\r"
 m_copie: .string "copie "
 m_ok1:   .string "OK : "
 m_ok2:   .string " octets copies et verifies\r"
@@ -616,9 +800,11 @@ m_err:   .string "ERREUR : "
 m_sd:    .string "carte SD "
 m_cle:   .string "cle : "
 m_hex:   .string " (0x"
+m_plus:  .string " ou plus"
 m_dif:   .string "ERREUR : la SD differe de la cle, mots differents : 0x"
 m_court: .string "ERREUR : la relecture de la SD est trop courte\r"
 m_taille: .string "ERREUR : la taille du fichier SD est fausse\r"
+m_tailleK: .string "ERREUR : la taille du fichier de la cle est fausse\r"
 m_k1:    .string "absente ou pas prete"
 m_k2:    .string "retiree pendant l'operation"
 m_k3:    .string "commande refusee (STALL)"
@@ -635,8 +821,10 @@ m_f1:    .string "pas de FAT32 (partition type 0B/0C attendue)"
 m_f2:    .string "fichier introuvable"
 m_f3:    .string "nom invalide (8.3)"
 m_f4:    .string "repertoire plein"
-m_f5:    .string "carte pleine"
+m_f5:    .string "plus de cluster libre"
 m_f6:    .string "fichier trop grand"
 m_f7:    .string "FAT corrompue"
 m_f8:    .string "c'est un dossier"
-fs_tab:  .word m_f1, m_f2, m_f3, m_f4, m_f5, m_f6, m_f7, m_f8
+m_f9:    .string "flux d'ecriture non ouvert"
+m_f10:   .string "existe deja sur la cle (un fichier existant n'est jamais remplace)"
+fs_tab:  .word m_f1, m_f2, m_f3, m_f4, m_f5, m_f6, m_f7, m_f8, m_f9, m_f10

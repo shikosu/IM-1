@@ -213,15 +213,25 @@ class DiskKey:
     """Une cle USB telle que la voit le CPU a travers la carte E/S : registres DSK_* 0xF080-0xF08A (rapport 15, etape 6).
     image : bytes (secteurs de 512 octets) ; latency : cycles entre la commande et la fin de la lecture (le programme doit sonder « occupe »).
     Comme la carte reelle : DSK_CMD = 1 lit le secteur DSK_LBA (tampon de 256 mots, mot k = {octet 2k, octet 2k+1}, DSK_DATA avance le pointeur),
-    2 = ecriture refusee (0x20), secteur hors de la cle = 0x21, cle absente / pas prete = 0x01. `fail` : dict LBA -> valeur de DSK_ERR a rendre
-    (ex. {7: 0x0305}) ; `present` peut etre mis a False en cours de route (cle debranchee)."""
+    2 = ECRITURE du secteur DSK_LBA depuis le tampon d'emission (etape 8 : DSK_DATA en ECRITURE remplit ce tampon de 256 mots, DSK_PTR avance
+    comme en lecture), autre valeur = 0x20, secteur hors de la cle = 0x21, cle absente / pas prete = 0x01. `fail` : dict LBA -> valeur de
+    DSK_ERR a rendre pour une LECTURE (ex. {7: 0x0305}) ; `wfail` : idem pour une ECRITURE (ex. {7: 0x0705} = protegee) ; `present` peut etre mis
+    a False en cours de route (cle debranchee). `writes` : LBA ecrits, dans l'ordre ; `image` est un bytearray modifie par les ecritures.
+    Injection d'erreurs (tests, desactivee par defaut : `winj = None`) : `winj = {'n': k, 'mode': 'refuse' | 'done', 'err': 0x..., 'perm': False,
+    'rdead': False}` agit sur la k-ieme commande d'ECRITURE recue (k = 0, 1, ... ; `nw` les compte) : 'refuse' = rien n'est ecrit, DSK_ERR = err ;
+    'done' = le secteur EST ecrit sur le support mais l'erreur err est quand meme rendue (delai depasse, CSW perdu...). perm = True : toutes les
+    ecritures suivantes (k, k+1, ...) subissent la meme chose ; rdead = True : apres l'injection, toute LECTURE rend 0x0305 (la cle ne se relit plus)."""
 
     def __init__(self, image, latency=3000):
-        self.image = bytes(image)
+        self.image = bytearray(image)
         self.size = len(self.image) // 512
         self.latency = latency
         self.present = True
         self.fail = {}
+        self.wfail = {}
+        self.tx = [0] * 256            # tampon d'emission (DSK_DATA en ecriture)
+        self.writes = []               # LBA ecrits
+        self.pending_w = False
         self.lba = 0
         self.ptr = 0
         self.err = 0
@@ -229,15 +239,55 @@ class DiskKey:
         self.busy_until = None
         self.pending = None
         self.reads = []                # LBA lus, dans l'ordre (pour les tests)
+        self.winj = None               # injection d'erreurs d'ecriture (voir plus haut)
+        self.nw = 0                    # commandes d'ecriture recues
+        self.rinj = None               # injection d'erreurs de lecture (voir plus haut)
+        self.nr = 0                    # commandes de lecture recues
+        self.rdead = False
 
     def _settle(self, cycles):
         if self.busy_until is not None and cycles >= self.busy_until:
             self.busy_until = None
             lba = self.pending
+            if self.pending_w:
+                self.pending_w = False
+                k = self.nw
+                self.nw += 1
+                inj = self.winj
+                if self.present and inj and (k == inj['n'] or (inj.get('perm') and k > inj['n'])):
+                    if inj['mode'] == 'done':
+                        sec = bytearray()
+                        for w in self.tx:
+                            sec += bytes([(w >> 8) & 0xFF, w & 0xFF])
+                        self.image[lba * 512:(lba + 1) * 512] = sec
+                        self.writes.append(lba)
+                    self.err = inj['err']
+                    if inj.get('rdead'):
+                        self.rdead = True
+                    return
+                if not self.present:
+                    self.err = 0x0002
+                elif lba in self.wfail:
+                    self.err = self.wfail[lba]
+                else:
+                    sec = bytearray()
+                    for w in self.tx:
+                        sec += bytes([(w >> 8) & 0xFF, w & 0xFF])
+                    self.image[lba * 512:(lba + 1) * 512] = sec
+                    self.writes.append(lba)
+                    self.err = 0
+                return
+            k = self.nr
+            self.nr += 1
+            ri = self.rinj
             if not self.present:
                 self.err = 0x0002
+            elif ri and (k == ri['n'] or (ri.get('perm') and k > ri['n'])):
+                self.err = ri['err']
             elif lba in self.fail:
                 self.err = self.fail[lba]
+            elif self.rdead:
+                self.err = 0x0305
             else:
                 sec = self.image[lba * 512:(lba + 1) * 512]
                 self.buf = [(sec[2 * k] << 8) | sec[2 * k + 1] for k in range(256)]
@@ -275,6 +325,16 @@ class DiskKey:
             if self.busy_until is not None:
                 return
             if v == 2:
+                if not self.present:
+                    self.err = 0x0001
+                elif self.lba >= self.size:
+                    self.err = 0x0021
+                else:
+                    self.err = 0
+                    self.pending = self.lba
+                    self.pending_w = True
+                    self.busy_until = cycles + self.latency
+            elif v != 1:
                 self.err = 0x0020
             elif v == 1:
                 if not self.present:
@@ -289,6 +349,9 @@ class DiskKey:
             self.lba = (self.lba & 0xFFFF0000) | (v & 0xFFFF)
         elif r == 0x84:
             self.lba = (self.lba & 0xFFFF) | ((v & 0xFFFF) << 16)
+        elif r == 0x85:
+            self.tx[self.ptr] = v & 0xFFFF
+            self.ptr = (self.ptr + 1) & 0xFF
         elif r == 0x86:
             self.ptr = v & 0xFF
 

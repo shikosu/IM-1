@@ -25,6 +25,9 @@
 .equ U_CMP,   0x2E8B              ; mots differents a la verification
 .equ U_NEED,  0x2E8C              ; mots attendus dans ce morceau
 .equ U_E,     0x2E8D              ; 1er code d'erreur d'une copie
+.equ U_SZ,    0x2E8E              ; (2) taille du fichier SD a copier sur la cle (etape 8)
+; variables du flux d'ecriture sur la cle (outils/usb_wr.asm) : 0x2E90-0x2EA0
+.equ U_LW,    0x2E9E              ; 1 = le dernier secteur demande a la cle (lba_rd / lba_wr) etait une ECRITURE, 0 = une lecture (kw_wnew : qui a echoue ?)
 
 ; ---- sd_ens : la cle est-elle prete ? (appelee par fs_mount a la place de la carte SD) -> R1 = 0 / 0x4001 pas de cle / 0x4008 pas prete
 sd_ens: PUSH R7
@@ -54,8 +57,9 @@ se_r:   POP  R4
         POP  R7
         RET
 
-; ---- lba_rd : lit le secteur LBA de la cle dans le tampon R2 (256 mots) -> R1 = 0 / 0x4000 | DSK_ERR
-lba_rd: PUSH R7
+; ---- dsk_cmd : lance la commande R2 (1 = lire, 2 = ecrire) sur le secteur LBA de la cle, attend la fin -> R1 = 0 / 0x4000 | DSK_ERR
+;      (R4, R5 preserves ; R2, R3 detruits) ----
+dsk_cmd: PUSH R7
         PUSH R4
         PUSH R5
         MOV  R4, R2
@@ -66,8 +70,7 @@ lba_rd: PUSH R7
         SW   R2, 0(R1)
         SW   R3, 1(R1)
         LI   R1, DSK_CMD
-        LLI  R2, 1
-        SW   R2, 0(R1)            ; la commande met « occupe » tout de suite : on peut sonder
+        SW   R4, 0(R1)            ; la commande met « occupe » tout de suite : on peut sonder
         LI   R2, TIMER
         LW   R5, 0(R2)
 lr_w:   LI   R1, DSK_STAT
@@ -86,15 +89,6 @@ lr_w:   LI   R1, DSK_STAT
 lr_d:   LLI  R3, 4
         AND  R3, R2, R3
         BNE  lr_e
-        LI   R1, DSK_PTR
-        SW   R0, 0(R1)
-        LI   R5, DSK_DATA
-        LI   R1, 256
-lr_c:   LW   R2, 0(R5)
-        SW   R2, 0(R4)
-        ADDI R4, R4, 1
-        ADDI R1, R1, -1
-        BNE  lr_c
         MOV  R1, R0
         J    lr_r
 lr_e:   LI   R1, DSK_ERR
@@ -111,7 +105,53 @@ lr_r:   POP  R5
         POP  R7
         RET
 
-lba_wr: LI   R1, 0x4020           ; ecriture non geree
+; ---- lba_rd : lit le secteur LBA de la cle dans le tampon R2 (256 mots) -> R1 = 0 / 0x4000 | DSK_ERR
+lba_rd: PUSH R7
+        PUSH R4
+        PUSH R5
+        MOV  R4, R2
+        STV  R0, U_LW, R2         ; derniere operation : une lecture
+        LLI  R2, 1
+        CALL dsk_cmd
+        TST  R1
+        BNE  lrd_r
+        LI   R1, DSK_PTR
+        SW   R0, 0(R1)
+        LI   R5, DSK_DATA
+        LI   R1, 256
+lr_c:   LW   R2, 0(R5)
+        SW   R2, 0(R4)
+        ADDI R4, R4, 1
+        ADDI R1, R1, -1
+        BNE  lr_c
+        MOV  R1, R0
+lrd_r:  POP  R5
+        POP  R4
+        POP  R7
+        RET
+
+; ---- lba_wr : ecrit le tampon R2 (256 mots) dans le secteur LBA de la cle (etape 8) -> R1 = 0 / 0x4000 | DSK_ERR
+;      (les 256 mots vont dans le tampon d'emission de la carte E/S par DSK_DATA en ecriture, puis DSK_CMD = 2) ----
+lba_wr: PUSH R7
+        PUSH R4
+        PUSH R5
+        MOV  R4, R2
+        LLI  R1, 1
+        STV  R1, U_LW, R2         ; derniere operation : une ecriture
+        LI   R1, DSK_PTR
+        SW   R0, 0(R1)
+        LI   R5, DSK_DATA
+        LI   R1, 256
+lw_c:   LW   R2, 0(R4)
+        SW   R2, 0(R5)
+        ADDI R4, R4, 1
+        ADDI R1, R1, -1
+        BNE  lw_c
+        LLI  R2, 2
+        CALL dsk_cmd
+        POP  R5
+        POP  R4
+        POP  R7
         RET
 
 ; ---- ur_open : prepare la lecture du fichier trouve par fs_find (FS_CL, FS_SIZE) ----

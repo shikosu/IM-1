@@ -39,10 +39,11 @@
 //  Étape 6 (rapport 15 §18) : LECTURE DE SECTEURS d'une clé USB (protocole BOT + commandes SCSI, moteur im1es_ubot de
 //  usb_host_es.v) ; la clé se voit comme un disque de secteurs de 512 octets :
 //    0xF081  DSK_STAT     L    [0] prête et libre, [1] occupé, [2] erreur (dernière commande), [3] clé présente
-//    0xF082  DSK_CMD      É    1 = lire le secteur DSK_LBA dans le tampon ; 2 = écrire (PAS géré : erreur 0x20)
+//    0xF082  DSK_CMD      É    1 = lire le secteur DSK_LBA dans le tampon ; 2 = ÉCRIRE le tampon d'émission dans le secteur DSK_LBA (étape 8)
 //    0xF083  DSK_LBA_LO   L/É  numéro de secteur, poids faible
 //    0xF084  DSK_LBA_HI   L/É  numéro de secteur, poids fort
-//    0xF085  DSK_DATA     L    mot du tampon de 256 mots pointé par DSK_PTR ; chaque lecture avance le pointeur (mot k = {octet 2k, octet 2k+1})
+//    0xF085  DSK_DATA     L/É  L : mot du tampon de LECTURE de 256 mots pointé par DSK_PTR ; chaque lecture avance le pointeur (mot k = {octet 2k, octet 2k+1})
+//                              É : mot du tampon d'ÉMISSION (autre RAM) pointé par DSK_PTR ; chaque écriture avance le pointeur (étape 8)
 //    0xF086  DSK_PTR      L/É  pointeur du tampon (8 bits)
 //    0xF087  DSK_SIZE_LO  L    nombre de secteurs de la clé (dernier secteur + 1), poids faible
 //    0xF088  DSK_SIZE_HI  L    idem, poids fort
@@ -255,6 +256,9 @@ module im1es_core #(
     // ---- Clé USB (étape 6) : signaux des deux hôtes (seul le port qui possède la clé sert) ----
     reg  [31:0] lba_cmd;                                  // secteur de la commande en cours (domaine du bus, fixe pendant la commande)
     wire        cg1, cg2;
+    reg         wr_cmd;                                   // la commande en cours est une écriture (domaine du bus, fixe pendant la commande)
+    reg  [15:0] txr_q;                                    // mot lu dans le tampon d'émission (domaine USB)
+    wire [7:0]  txi1, txi2;                               // lecture du tampon d'émission par chaque hôte
     wire        dp1, dr1, db1, dd1, dp2, dr2, db2, dd2;
     wire [7:0]  dc1, ds1, dc2, ds2;
     wire [31:0] dz1, dz2;
@@ -269,7 +273,7 @@ module im1es_core #(
         .want_kbd(w_k1), .want_dsk(w_d1), .own_kbd(o_k1), .own_dsk(o_d1), .busy_kbd(b_k1), .busy_dsk(b_d1),
         .ev_data(ev_data1), .ev_tgl(ev_tgl1), .ev_ack_tgl(ev_ack1),
         .step(usb_step), .dtype(dtype1), .fs(fs1), .enumerated(enum1), .connected(conn1), .err_seen(err1), .line_idle(idle1),
-        .cmd_go(cg1), .cmd_lba(lba_cmd),
+        .cmd_go(cg1), .cmd_lba(lba_cmd), .cmd_wr(wr_cmd), .txr_idx(txi1), .txr_q(txr_q),
         .dsk_present(dp1), .dsk_ready(dr1), .dsk_busy(db1), .dsk_done(dd1), .dsk_code(dc1), .dsk_sense(ds1), .dsk_size(dz1),
         .bw_we(bwe1), .bw_idx(bwi1), .bw_data(bwd1), .dsk_dbg(dg1)
     );
@@ -279,7 +283,7 @@ module im1es_core #(
         .want_kbd(w_k2), .want_dsk(w_d2), .own_kbd(o_k2), .own_dsk(o_d2), .busy_kbd(b_k2), .busy_dsk(b_d2),
         .ev_data(ev_data2), .ev_tgl(ev_tgl2), .ev_ack_tgl(ev_ack2),
         .step(usb_step2), .dtype(dtype2), .fs(fs2), .enumerated(enum2), .connected(conn2), .err_seen(err2), .line_idle(idle2),
-        .cmd_go(cg2), .cmd_lba(lba_cmd),
+        .cmd_go(cg2), .cmd_lba(lba_cmd), .cmd_wr(wr_cmd), .txr_idx(txi2), .txr_q(txr_q),
         .dsk_present(dp2), .dsk_ready(dr2), .dsk_busy(db2), .dsk_done(dd2), .dsk_code(dc2), .dsk_sense(ds2), .dsk_size(dz2),
         .bw_we(bwe2), .bw_idx(bwi2), .bw_data(bwd2), .dsk_dbg(dg2)
     );
@@ -381,6 +385,12 @@ module im1es_core #(
     reg  [7:0]  dptr;                                     // pointeur de lecture (DSK_DATA / DSK_PTR)
     reg  [15:0] ram_q;
     always @(posedge clk) ram_q <= sbuf[dptr];
+    // tampon d'émission (étape 8) : le CPU y écrit les 256 mots du secteur à écrire (DSK_DATA en écriture, pointeur DSK_PTR),
+    // le moteur BOT du port qui possède la clé le lit sur clk_usb (RAM à deux horloges, lecture synchrone : BSRAM)
+    reg [15:0] tbufw [0:255];
+    wire       txw_we = reg_we && (reg_addr == 8'h85);
+    always @(posedge clk) if (txw_we) tbufw[dptr] <= reg_wdata;
+    always @(posedge clk_usb) txr_q <= tbufw[o_d1 ? txi1 : txi2];
     // état venu du domaine USB
     reg  [49:0] dk_s1, dk_s2, dk_s3, dk_q;
     reg  [2:0]  dtg_s;
@@ -399,7 +409,7 @@ module im1es_core #(
         if (!rst_n) begin
             cmd_tgl_b <= 1'b0; lba_cmd <= 32'd0; dk_s1 <= 50'd0; dk_s2 <= 50'd0; dk_s3 <= 50'd0; dk_q <= 50'd0;
             dtg_s <= 3'b000; dbg_s1 <= 16'd0; dbg_s2 <= 16'd0; cmd_pend <= 1'b0; dsk_lba <= 32'd0; dsk_err <= 16'd0;
-            hold_code <= 8'd0; hold_sens <= 8'd0; dptr <= 8'd0;
+            hold_code <= 8'd0; hold_sens <= 8'd0; dptr <= 8'd0; wr_cmd <= 1'b0;
         end else begin
             dk_s1 <= dk_u; dk_s2 <= dk_s1; dk_s3 <= dk_s2;
             if (dk_s2 == dk_s3) dk_q <= dk_s3;
@@ -408,16 +418,16 @@ module im1es_core #(
             if (reg_we && reg_addr == 8'h83) dsk_lba[15:0]  <= reg_wdata;
             if (reg_we && reg_addr == 8'h84) dsk_lba[31:16] <= reg_wdata;
             if (reg_we && reg_addr == 8'h86) dptr <= reg_wdata[7:0];
-            else if (reg_re && reg_addr == 8'h85) dptr <= dptr + 8'd1;
+            else if ((reg_re || reg_we) && reg_addr == 8'h85) dptr <= dptr + 8'd1;
             if (reg_we && reg_addr == 8'h82 && !cmd_pend) begin
-                if (reg_wdata[7:0] == 8'd1) begin                       // lire le secteur dsk_lba
+                if (reg_wdata[7:0] == 8'd1 || reg_wdata[7:0] == 8'd2) begin   // 1 : lire le secteur dsk_lba ; 2 : écrire le tampon d'émission dedans
                     if (!dk_ready)                dsk_err <= 16'h0001;  // clé absente ou pas prête
                     else if (dsk_lba >= dk_size)  dsk_err <= 16'h0021;  // hors limites
                     else begin
-                        lba_cmd <= dsk_lba; cmd_tgl_b <= ~cmd_tgl_b; cmd_pend <= 1'b1; dsk_err <= 16'h0000;
+                        lba_cmd <= dsk_lba; wr_cmd <= reg_wdata[1]; cmd_tgl_b <= ~cmd_tgl_b; cmd_pend <= 1'b1; dsk_err <= 16'h0000;
                         hold_code <= 8'd0; hold_sens <= 8'd0;
                     end
-                end else dsk_err <= 16'h0020;                           // écriture (2) et autres : pas encore gérées
+                end else dsk_err <= 16'h0020;                           // autres commandes : pas gérées
             end
             if (cmd_pend) begin
                 if (dk_code != 8'd0) begin hold_code <= dk_code; hold_sens <= dk_sens; end
