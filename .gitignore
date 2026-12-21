@@ -24,3 +24,8 @@ sdram/impl/
 es/impl/gwsynthesis/
 es/impl/pnr/
 es/impl/temp/
+
+# Appli IM-1 Convert : construction Swift et fichiers convertis
+appli/.build/
+appli/build/
+convertis/

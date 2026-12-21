@@ -1,0 +1,233 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import ConvertCoeur
+
+/// Le modèle de l'appli face au VRAI moteur Python du projet.
+@MainActor @Suite(.serialized)
+final class ConvertTests {
+    static let projet = URL(filePath: #filePath).appending(path: "../../../..").standardized
+    let tmp: URL
+    let reglages: UserDefaults
+    let suite = "test-im1convert-\(UUID().uuidString)"
+    let m: Modele
+
+    init() throws {
+        tmp = FileManager.default.temporaryDirectory.appending(path: suite)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        reglages = try #require(UserDefaults(suiteName: suite))
+        m = Modele(projet: Self.projet, reglages: reglages)
+        m.dossier = tmp.appending(path: "convertis")         // n'existe pas encore : l'appli doit le créer
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: tmp)
+        UserDefaults().removePersistentDomain(forName: suite)
+    }
+
+    func ffmpeg(_ nom: String, _ args: String...) throws -> URL {
+        let u = tmp.appending(path: nom), p = Process()
+        p.executableURL = URL(filePath: "/opt/homebrew/bin/ffmpeg")
+        p.arguments = ["-v", "error", "-y"] + args + [u.path]
+        try p.run()
+        p.waitUntilExit()
+        #expect(p.terminationStatus == 0)
+        return u
+    }
+
+    func film(_ s: Int) throws -> URL {
+        try ffmpeg("Été à la mer \(s).mp4", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30", "-t", "\(s)", "-pix_fmt", "yuv420p")
+    }
+
+    func contenu() -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: m.dossier.path))?.sorted() ?? [] }
+
+    func attendreConversion() async throws {
+        for _ in 0..<2000 {
+            if case .conversion(_, .some) = m.etat { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        Issue.record("la conversion n'a pas commencé")
+    }
+
+    func resultat() throws -> Resultat {
+        guard case .fini(let r) = m.etat else { throw ErreurMoteur(genre: .autre, message: "pas fini : \(m.etat) \(m.erreur ?? "")") }
+        return r
+    }
+
+    @Test func video() async throws {
+        m.ouvrir(try film(2))
+        await m.attendre()
+        #expect(m.etat == .pret && m.nomComplet == "ETEALAME.IMV")
+        #expect(m.analyse?.details == "Vidéo, 640 × 360, 2 s")
+        m.convertir()
+        await m.attendre()
+        let r = try resultat()
+        #expect(m.analyse?.resultat.hasSuffix("sans son") == true)
+        #expect(r.commande == "run play.imx etealame.imv" && contenu() == ["ETEALAME.IMV"])
+        #expect(try Data(contentsOf: r.fichier).prefix(4) == Data("IMV1".utf8))
+    }
+
+    @Test func gifImageProgramme() async throws {
+        let gif = try ffmpeg("a.gif", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=10", "-t", "1")
+        let png = try ffmpeg("photo.png", "-f", "lavfi", "-i", "testsrc2=size=1600x900", "-frames:v", "1")
+        let asm = Self.projet.appending(path: "exemples/cube.asm")
+        for (f, profils, commande) in [(gif, 2, "run gif.imx a.ima"), (png, 2, "run gfx_img.imx photo.f16"), (asm, 0, "run cube.imx")] {
+            m.ouvrir(f)
+            await m.attendre()
+            #expect(m.analyse?.genre.profils.count == profils)
+            m.profil = m.analyse?.genre.profils.last
+            m.convertir()
+            await m.attendre()
+            #expect(try resultat().commande == commande)
+        }
+        #expect(contenu() == ["A.IMA", "CUBE.IMX", "PHOTO.F16"])
+    }
+
+    @Test func leProfilChangeLeFichier() async throws {
+        m.ouvrir(try ffmpeg("p.png", "-f", "lavfi", "-i", "testsrc2=size=1600x900", "-frames:v", "1"))
+        await m.attendre()
+        var vus: [Data] = []
+        for p in Genre.image.profils {
+            m.profil = p
+            m.nom = "P\(vus.count)"
+            m.convertir()
+            await m.attendre()
+            vus.append(try Data(contentsOf: resultat().fichier))
+        }
+        #expect(vus[0] != vus[1])
+    }
+
+    @Test func annulerPuisRecommencer() async throws {
+        m.ouvrir(try film(40))
+        await m.attendre()
+        m.convertir()
+        try await attendreConversion()
+        m.ouvrir(Self.projet.appending(path: "exemples/cube.asm"))     // refusé pendant une conversion
+        #expect(m.enConversion)
+        m.annuler()
+        await m.attendre()
+        #expect(m.etat == .pret && m.erreur == nil && contenu().isEmpty)
+        m.ouvrir(Self.projet.appending(path: "exemples/cube.asm"))
+        await m.attendre()
+        m.convertir()
+        await m.attendre()
+        #expect(try resultat().commande == "run cube.imx")
+    }
+
+    @Test func fichierDejaLa() async throws {
+        m.ouvrir(Self.projet.appending(path: "exemples/cube.asm"))
+        await m.attendre()
+        m.convertir()
+        await m.attendre()
+        let f = try resultat().fichier
+        try Data("ancien".utf8).write(to: f)
+        m.convertir()
+        await m.attendre()
+        #expect(m.confirmerEcrasement && m.etat == .pret && m.erreur == nil)
+        #expect(try Data(contentsOf: f) == Data("ancien".utf8))
+        m.convertir(ecraser: true)
+        await m.attendre()
+        #expect(try Data(contentsOf: resultat().fichier).count > 1000)
+    }
+
+    @Test func erreurs() async throws {
+        let texte = tmp.appending(path: "notes.txt")
+        try Data("bonjour".utf8).write(to: texte)
+        m.ouvrir(texte)
+        await m.attendre()
+        #expect(m.etat == .vide && m.fichier == nil && m.erreur?.contains("ni une vidéo") == true)
+        let faux = tmp.appending(path: "faux.asm")
+        try Data(".org 0x1100\nBIDULE R1\n".utf8).write(to: faux)
+        m.ouvrir(faux)
+        await m.attendre()
+        #expect(m.erreur == nil)
+        m.convertir()
+        await m.attendre()
+        #expect(m.etat == .pret && m.erreur?.contains("BIDULE") == true)
+    }
+
+    @Test func ouvrirDeuxFichiersCoupSurCoup() async throws {
+        m.ouvrir(try film(2))
+        m.ouvrir(Self.projet.appending(path: "exemples/cube.asm"))
+        await m.attendre()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(m.analyse?.genre == .asm && m.nom == "CUBE" && m.erreur == nil)
+    }
+
+    @Test func moteurTueEnPleineConversion() async throws {
+        m.ouvrir(try film(40))
+        await m.attendre()
+        m.convertir()
+        try await attendreConversion()
+        kill(try #require(m.moteur.pid), SIGKILL)
+        await m.attendre()
+        #expect(m.etat == .pret && m.erreur?.contains("arrêté") == true)
+        m.ouvrir(Self.projet.appending(path: "exemples/cube.asm"))      // relancé tout seul
+        await m.attendre()
+        #expect(m.etat == .pret && m.erreur == nil)
+    }
+
+    @Test func projetAbsent() async throws {
+        let perdu = Modele(projet: tmp, reglages: reglages)
+        perdu.ouvrir(Self.projet.appending(path: "exemples/cube.asm"))
+        await perdu.attendre()
+        #expect(perdu.etat == .vide && perdu.erreur?.contains("introuvable") == true)
+    }
+
+    @Test func moteurQuiNeDemarrePas() async throws {
+        let f = FileManager.default, faux = tmp.appending(path: "faux")
+        try f.createDirectory(at: faux.appending(path: ".venv/bin"), withIntermediateDirectories: true)
+        try f.createDirectory(at: faux.appending(path: "outils"), withIntermediateDirectories: true)
+        try f.createSymbolicLink(at: faux.appending(path: ".venv/bin/python"), withDestinationURL: Self.projet.appending(path: ".venv/bin/python").resolvingSymlinksInPath())
+        try Data("import module_absent\n".utf8).write(to: faux.appending(path: "outils/im1convert.py"))
+        let perdu = Modele(projet: faux, reglages: reglages)
+        perdu.ouvrir(Self.projet.appending(path: "exemples/cube.asm"))
+        await perdu.attendre()
+        #expect(perdu.erreur?.contains("module_absent") == true, "message : \(perdu.erreur ?? "aucun")")
+    }
+
+    @Test func nomsEtDossier() {
+        m.nom = "été à la mer"
+        #expect(m.nom == "TLAMER")
+        m.nom = "un-nom_trop_long"
+        #expect(m.nom == "UN-NOM_T")
+        #expect(Modele(projet: Self.projet, reglages: reglages).dossier.path == m.dossier.path)      // retenu d'une fois sur l'autre
+        #expect(Modele.duree(5.42) == "5,4 s" && Modele.duree(219) == "3 min 39 s" && Modele.duree(59.7) == "1 min 00 s")
+    }
+
+    /// Images de la fenêtre dans chaque état : IM1_CAPTURES=/un/dossier swift test --filter captures
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["IM1_CAPTURES"] != nil))
+    func captures() async throws {
+        let dossier = URL(filePath: ProcessInfo.processInfo.environment["IM1_CAPTURES"]!)
+        func photo(_ nom: String) throws {
+            for (suffixe, apparence) in [("clair", NSAppearance.Name.aqua), ("sombre", .darkAqua)] {
+                let v = NSHostingView(rootView: FenetrePrincipale(modele: m).background(Color(nsColor: .windowBackgroundColor)))
+                let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 460), styleMask: [.titled], backing: .buffered, defer: false)
+                w.isReleasedWhenClosed = false
+                w.appearance = NSAppearance(named: apparence)
+                w.contentView = v
+                v.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: .now + 0.3)
+                let rep = try #require(v.bitmapImageRepForCachingDisplay(in: v.bounds))
+                v.cacheDisplay(in: v.bounds, to: rep)
+                try rep.representation(using: .png, properties: [:])?.write(to: dossier.appending(path: "\(nom)_\(suffixe).png"))
+            }
+        }
+        try photo("1_vide")
+        m.ouvrir(try ffmpeg("anim.gif", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=10", "-t", "1"))
+        await m.attendre()
+        try photo("2_gif")
+        m.convertir()
+        await m.attendre()
+        try photo("3_fini")
+        m.ouvrir(try film(40))
+        await m.attendre()
+        m.convertir()
+        try await attendreConversion()
+        try photo("4_conversion")
+        m.annuler()
+        await m.attendre()
+        m.erreur = "ligne 2 (BIDULE R1, R2) : mnémonique inconnu : BIDULE"
+        try photo("5_erreur")
+    }
+}
