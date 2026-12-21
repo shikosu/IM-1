@@ -1,15 +1,23 @@
 # IM-1 — implémentation de référence
 
-Un IM-1 **complet et testé**, pour comparer avec ta version quand tu l'auras écrite et pour faire des tests. Tout le matériel est dans **un seul fichier** : `im1_ref.v`.
+Un IM-1 **complet et testé**, pour comparer avec ta version quand tu l'auras écrite et pour faire des tests. La machine tient sur **trois Tang Nano 20K** reliées par un bus de 8 bits :
 
-> ⚠️ Vérifié en simulation (Icarus Verilog), plus une synthèse et un placement-routage d'essai avec la chaîne open source (Yosys + nextpnr). **Essayé sur la carte le 5 décembre 2026 : écran HDMI, microSD, mode graphique, son, film en noir et blanc avec son.** Multiplication/division, couleur par case, film en couleur et clavier USB réel : pas encore documentés sur la carte.
+| Carte | Rôle | Source | Rapport |
+|---|---|---|---|
+| **CPU** | processeur 16 bits, RAM, SDRAM, microSD, vidéo HDMI 640 × 480 | `im1_ref.v` | 01 à 14 |
+| **E/S** | clavier et clé USB, son, port série | `es/` | 15 |
+| **Graphique** | HDMI **1280 × 720**, 2D et **3D matérielles**, textures, double tampon | `gfx/` | 16 |
+
+La carte CPU démarre aussi sans la carte graphique, avec son propre écran. La console série et le clavier demandent la carte E/S.
+
+> ⚠️ Vérifié en simulation (Icarus Verilog), plus une synthèse et un placement-routage d'essai avec la chaîne open source (Yosys + nextpnr). **Carte graphique essayée avec les deux autres le 21 décembre 2026 : liaison, SDRAM, images, texte, 2D, 3D et textures** (détail plus bas). **Carte CPU essayée le 5 décembre 2026 : écran HDMI, microSD, mode graphique, son, film en noir et blanc avec son.** Multiplication/division, couleur par case, film en couleur et clavier USB réel : pas encore documentés sur la carte.
 
 ## Contenu du dossier
 
 | Fichier | Rôle |
 |---|---|
-| `im1_ref.v` | **IM-1 entier** : CPU, RAM, VRAM, bus, E/S, UART, vidéo HDMI texte **et graphique 256 × 192**, **son I2S**, hôte USB clavier, sommet Tang Nano 20K |
-| `im1_ref.cst` | Brochage Tang Nano 20K (sommet `im1r_top`) |
+| `im1_ref.v` | **Carte CPU** (contenait tout l'IM-1 avant les deux autres cartes) : CPU, RAM, VRAM, bus, E/S, UART, vidéo HDMI texte **et graphique 256 × 192**, **son I2S**, hôte USB clavier (en simulation seulement : le vrai est sur la carte E/S), sommet Tang Nano 20K |
+| `im1_ref.cst`, `im1_ref.sdc` | Brochage et horloges de la carte CPU (sommet `im1r_top`) |
 | `monitor_ref.asm` | Source du moniteur de référence (rapport 06), commentée |
 | `monitor_ref.hex` | Moniteur assemblé, chargé dans la RAM au démarrage |
 | `font_ref.hex` | Police **provisoire** 8 × 16 Latin-1 (ta police reste `sw/font.hex`). 4096 octets bruts, **sans `@`** : le `$readmemh` de Gowin tronque les adresses `@100`… sur 8 bits |
@@ -31,7 +39,11 @@ Un IM-1 **complet et testé**, pour comparer avec ta version quand tu l'auras é
 | `exemples/usb.asm` (+ `USB.IMX`), `outils/usb_main.asm`, `usb_drv.asm`, `usb_sim_main.asm`, `outils/mk_usb.py`, `outils/mk_usb7.py`, `outils/test_usb_emu.py`, `tb_usb7.v` | **Étape 7** (rapport 15 §19) : programme `usb` (`run usb.imx` → `ls`, `cp /usb/NOM.EXT /sd/NOM.EXT`) qui lit la FAT32 d'une clé par les registres `DSK_*` et copie sur la SD avec vérification. `usb.asm` est **généré** par `mk_usb.py` (code FAT32 du moniteur déplacé en mémoire). Tests : émulateur (`test_usb_emu.py` : ls, cp, tailles, fragmentation, erreurs, `fsck.fat`) et banc RTL `tb_usb7` (image FAT32 de 40 Mo servie par la clé simulée) |
 | `outils/usb_wr.asm`, `outils/mk_usb8.py`, `mk_usb8u.py`, `outils/usb_sim_wmain.asm`, `exemples/usb_fat_wsim.asm`, `tb_usb8.v`, `tb_usb8u.v` | **Étape 8** (rapport 15 §20) : écriture sur la clé. `usb_wr.asm` = flux d'écriture FAT32 (`kw_wopen`, `kw_wapp`, `kw_wclose`, `kw_wabort`). Tests : `tb_usb8u` (hôte USB seul, 11 scénarios d'écriture), `tb_usb8` (code FAT32 d'écriture sur CPU + carte E/S RTL, puis `mk_usb8.py --verifie` : `fsck.fat` + `mcopy`), émulateur (`test_usb_emu.py ecrire`, `ecrire_err`, `ecrire_inj` et `ecrire_dossier` : injection d'erreurs, `ecrire_plus`) |
 | `outils/mk_es_audio.py` | Génère `es/audio_es.v` (`--check` : vérifie qu'il est à jour) |
-| `run_tests.sh` | Lance tous les bancs |
+| `gfx/` | **Carte graphique** (rapport 16) : `gfx_ref.v` (sommet `im1gfx_top`, liaison, registres), `video_gfx.v` (balayage, texte, modes de la carte CPU), `tmds_gfx.v` (HDMI), `sdram_gfx.v` (SDRAM en rafales), `moteur_gfx.v` (2D), `tri_gfx.v` (triangles, Z, textures), `geo_gfx.v` (matrice, projection), `gfx_ref.cst` / `.sdc` ; `gfx_top480.v` + `gfx_ref480.sdc` = version 640 × 480 ; `gw_build.sh` et `build_gfx*.tcl` = synthèse ; `verif/` = modèles de référence |
+| `tb_glink.v`, `tb_gvid.v`, `tb_gsdram.v`, `tb_g*.v`, `gfx/run_gfx_tests.sh`, `gfx/mutants.py` | Bancs de la carte graphique (lancés aussi par `run_tests.sh`) et défauts ajoutés exprès pour vérifier que les bancs les voient |
+| `exemples/gfx_*.asm`, `GFX_2D.IMX`, `GFX_CUBE.IMX`, `GFX_TEX.IMX`, `GFX_IMG.IMX` | Démos et tests de la carte graphique (voir « Carte graphique ») |
+| `outils/gfx_card.py`, `gfx_model.py`, `mkgfximg.py`, `mk_gfx_*.py`, `test_gfx_*_emu.py` | Carte graphique dans l'émulateur, modèle au pixel près, photo → `.F16`, générateurs des démos, tests |
+| `run_tests.sh`, `outils/run_tests_par.py` | Lance tous les bancs, l'un après l'autre ou en parallèle |
 | `outils/im1sd.py` | **Outil Mac pour la carte microSD** : écrit / lit des secteurs bruts (voir « Carte microSD ») |
 | `outils/im1send.py` | **Outil Mac : envoie un `.asm` dans la RAM par l'UART** et le lance (voir « Envoyer un programme par le câble USB ») ; `outils/test_im1send.py` le teste |
 | `outils/fs_fragment.asm` | Le système de fichiers FAT32 du moniteur (pilote, commandes `FS LS CAT RM RUN`, API `0x15`) |
@@ -58,11 +70,14 @@ Un IM-1 **complet et testé**, pour comparer avec ta version quand tu l'auras é
 ## Lancer les tests
 
 ```bash
-cd ref
-./run_tests.sh          # environ 10 min, tout doit afficher OK (python3 ; le banc FAT32 a aussi besoin de `mkfs.fat`, `fsck.fat`, `mtools`)
+./run_tests.sh                           # tout, l'un après l'autre (plus d'une heure)
+python3 outils/run_tests_par.py -j 8     # la même chose en parallèle : 15 à 50 min selon la machine
+python3 outils/run_tests_par.py gfx/run_gfx_tests.sh   # seulement la carte graphique
 ```
 
-Résultat attendu :
+Il faut Icarus Verilog, `python3` avec **numpy** et Pillow, et `mkfs.fat`, `fsck.fat`, `mtools`. Sur Mac : `brew install icarus-verilog dosfstools mtools`, puis `python3 -m venv ~/venv-im1 && ~/venv-im1/bin/pip install numpy pillow` et `export PATH=~/venv-im1/bin:$PATH`. La dernière ligne doit être « Tous les tests passent. ».
+
+Résultat attendu (extrait) :
 
 ```
 tb_cpu_ref       OK   : tous les tests du CPU passent
@@ -103,10 +118,10 @@ vvp tb_cpu +trace        # +trace écrit trace_cpu_ref.txt : une ligne par instr
 ## Mettre la référence sur la carte (Gowin EDA)
 
 1. Nouveau projet, puce **GW2AR-LV18QN88C8/I7, version C**.
-2. Ajouter `im1_ref.v` et `im1_ref.cst`. Module de tête : **`im1r_top`**.
+2. Ajouter `im1_ref.v`, `im1_ref.cst` et **`im1_ref.sdc`** (sans lui, Gowin invente une horloge et affiche de fausses violations). Module de tête : **`im1r_top`**.
 3. Fichiers `.hex` : les paramètres `MONITOR_HEX`, `EXT_HEX` (extension du moniteur, `monitor_ext.hex`, depuis M6) et `FONT_HEX` de `im1r_top` valent `"monitor_ref.hex"`, `"monitor_ext.hex"` et `"font_ref.hex"`. **Gowin ne les trouve pas avec un nom seul** (WARN EX3988) : mets des **chemins absolus**.
-4. Après la synthèse, vérifie dans le rapport de ressources que les mémoires sont bien en **BSRAM** (environ 37 blocs sur 46 : 32 pour la RAM, 3 pour la VRAM, 2 pour la police).
-5. Vérifie les réglages des deux **rPLL** avec l'IP Core Generator (126 MHz et 12 MHz à partir de 27 MHz, voir les commentaires de `im1r_top`).
+4. Après la synthèse, vérifie dans le rapport de ressources que les mémoires sont bien en **BSRAM** (44 blocs sur 46).
+5. Vérifie le réglage de la **rPLL** avec l'IP Core Generator (126 MHz à partir de 27 MHz, voir les commentaires de `im1r_top`). La PLL USB n'est plus dans la synthèse.
 6. Si Gowin signale une broche « dual-purpose » : *Project → Configuration → Place & Route → Dual-Purpose Pin*.
 7. **LED RGB WS2812 de la carte** : elle est pilotée par le port `ws2812` (broche 79, déclarée dans `im1_ref.cst`) ; le module `im1r_ws_off` lui envoie en boucle un pixel noir pour la garder éteinte. La broche 79 vient de projets publics, pas du schéma Sipeed : si la LED reste allumée, vérifie ce numéro dans le schéma.
 8. **Après chaque synthèse, vérifie la RAM** : regarde la **date** de `impl/pnr/im1.fs` (elle doit être celle de ta compilation), charge-le, puis lance `exemples/fs_diag15.asm` avec `im1send` : il doit afficher `n=0000` à chaque passe. Un `n` non nul veut dire que la RAM de cette synthèse écrit parfois une case de trop (rapport 08, M5, « écriture fantôme ») ; le correctif `ram_we_q` est dans `im1_ref.v` et `archive/im1_ref_avant_C_M5.v`.
@@ -383,7 +398,7 @@ Options : `--cadrage zoom|entier`, `--marge`, `--reduction`, `--fond R,V,B`. Cop
 
 **Sur l'IM-1** : `run gif.imx femme.ima`. Les 24 images sont chargées une fois en SDRAM (≈ 0,8 s) puis jouées en boucle, durées du GIF respectées (60 balayages = 1 s par tour). Une touche arrête ; le bilan indique le nombre de tours et d'images en retard (doit être 0). Aucune resynthèse nécessaire. Test : `python3 outils/test_gif_emu.py`. **Pas encore essayé sur la carte.** **Commande `gif nom.ima`** : équivaut à `run gif.imx nom.ima` (relais dans la ROM d'extension `0x9000` ; `GIF.IMX` reste sur la carte). Il faut resynthétiser dans Gowin (les `.hex` ont changé, pas le Verilog). **Ne pas mettre le lecteur dans la ROM** : au-delà de 2 048 mots, la ROM passe de 4 à 8 BSRAM et le placement échoue (rapport 14 §5). `GIF_CMD=1 python3 outils/test_gif_emu.py` teste la commande dans l'émulateur.
 
-## Carte E/S : la 2e Tang Nano 20K (rapport 15, étapes 1 à 4)
+## Carte E/S : la 2e Tang Nano 20K (rapport 15, étapes 1 à 8)
 
 La carte CPU parle à une **carte d'entrées/sorties** par un bus partagé de 8 bits (13 fils + masses, même numéro de broche des deux côtés). Les registres `0xF0xx` choisis par le paramètre `REMOTE_MASK` de `im1r_top` sont sur la carte E/S ; le CPU attend sa réponse (pont `im1r_bridge`), les programmes ne voient pas la différence.
 
@@ -399,6 +414,61 @@ La carte CPU parle à une **carte d'entrées/sorties** par un bus partagé de 8 
 - Câblage, mise en route et signification des LEDs de la carte E/S : rapport 15, §13.
 - Test : `python3 outils/im1send.py exemples/link_test.asm --follow` → « RESULTAT : OK, la liaison est juste » (environ 3 s), puis S1 / S2 de la carte E/S allument ses LEDs ; Ctrl-C pour finir.
 - En cas d'erreurs rares : changer `BUS_RX_NEG` dans `im1r_top` (rapport 15 §6.4).
+
+## Carte graphique : la 3e Tang Nano 20K (rapport 16)
+
+Le CPU n'envoie pas des pixels mais des **commandes** (« remplis », « copie », « dessine ce triangle ») ; la carte dessine toute seule dans sa SDRAM et affiche. L'écran se branche sur **son** connecteur HDMI. Le texte et les anciens modes graphiques y apparaissent aussi, sans changer les programmes.
+
+- **Image** : 1280 × 720 à 60 Hz ; surface de dessin 640 × 360 en 65 536 couleurs, double tampon, texte 80 × 30 par-dessus. Repli en 640 × 480 (autre bitstream).
+- **2D** : effacement, rectangles, lignes, copies, sprites, transparence à 50 %.
+- **3D** : matrice et projection, tampon de profondeur 16 bits, dégradés, textures jusqu'à 64 × 64, faces arrière éliminées.
+- **Registres** `0xF0A0`–`0xF0B3`, fenêtre sur sa SDRAM `0xE000`–`0xEFFF` ; `LINK_STAT` (`0xF0F0`) : [2] carte prête, [3] délai dépassé. Liste complète : rapport 16, §6.
+
+**Mesuré sur les cartes (720p, 21/12/2026)** :
+
+| Mesure | Résultat |
+|---|---|
+| Démos 3D (`gfx_cube`, `gfx_tex`) | 60 images/s |
+| Deux cubes sans attendre l'écran | 139 images/s |
+| Petits triangles | 181 800 par seconde |
+| Effacement / copie | 123 / 57 millions de pixels par seconde |
+| Place dans le FPGA | 63 % de la logique, 22 blocs BSRAM sur 46 |
+
+**Câblage** (en plus de la carte E/S) :
+
+| Fil | Carte CPU | Carte graphique |
+|---|---|---|
+| `CLK`, `RST_N`, `WE` | 77, 73, 74 | mêmes numéros |
+| `AD[0]` … `AD[7]` | 75, 27, 28, 25, 26, 29, 30, 31 | mêmes numéros |
+| `REQ_GFX` | 72 | **80** |
+| `ACK_GFX` | 71 | **86** |
+| `RDY_N_GFX` | 41 | **48** |
+| GND | au moins 3 fils | |
+
+`CLK` part en étoile de la carte CPU. **Ne relie jamais le 5 V**, ni `REQ_GFX` / `ACK_GFX` aux broches 71 / 72 de la carte E/S (c'est son 2e port USB). L'ancien connecteur USB de la carte CPU (broches 41 / 42) doit être retiré.
+
+**Fabriquer et charger le bitstream** :
+
+```bash
+mkdir -p build/gfx && sh gfx/gw_build.sh gfx/build_gfx.tcl build/gfx      # 480p : gfx/build_gfx480.tcl
+openFPGALoader -b tangnano20k --ftdi-serial NUMERO -f --verify build/gfx/impl/pnr/gfx_720.fs
+```
+
+Avec plusieurs cartes branchées, `openFPGALoader --scan-usb` donne le numéro de série de chacune.
+
+**Essayer**, dans cet ordre (chaque programme finit par `RESULTAT : OK` ou dit ce qui ne va pas) :
+
+```bash
+python3 outils/im1send.py exemples/gfx_link_test.asm --follow   # la liaison
+python3 outils/im1send.py exemples/gfx_sdram.asm --follow       # la SDRAM de la carte
+python3 outils/im1send.py exemples/gfx_2d.asm --follow          # la 2D
+python3 outils/im1send.py exemples/gfx_cube.asm --follow        # la 3D
+python3 outils/im1send.py exemples/gfx_tex.asm --follow         # les textures
+```
+
+En cas de panne : `exemples/gfx_diag.asm`. **Afficher une photo** : `python3 outils/mkgfximg.py photo.jpg PHOTO.F16`, copie `PHOTO.F16` et `exemples/GFX_IMG.IMX` sur la carte SD, puis `run gfx_img.imx photo.f16`.
+
+**Pas encore essayé sur les cartes** : la version 480p, la carte CPU sans vidéo (`CPU_VIDEO = 0`), et `play.imx`, `gif.imx`, `vi` et `arcenciel` avec la carte graphique. Le reste de la liste à vérifier est dans le rapport 16, §18.
 
 ## Envoyer un programme par le câble USB : `outils/im1send.py`
 
@@ -477,6 +547,5 @@ Choisis par la référence là où les rapports ne disaient rien (à toi de gard
 
 - Pas de répétition automatique des touches, pas de touches de fonction (les flèches, Début, Fin et Suppr servent à éditer la ligne de commande), Verr. Maj non géré (il faut tenir Maj).
 - Pas de caractères AltGr (@ # { } …).
-- USB low-speed seulement (ton clavier HP l'est).
 - **RAM sur la carte** : la marge de temps entre `d_we` et les BSRAM est faible. Le correctif `ram_we_q` (écriture validée un cycle plus tard) supprime l'« écriture fantôme » mesurée, mais un autre placement-routage peut changer les marges : relance `fs_diag15.asm` après chaque synthèse.
 - Avec la chaîne open source, Yosys découpe la RAM de 32 K mots en 64 blocs (trop pour la carte) ; avec une RAM de 16 K mots, le placement-routage passe : 18 % des LUT, horloge CPU/vidéo à 94 MHz max pour 25,2 MHz demandés. Gowin EDA devrait utiliser 32 blocs de 1 K × 16 : **à confirmer dans son rapport**.

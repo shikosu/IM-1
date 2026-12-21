@@ -4,8 +4,8 @@
 > **3D matérielle** (triangles, Z-buffer, multiplieurs), images 65 536 couleurs avec double tampon, **2D accélérée**,
 > et les modes d'affichage actuels. Elle est reliée au bus partagé du rapport 15 par son propre jeu de fils
 > `REQ`/`ACK`/`RDY_N`.
-> Statut : **v0.1 — 15/12/2026**, conception ; les étapes sont décrites au §14 et leur avancement dans les sections
-> d'étape (§20 et suivantes). Marques : ✅ validé (simulation ou cartes, précisé), **[PROPOSITION]** choix à confirmer,
+> Statut : **21/12/2026**, toutes les étapes sont faites et simulées ; essais sur les vraies cartes au §28.6, points encore
+> ouverts au §18. Les étapes sont décrites au §14 et leur avancement dans les sections d'étape (§20 et suivantes). Marques : ✅ validé (simulation ou cartes, précisé), **[PROPOSITION]** choix à confirmer,
 > **[À VÉRIFIER]** fait non prouvé, avec ce qu'il faut mesurer.
 
 ---
