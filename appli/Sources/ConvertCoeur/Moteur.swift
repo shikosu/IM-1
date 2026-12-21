@@ -1,15 +1,25 @@
 import Foundation
 
-/// Valeur d'une option de conversion, écrite telle quelle dans le JSON.
-public enum Valeur: Encodable, Sendable, Hashable {
-    case texte(String), nombre(Double), entier(Int), booleen(Bool)
+/// Valeur d'une option de conversion, telle qu'elle est dans le JSON (le moteur accepte 30 comme 30.0).
+public enum Valeur: Codable, Sendable, Hashable {
+    case texte(String), nombre(Double), booleen(Bool)
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let v = try? c.decode(Bool.self) { self = .booleen(v) }
+        else if let v = try? c.decode(Double.self) { self = .nombre(v) }
+        else { self = .texte(try c.decode(String.self)) }
+    }
+
+    var texte: String { if case .texte(let v) = self { v } else { "" } }
+    var nombre: Double { if case .nombre(let v) = self { v } else { 0 } }
+    var booleen: Bool { self == .booleen(true) }
 
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.singleValueContainer()
         switch self {
         case .texte(let v): try c.encode(v)
         case .nombre(let v): try c.encode(v)
-        case .entier(let v): try c.encode(v)
         case .booleen(let v): try c.encode(v)
         }
     }
@@ -38,6 +48,7 @@ struct Reponse: Decodable, Sendable {
     var largeur, hauteur, images: Int?
     var duree, fps, temps: Double?
     var son: Bool?
+    var options: [String: Valeur]?                          // valeurs d'origine
     var sortie, commande: String?, octets, mots: Int?       // conversion
     var lecteur, lecteurEtat: String?, renduMain: Bool?     // copie sur la carte, envoi par le câble
     var video: String?                                      // extrait animé

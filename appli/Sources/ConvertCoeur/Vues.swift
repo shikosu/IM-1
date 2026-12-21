@@ -7,6 +7,8 @@ public struct FenetrePrincipale: View {
     @Bindable var modele: Modele
     @State private var survol = false
     @State private var choixFichier = false
+    @AppStorage("voletAvance") private var volet = false
+    private var voletVisible: Bool { volet && modele.analyse?.genre.groupes.isEmpty == false }
 
     public init(modele: Modele) { self.modele = modele }
 
@@ -20,11 +22,17 @@ public struct FenetrePrincipale: View {
             if modele.fichier == nil {
                 ZoneDepot(survol: survol, choisir: { choixFichier = true })
             } else {
-                Fiche(modele: modele, choisir: { choixFichier = true })
+                HStack(spacing: 0) {
+                    Fiche(modele: modele, volet: $volet, choisir: { choixFichier = true }).frame(minWidth: 580)
+                    if voletVisible {
+                        Divider()
+                        VoletAvance(modele: modele).frame(width: 320)
+                    }
+                }
             }
             if let e = modele.erreur { BandeauErreur(texte: e) { modele.erreur = nil } }
         }
-        .frame(minWidth: 580, minHeight: 600)
+        .frame(minWidth: voletVisible ? 901 : 580, minHeight: 600)
         .overlay {
             if survol, modele.fichier != nil {
                 RoundedRectangle(cornerRadius: 10).strokeBorder(.tint, lineWidth: 3).padding(4).allowsHitTesting(false)
@@ -87,6 +95,7 @@ struct ZoneDepot: View {
 /// Un fichier est ouvert : réglages, conversion, résultat.
 struct Fiche: View {
     @Bindable var modele: Modele
+    @Binding var volet: Bool
     let choisir: () -> Void
 
     var body: some View {
@@ -121,7 +130,7 @@ struct Fiche: View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 12) {
             GridRow {
                 Text("Résultat").foregroundStyle(.secondary).gridColumnAlignment(.trailing)
-                Text(a.resultat).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                Text(modele.resume).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
             }
             if !a.genre.profils.isEmpty {
                 GridRow {
@@ -147,6 +156,18 @@ struct Fiche: View {
                 Text("Dossier").foregroundStyle(.secondary)
                 Text((modele.dossier.path as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
                     .help("Modifiable dans les réglages de l'appli")
+            }
+            if !a.genre.groupes.isEmpty {
+                GridRow {
+                    Text("Réglages").foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        Toggle("Avancés", systemImage: "slider.horizontal.3", isOn: $volet).toggleStyle(.button)
+                        if modele.nombreChangees > 0 {
+                            Text(modele.nombreChangees == 1 ? "1 modifié" : "\(modele.nombreChangees) modifiés").foregroundStyle(.secondary)
+                            Button("Rétablir") { modele.retablir() }.disabled(modele.occupe)
+                        }
+                    }
+                }
             }
             if a.genre == .asm {
                 GridRow {
@@ -191,6 +212,155 @@ struct Fiche: View {
                     .keyboardShortcut(.defaultAction).disabled(!modele.peutConvertir)
             }
         }
+    }
+}
+
+/// Toutes les options, une ligne d'explication pour chacune.
+struct VoletAvance: View {
+    let modele: Modele
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                ForEach(modele.groupesVisibles) { g in
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text(g.titre).font(.headline)
+                        ForEach(g.options) { o in
+                            VStack(alignment: .leading, spacing: 4) {
+                                ReglageOption(modele: modele, option: o)
+                                Text(o.aide).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .disabled(modele.occupe)
+    }
+}
+
+/// Le bon contrôle pour une option.
+struct ReglageOption: View {
+    let modele: Modele
+    let option: OptionAvancee
+
+    private var valeur: Valeur { modele.option(option.nom) ?? .texte("") }
+    private func changer(_ v: Valeur) { modele.changer(option.nom, v) }
+    private var texte: Binding<String> { Binding { valeur.texte } set: { changer(.texte($0)) } }
+
+    var body: some View {
+        switch option.controle {
+        case .interrupteur:
+            Toggle(option.titre, isOn: Binding { valeur.booleen } set: { changer(.booleen($0)) })
+        case .choix(let choix):
+            ligne {
+                Picker(option.titre, selection: texte) { ForEach(choix, id: \.valeur) { Text($0.nom).tag($0.valeur) } }.labelsHidden().fixedSize()
+            }
+        case .curseur(let bornes, let pas, let unite):
+            VStack(spacing: 2) {
+                ligne { Text(nombre(valeur.nombre, pas) + (unite.isEmpty ? "" : " " + unite)).monospacedDigit().foregroundStyle(.secondary) }
+                // arrondi au pas : 0.3 reste 0.3, donc « modifié » disparaît quand on revient à la valeur d'origine
+                Slider(value: Binding { valeur.nombre } set: { changer(.nombre((($0 / pas).rounded() * pas * 1000).rounded() / 1000)) }, in: bornes) { Text(option.titre) }
+                    .labelsHidden()
+            }
+        case .entier(let bornes, let unite, let zero):
+            ligne {
+                if let zero, valeur.nombre == 0 { Text(zero).foregroundStyle(.secondary) }
+                ChampTexte(titre: option.titre, texte: String(Int(valeur.nombre)), largeur: 62) { t in
+                    guard let n = Int(t.filter { !$0.isWhitespace }) else { return }
+                    changer(.nombre(Double(min(max(n, bornes.lowerBound), bornes.upperBound))))
+                }
+                if !unite.isEmpty { Text(unite).foregroundStyle(.secondary) }
+            }
+        case .instant(let zero, let ici):
+            ligne {
+                if valeur.nombre == 0 { Text(zero).foregroundStyle(.secondary) }
+                ChampTexte(titre: option.titre, texte: valeur.nombre == 0 ? "" : ecrireInstant(valeur.nombre), largeur: 62) { t in
+                    if t.trimmingCharacters(in: .whitespaces).isEmpty { changer(.nombre(0)) } else if let s = lireInstant(t) { changer(.nombre(s)) }
+                }
+            }
+            Button(ici) { modele.prendreInstant(option.nom) }.controlSize(.small)
+        case .texte(let exemple):
+            ligne { ChampTexte(titre: option.titre, texte: valeur.texte, exemple: exemple, largeur: 130) { changer(.texte($0.filter { !$0.isWhitespace })) } }
+        case .couleurs16:
+            let c = valeur.texte.split(separator: ":").map(String.init)
+            if c.count == 2 {
+                ligne {
+                    couleur16("Fond", c[0]) { changer(.texte($0 + ":" + c[1])) }
+                    couleur16("Encre", c[1]) { changer(.texte(c[0] + ":" + $0)) }
+                }
+            }
+        case .couleur(let auto):
+            Toggle(auto, isOn: Binding { valeur.texte.isEmpty } set: { changer(.texte($0 ? "" : "255,255,255")) })
+            if !valeur.texte.isEmpty {
+                ColorPicker(option.titre, selection: Binding { Self.couleur(valeur.texte) } set: { changer(.texte(Self.texte($0))) }, supportsOpacity: false)
+            }
+        }
+    }
+
+    private func ligne(@ViewBuilder _ droite: () -> some View) -> some View {
+        HStack(spacing: 8) {
+            Text(option.titre)
+            Spacer(minLength: 8)
+            droite()
+        }
+    }
+
+    private func nombre(_ v: Double, _ pas: Double) -> String {
+        v.formatted(.number.precision(.fractionLength(pas >= 1 ? 0 : pas >= 0.1 ? 1 : 2)).locale(Locale(identifier: "fr_FR")))
+    }
+
+    /// Les 16 couleurs de base, dans l'ordre de leurs numéros (PALETTE de outils/mkimv.py).
+    static let base: [(nom: String, rvb: UInt32)] = [
+        ("Noir", 0x000000), ("Bleu foncé", 0x0000AA), ("Vert foncé", 0x00AA00), ("Cyan foncé", 0x00AAAA), ("Rouge foncé", 0xAA0000),
+        ("Magenta foncé", 0xAA00AA), ("Brun", 0xAA5500), ("Gris clair", 0xAAAAAA), ("Gris foncé", 0x555555), ("Bleu", 0x5555FF), ("Vert", 0x55FF55),
+        ("Cyan", 0x55FFFF), ("Rouge", 0xFF5555), ("Magenta", 0xFF55FF), ("Jaune", 0xFFFF55), ("Blanc", 0xFFFFFF)]
+
+    private func couleur16(_ titre: String, _ hexa: String, _ choisir: @escaping (String) -> Void) -> some View {
+        Menu {
+            ForEach(Self.base.indices, id: \.self) { k in Button(Self.base[k].nom) { choisir(String(k, radix: 16, uppercase: true)) } }
+        } label: {
+            Text(Self.base[Int(hexa, radix: 16) ?? 0].nom)
+        }
+        .fixedSize()
+        .accessibilityLabel(titre)
+    }
+
+    static func couleur(_ t: String) -> Color {
+        let c = t.split(separator: ",").compactMap { Double($0) }
+        return c.count == 3 ? Color(.sRGB, red: c[0] / 255, green: c[1] / 255, blue: c[2] / 255) : .white
+    }
+
+    static func texte(_ c: Color) -> String {
+        guard let n = NSColor(c).usingColorSpace(.sRGB) else { return "" }
+        return [n.redComponent, n.greenComponent, n.blueComponent].map { String(Int(min(max($0, 0), 1) * 255 + 0.5)) }.joined(separator: ",")
+    }
+}
+
+/// Un champ qui n'agit qu'une fois la saisie finie (Entrée, ou clic ailleurs), puis montre la valeur retenue.
+struct ChampTexte: View {
+    let titre: String
+    let texte: String
+    var exemple = ""
+    let largeur: CGFloat
+    let valider: (String) -> Void
+    @State private var saisie = ""
+    @FocusState private var actif: Bool
+
+    var body: some View {
+        TextField(titre, text: $saisie, prompt: Text(exemple)).labelsHidden().multilineTextAlignment(.trailing).frame(width: largeur)
+            .focused($actif)
+            .onAppear { saisie = texte }
+            .onChange(of: texte) { saisie = texte }
+            .onSubmit(fin)
+            .onChange(of: actif) { if !actif { fin() } }
+    }
+
+    private func fin() {
+        valider(saisie)
+        saisie = texte
     }
 }
 

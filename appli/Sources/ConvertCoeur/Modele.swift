@@ -28,15 +28,6 @@ public enum Genre: String, Sendable {
         case .asm: "IMX"
         }
     }
-    /// Ce que devient le fichier, en une phrase.
-    func resultat(son: Bool) -> String {
-        switch self {
-        case .video: "256 × 144, 16 couleurs choisies d'après la vidéo, \(son ? "avec le son" : "sans son")"
-        case .gif: "256 × 144, 16 couleurs, lu en boucle"
-        case .image: "640 × 360, 65 536 couleurs, pour la carte graphique"
-        case .asm: "Assemblé, prêt pour la commande run"
-        }
-    }
     var profils: [Profil] {
         switch self {
         case .video, .asm: []
@@ -57,7 +48,7 @@ struct Profil: Identifiable, Hashable, Sendable {
 public struct Analyse: Equatable, Sendable {
     let genre: Genre
     let details: String
-    let resultat: String
+    let son: Bool
     let duree: Double                                       // 0 : rien à parcourir (image, programme, GIF d'une image)
 }
 
@@ -97,8 +88,15 @@ public final class Modele {
     public private(set) var analyse: Analyse?
     public var erreur: String?
     public var confirmerEcrasement = false
+    /// Valeurs d'origine des options (données par le moteur), et celles que l'utilisateur a changées.
+    private var origine: [String: Valeur] = [:]
+    private var changees: [String: Valeur] = [:]
+    /// Réglages gardés pour le prochain fichier du même genre.
+    private var memoire: [Genre: [String: Valeur]] = [:]
+    /// Le choix simple de la fenêtre principale ; nil si le volet avancé a choisi autre chose.
     var profil: Profil? {
-        didSet { if profil != oldValue { reglageChange() } }
+        get { analyse?.genre.profils.first { $0.options.allSatisfy { option($0.key) == $0.value } } }
+        set { newValue?.options.forEach { changer($0.key, $0.value) } }
     }
     private(set) var apercu = Apercu()
     private(set) var extrait = Extrait.aucun
@@ -161,15 +159,15 @@ public final class Modele {
         arreterExtrait()
         travailApercu?.cancel()
         travailApercu = nil
-        (fichier, analyse, profil, erreur, etat, apercu) = (url, nil, nil, nil, .analyse, Apercu())
+        (fichier, analyse, erreur, etat, apercu) = (url, nil, nil, .analyse, Apercu())
         (copie, cable) = (.aucun, .aucun)
         travail = Task {
             do {
                 let r = try await moteur.executer(Ordre(cmd: "analyser", fichier: url.path))
                 guard !Task.isCancelled, let g = r.genre.flatMap(Genre.init) else { return }
-                analyse = Analyse(genre: g, details: Self.decrire(r, g), resultat: g.resultat(son: r.son ?? false),
+                (origine, changees) = (r.options ?? [:], memoire[g] ?? [:])
+                analyse = Analyse(genre: g, details: Self.decrire(r, g), son: r.son ?? false,
                                   duree: g == .gif && r.images == 1 ? 0 : r.duree ?? 0)
-                profil = g.profils.first
                 nom = (r.nom as NSString?)?.deletingPathExtension ?? ""
                 etat = .pret
                 temps = g == .video ? (r.duree ?? 0) / 3 : 0         // le début d'une vidéo est souvent noir
@@ -189,7 +187,7 @@ public final class Modele {
         travail = Task {
             do {
                 try FileManager.default.createDirectory(at: dossier, withIntermediateDirectories: true)
-                let ordre = Ordre(cmd: "convertir", fichier: fichier.path, sortie: sortie.path, ecraser: ecraser, options: profil?.options ?? [:])
+                let ordre = Ordre(cmd: "convertir", fichier: fichier.path, sortie: sortie.path, ecraser: ecraser, options: optionsActives)
                 let r = try await moteur.executer(ordre) { [self] r in
                     guard enConversion, let fait = r.fait else { return }
                     etat = .conversion(etape: Self.etape(r), part: Self.part(r, fait))
@@ -304,7 +302,7 @@ public final class Modele {
     private func calculerApercu() async {
         guard let fichier, let analyse else { return }
         apercu.enCours = true
-        let ordre = Ordre(cmd: "apercu", fichier: fichier.path, options: profil?.options ?? [:], temps: temps)
+        let ordre = Ordre(cmd: "apercu", fichier: fichier.path, options: optionsActives, temps: temps)
         do {
             let r = try await moteur.executer(ordre) { [self] r in
                 guard self.fichier == fichier else { return }
@@ -334,6 +332,70 @@ public final class Modele {
         }
     }
 
+    // MARK: options
+
+    func option(_ nom: String) -> Valeur? { changees[nom] ?? origine[nom] }
+
+    func changer(_ nom: String, _ v: Valeur) {
+        guard let o = origine[nom], v != option(nom) else { return }
+        changees[nom] = v == o ? nil : v
+        if let g = analyse?.genre {                         // le début et la durée ne valent que pour ce fichier
+            memoire[g] = changees.filter { !["debut", "duree"].contains($0.key) }
+        }
+        reglageChange()
+    }
+
+    /// « Commencer ici » et « Finir ici » : l'instant que montre l'aperçu.
+    func prendreInstant(_ nom: String) {
+        let debut = option("debut")?.nombre ?? 0, ici = (temps * 10).rounded() / 10
+        if nom == "debut" { changer("debut", .nombre(ici)) } else if ici > debut { changer("duree", .nombre(((ici - debut) * 10).rounded() / 10)) }
+    }
+
+    func retablir() {
+        guard !changees.isEmpty else { return }
+        changees = [:]
+        if let g = analyse?.genre { memoire[g] = nil }
+        reglageChange()
+    }
+
+    var groupesVisibles: [GroupeOptions] {
+        let valeurs = origine.merging(changees) { $1 }
+        return (analyse?.genre.groupes ?? []).compactMap { g in
+            if g.titre == "Son", analyse?.son != true { return nil }
+            let o = g.options.filter { $0.visible(valeurs) }
+            return o.isEmpty ? nil : GroupeOptions(titre: g.titre, options: o)
+        }
+    }
+
+    /// Les options changées qui comptent : celles d'un mode qui n'est pas choisi ne partent pas au moteur.
+    var optionsActives: [String: Valeur] {
+        let vues = Set(groupesVisibles.flatMap { $0.options.map(\.nom) })
+        return changees.filter { vues.contains($0.key) }
+    }
+
+    /// Combien de réglages avancés diffèrent de l'origine (sans le choix simple de la fenêtre principale).
+    var nombreChangees: Int {
+        let simples = profil.map { Set($0.options.keys) } ?? []
+        return optionsActives.keys.filter { !simples.contains($0) }.count
+    }
+
+    /// Ce que devient le fichier, en une phrase.
+    var resume: String {
+        guard let analyse else { return "" }
+        switch analyse.genre {
+        case .video:
+            let image = switch option("mode")?.texte {
+            case "case": "256 × 192, 16 couleurs, 2 par case de 8 × 8"
+            case "nb": "256 × 192, 2 couleurs"
+            default: "256 × 144, 16 couleurs" + (option("palette_auto")?.booleen == true ? " choisies d'après la vidéo" : " de base")
+            }
+            return image + (analyse.son && option("son")?.booleen == true ? ", avec le son" : ", sans son")
+        case .gif: return "256 × 144, 16 couleurs, lu en boucle"
+        case .image: return "\(Int(option("largeur")?.nombre ?? 0)) × \(Int(option("hauteur")?.nombre ?? 0)), 65 536 couleurs, pour la carte graphique"
+        case .asm: return "Assemblé, prêt pour la commande run"
+        }
+    }
+
     // MARK: extrait animé
 
     static let secondesExtrait = 5.0
@@ -345,7 +407,7 @@ public final class Modele {
         arreterExtrait()
         extrait = .calcul("Préparation", nil)
         travailExtrait = Task {
-            let ordre = Ordre(cmd: "extrait", fichier: fichier.path, options: profil?.options ?? [:], temps: temps, secondes: Self.secondesExtrait)
+            let ordre = Ordre(cmd: "extrait", fichier: fichier.path, options: optionsActives, temps: temps, secondes: Self.secondesExtrait)
             do {
                 let r = try await moteur.executer(ordre) { [self] r in
                     guard !Task.isCancelled, case .calcul = extrait, let fait = r.fait else { return }

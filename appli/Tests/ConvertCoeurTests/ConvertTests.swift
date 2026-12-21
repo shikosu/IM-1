@@ -63,7 +63,7 @@ final class ConvertTests {
         m.convertir()
         await m.attendre()
         let r = try resultat()
-        #expect(m.analyse?.resultat.hasSuffix("sans son") == true)
+        #expect(m.resume.hasSuffix("sans son"))
         #expect(r.commande == "run play.imx etealame.imv" && contenu() == ["ETEALAME.IMV"])
         #expect(try Data(contentsOf: r.fichier).prefix(4) == Data("IMV1".utf8))
     }
@@ -174,6 +174,116 @@ final class ConvertTests {
         await m.attendre()
         await m.attendreApercu()
         #expect(m.extrait == .aucun && m.erreur == nil && !m.extraitPossible)
+    }
+
+    // MARK: mode avancé
+
+    /// Le catalogue de l'appli et celui du moteur sont écrits dans deux langages : ils doivent dire la même chose.
+    @Test func catalogueEtMoteurDAccord() async throws {
+        let fichiers: [(Genre, URL)] = [
+            (.video, try ffmpeg("v.mp4", "-f", "lavfi", "-i", "testsrc2=size=128x72:rate=30", "-f", "lavfi", "-i", "sine=440", "-t", "2", "-pix_fmt", "yuv420p")),
+            (.gif, try ffmpeg("g.gif", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=10", "-t", "0.5")),
+            (.image, try ffmpeg("i.png", "-f", "lavfi", "-i", "testsrc2=size=64x36", "-frames:v", "1"))]
+        for (g, f) in fichiers {
+            let origine = try #require(try await m.moteur.executer(Ordre(cmd: "analyser", fichier: f.path)).options)
+            let options = g.groupes.flatMap(\.options)
+            #expect(Set(options.map(\.nom)) == Set(origine.keys) && options.count == origine.count)
+            for o in options {
+                #expect(!o.aide.isEmpty)
+                let v = try #require(origine[o.nom])
+                var essais: [Valeur] = []
+                switch (o.controle, v) {
+                case (.interrupteur, .booleen(let b)): essais = [.booleen(!b)]
+                case (.choix(let c), .texte(let t)):
+                    #expect(c.contains { $0.valeur == t })
+                    essais = c.map { .texte($0.valeur) }
+                case (.curseur(let b, _, _), .nombre(let n)):
+                    #expect(b.contains(n))
+                    essais = [.nombre(b.lowerBound), .nombre(b.upperBound)]
+                case (.entier(let b, _, _), .nombre(let n)):
+                    #expect(b.contains(Int(n)))
+                    essais = [.nombre(Double(b.lowerBound)), .nombre(Double(b.upperBound))]
+                case (.instant, .nombre(0)): essais = [.nombre(1)]
+                case (.texte(let exemple), .texte): essais = [.texte(exemple)]
+                case (.couleurs16, .texte(let t)): essais = [.texte(t), .texte("C:1")]
+                case (.couleur, .texte("")): essais = [.texte("255,0,10")]
+                default: Issue.record("\(o.nom) : le contrôle ne va pas avec la valeur \(v)")
+                }
+                for e in essais {
+                    var opt = [o.nom: e]
+                    if o.nom == "melange" || o.nom == "couleurs" || o.nom == "seuil" { opt["mode"] = .texte("nb") }
+                    do { _ = try await m.moteur.executer(Ordre(cmd: "apercu", fichier: f.path, options: opt, temps: 0)) }
+                    catch { Issue.record("\(g) \(o.nom) = \(e) : \(error.localizedDescription)") }
+                }
+            }
+        }
+    }
+
+    @Test func reglagesAvances() async throws {
+        m.ouvrir(try ffmpeg("f.mp4", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30", "-f", "lavfi", "-i", "sine=440", "-t", "6", "-pix_fmt", "yuv420p"))
+        await m.attendre()
+        await m.attendreApercu()
+        let normal = m.apercu.rendu?.tiffRepresentation
+        #expect(m.nombreChangees == 0 && m.resume == "256 × 144, 16 couleurs choisies d'après la vidéo, avec le son")
+        func noms() -> Set<String> { Set(m.groupesVisibles.flatMap { $0.options.map(\.nom) }) }
+        #expect(noms().contains("budget") && !noms().contains("seuil") && !noms().contains("simplicite"))
+        m.changer("budget", .nombre(3000))
+        m.changer("mode", .texte("nb"))
+        await m.attendreApercu()
+        #expect(noms().isSuperset(of: ["trame", "couleurs"]) && noms().isDisjoint(with: ["budget", "saturation", "seuil"]))
+        #expect(m.optionsActives == ["mode": .texte("nb")] && m.nombreChangees == 1)       // budget : sans effet ici, pas envoyé
+        #expect(m.apercu.rendu?.size == NSSize(width: 256, height: 192) && m.resume == "256 × 192, 2 couleurs, avec le son")
+        // extrait à convertir, pris au curseur
+        m.temps = 2
+        m.prendreInstant("debut")
+        m.temps = 1
+        m.prendreInstant("duree")                                       // avant le début : sans effet
+        #expect(m.option("duree") == .nombre(0))
+        m.temps = 3.5
+        m.prendreInstant("duree")
+        #expect(m.option("debut") == .nombre(2) && m.option("duree") == .nombre(1.5))
+        m.changer("son", .booleen(false))
+        #expect(m.resume.hasSuffix("sans son") && !noms().contains("gain"))
+        m.convertir()
+        await m.attendre()
+        #expect(try resultat().details.contains("45 images"))
+        m.changer("fps", .nombre(10))
+        #expect(m.etat == .pret)                                        // le résultat ne correspond plus
+        m.retablir()
+        await m.attendreApercu()
+        #expect(m.nombreChangees == 0 && m.apercu.rendu?.size == NSSize(width: 256, height: 144))
+        m.temps = 2
+        await m.attendreApercu()
+        #expect(normal != nil && m.apercu.rendu?.tiffRepresentation == normal)              // retour exact au rendu d'origine
+    }
+
+    @Test func reglagesGardesParGenre() async throws {
+        let f = try film(3)
+        m.ouvrir(f)
+        await m.attendre()
+        m.changer("contraste", .nombre(1.5))
+        m.changer("debut", .nombre(1))
+        m.ouvrir(try ffmpeg("p.png", "-f", "lavfi", "-i", "testsrc2=size=1600x900", "-frames:v", "1"))
+        await m.attendre()
+        #expect(m.nombreChangees == 0 && m.profil?.nom == "Normal")
+        m.changer("tramage", .texte("bayer"))
+        #expect(m.profil == nil && m.nombreChangees == 1)               // ni « Normal » ni « Tramé »
+        m.profil = Genre.image.profils.last
+        #expect(m.option("tramage") == .texte("floyd") && m.nombreChangees == 0)
+        m.changer("largeur", .nombre(321))                              // impaire : refusée, avec une explication
+        await m.attendreApercu()
+        #expect(m.apercu.erreur?.contains("pair") == true)
+        m.ouvrir(f)
+        await m.attendre()
+        #expect(m.option("contraste") == .nombre(1.5) && m.option("debut") == .nombre(0))
+        #expect(m.groupesVisibles.allSatisfy { $0.titre != "Son" })     // cette vidéo n'a pas de son
+    }
+
+    @Test func instantsEtCouleurs() {
+        #expect(lireInstant("80") == 80 && lireInstant("1:20") == 80 && lireInstant("1:02:03,5") == 3723.5)
+        #expect(lireInstant("abc") == nil && lireInstant("1::2") == nil && lireInstant("-3") == nil && lireInstant("nan") == nil)
+        #expect(ecrireInstant(80) == "1:20" && ecrireInstant(5.5) == "0:05.5" && ecrireInstant(59.96) == "1:00")
+        #expect(ReglageOption.texte(ReglageOption.couleur("255,128,7")) == "255,128,7")
     }
 
     @Test func leProfilChangeLeFichier() async throws {
@@ -366,10 +476,10 @@ final class ConvertTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["IM1_CAPTURES"] != nil))
     func captures() async throws {
         let dossier = URL(filePath: ProcessInfo.processInfo.environment["IM1_CAPTURES"]!)
-        func photo(_ nom: String) throws {
+        func photo(_ nom: String, _ l: CGFloat = 760, _ h: CGFloat = 620) throws {
             for (suffixe, apparence) in [("clair", NSAppearance.Name.aqua), ("sombre", .darkAqua)] {
                 let v = NSHostingView(rootView: FenetrePrincipale(modele: m).background(Color(nsColor: .windowBackgroundColor)))
-                let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 620), styleMask: [.titled], backing: .buffered, defer: false)
+                let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: l, height: h), styleMask: [.titled], backing: .buffered, defer: false)
                 w.isReleasedWhenClosed = false
                 w.appearance = NSAppearance(named: apparence)
                 w.contentView = v
@@ -406,6 +516,27 @@ final class ConvertTests {
         m.lireExtrait()
         for _ in 0..<2000 { if case .calcul(_, .some) = m.extrait { break }; try await Task.sleep(for: .milliseconds(3)) }
         try photo("5b_extrait")
+        UserDefaults.standard.set(true, forKey: "voletAvance")
+        defer { UserDefaults.standard.removeObject(forKey: "voletAvance") }
+        m.arreterExtrait()
+        m.changer("contraste", .nombre(1.2))
+        m.changer("debut", .nombre(12))
+        await m.attendreApercu()
+        try photo("8_avance_pixel", 920, 1250)
+        m.changer("mode", .texte("nb"))
+        m.changer("trame", .texte("seuil"))
+        await m.attendreApercu()
+        try photo("8_avance_nb", 920, 1250)
+        m.ouvrir(try ffmpeg("anim.gif", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=10", "-t", "1"))
+        await m.attendre()
+        m.changer("fond", .texte("255,128,0"))
+        await m.attendreApercu()
+        try photo("8_avance_gif", 920, 620)
+        m.ouvrir(try ffmpeg("son.mp4", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30", "-f", "lavfi", "-i", "sine=440", "-t", "3", "-pix_fmt", "yuv420p"))
+        await m.attendre()
+        m.changer("mode", .texte("case"))
+        await m.attendreApercu()
+        try photo("8_avance_case", 920, 1250)
         m.arreterExtrait()
         m.annuler()
         await m.attendre()
