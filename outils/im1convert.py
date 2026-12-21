@@ -61,7 +61,7 @@ GENRES = {                          # genre -> (extension, nom par défaut, comm
 }
 OPTIONS = {                         # valeurs par défaut = le profil normal de l'appli
     'video': dict(mode='pixel', fps=30, debut=0.0, duree=0.0, contraste=1.0, gamma=1.0, saturation=1.0,        # duree 0 = jusqu'à la fin
-                  palette_auto=True, double_tampon=True, budget=0, tramage_pixel=0.0, stabilite_pixel=0.3,      # mode pixel (budget 0 = automatique)
+                  palette_auto=True, double_tampon=True, budget=0, tramage_pixel=0.0, stabilite_pixel=0.0,      # mode pixel (budget 0 = automatique)
                   simplicite=0.3, stabilite=1.0, trame_case='seuil',                                           # mode case
                   trame='bayer', seuil=128, melange='', couleurs='0:F',                                        # mode nb
                   son=True, clair=False, gain=0.0, passe_haut=0, dither=False),

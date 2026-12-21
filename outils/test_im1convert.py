@@ -153,14 +153,14 @@ with tempfile.TemporaryDirectory() as tmp:
     # --- conversion : mêmes octets que les outils
     i = a.envoyer('convertir', fichier=film, sortie=S('A.IMV'))
     r = a.finale(i)
-    mkimv.build(film, S('REF.IMV'), quiet=True, couleur_pixel=True, palette_auto=True, double_tampon=True)
+    mkimv.build(film, S('REF.IMV'), quiet=True, couleur_pixel=True, palette_auto=True, double_tampon=True, stabilite_pixel=0)
     ok(r['type'] == 'fini' and octets(S('A.IMV')) == octets(S('REF.IMV')), 'vidéo = mkimv.py', r)
     p = a.de(i, 'progres')
     ok({x['etape'] for x in p} == {'palette', 'conversion'} and (p[-1]['fait'], p[-1]['total']) == (120, 120), 'progression : palette puis images')
     ok(r['commande'] == 'run play.imx a.imv', 'commande à taper', r['commande'])
     for k, o in enumerate((dict(contraste=1.3, saturation=1.2), dict(debut=1.3, duree=2.2), dict(gamma=0.8, debut=2))):
         a.faire('convertir', fichier=film, sortie=S(f'P{k}.IMV'), options=o)
-        mkimv.build(film, S('REF.IMV'), quiet=True, couleur_pixel=True, palette_auto=True, double_tampon=True, **o)
+        mkimv.build(film, S('REF.IMV'), quiet=True, couleur_pixel=True, palette_auto=True, double_tampon=True, stabilite_pixel=0, **o)
         ok(octets(S(f'P{k}.IMV')) == octets(S('REF.IMV')), f'vidéo {o} = mkimv.py')
     opt = dict(mode='case', simplicite=1, fps=15, debut=1, duree=2, son=False)
     a.faire('convertir', fichier=film, sortie=S('B.IMV'), options=opt)

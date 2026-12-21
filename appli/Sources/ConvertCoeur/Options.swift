@@ -62,7 +62,7 @@ extension Genre {
                           controle: .interrupteur, visible: pixel),
             OptionAvancee(nom: "tramage_pixel", titre: "Tramage", aide: "Mélange les couleurs en petits points : plus de nuances, mais un texte moins lisible.",
                           controle: .curseur(0...170, pas: 5), visible: pixel),
-            OptionAvancee(nom: "stabilite_pixel", titre: "Stabilité", aide: "Un pixel garde sa couleur si elle est presque bonne : moins de scintillement, moins de précision.",
+            OptionAvancee(nom: "stabilite_pixel", titre: "Stabilité", aide: "À 0, chaque pixel prend sa couleur la plus proche. Plus haut : moins de scintillement, mais des traînées derrière ce qui bouge.",
                           controle: .curseur(0...3, pas: 0.1), visible: pixel),
             OptionAvancee(nom: "double_tampon", titre: "Dessin caché", aide: "Chaque image est dessinée hors de l'écran puis montrée d'un coup : pas d'image déchirée.",
                           controle: .interrupteur, visible: pixel),
