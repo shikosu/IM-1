@@ -71,7 +71,7 @@ module link_harness #(
     im1r_bridge #(.RX_NEG(RXN)) br (
         .clk(clk), .rst_n(rst_n),
         .start_rd(start_rd), .start_wr(start_wr), .addr(addr), .wdata(wdata),
-        .stall(stall), .rdata(rdata), .stat(stat), .stat_clr(stat_clr),
+        .stall(stall), .rdata(rdata), .stat(stat), .stat_clr(stat_clr), .bus_free(1'b1),
         .req_o(req_o), .we_o(we_o), .ad_o(ad_o), .ad_oe(ad_oe),
         .ad_i(bus_cpu), .ack_i(ack_cpu), .rdy_n_i(rdy_n_cpu)
     );

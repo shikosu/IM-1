@@ -75,8 +75,8 @@ out=$(python3 outils/test_stream_emu.py 2>&1 | tail -1); echo "$out"   # M6 : AP
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 for sc in flat1 mbr8 far frag full run; do   # systeme de fichiers FAT32 du moniteur (emulateur Python + fsck.fat/mtools)
     printf '%-21s ' "fat32_$sc"
-    out=$(python3 outils/test_fs_emu.py $sc 2>&1 | grep -c '^ECHEC')
-    [ "$out" = "0" ] && echo "OK" || { echo "ECHEC ($out)"; status=1; }
+    out=$(python3 outils/test_fs_emu.py $sc 2>&1 | tail -1)   # derniere ligne « echecs : 0 » (un script qui plante n'est plus compte comme juste)
+    [ "$out" = "echecs : 0" ] && echo "OK" || { echo "ECHEC ($out)"; status=1; }
 done
 printf '%-21s ' test_readline_emu
 out=$(python3 outils/test_readline_emu.py 2>&1 | tail -1); echo "$out"   # edition de la ligne de commande : curseur, insertion, historique, flèches USB et terminal
@@ -102,6 +102,7 @@ case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_cube_mv_emu
 out=$(python3 outils/test_cube_mv_emu.py 2>&1 | tail -1); echo "$out"   # cube_mv.asm : 3 axes, vitesses, touches UART et USB
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+sh gfx/run_gfx_tests.sh || status=1   # carte graphique (rapport 16) : bancs tb_glink*, tb_top_sansusb, emulateur ; mutants a part : python3 gfx/mutants.py
 python3 outils/gen_sdram_test.py --start 509 --nb 3 --nw 512 -o build/sdram_test_rtl.asm > /dev/null
 python3 outils/im1send.py build/sdram_test_rtl.asm --words-out build/sdram_test_rtl_words.hex > /dev/null
 for tbm in tb_sdram_ok tb_sdram_fault; do   # IM-1 complet (im1r_core) + modele de la puce SDRAM (sdram/sdram_model.v) : sdram_test.asm par les fenetres (environ 30 s chacun)

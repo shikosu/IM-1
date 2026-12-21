@@ -44,12 +44,11 @@ IO_PORT "uart_tx" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
 IO_LOC  "uart_rx" 70;
 IO_PORT "uart_rx" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
 
-// ---------------- USB clavier (connecteur USB-A soudé, 2 × 15 kΩ vers GND) ----------------
-// Pas de tirage interne : les résistances externes de 15 kΩ font ce travail (rapport 05 §2)
-IO_LOC  "usb_dp" 41;
-IO_PORT "usb_dp" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
-IO_LOC  "usb_dm" 42;
-IO_PORT "usb_dm" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+// ---------------- (ancien) USB clavier local : broches 41/42 libérées (rapport 16 §5.6) ----------------
+// Le clavier USB est sur la carte E/S depuis l'étape 3 du rapport 15 : usb_dp/usb_dm et pll_usb ne sont plus dans le
+// sommet de synthèse (seulement en simulation). 41 sert maintenant à la carte graphique (plus bas), 42 reste libre.
+// Si le connecteur USB-A et ses 2 × 15 kΩ vers GND sont encore soudés sur 41/42 : les enlever avant de brancher
+// la carte graphique (la 15 kΩ tirerait RDY_N_GFX vers 0 = « carte graphique prête » alors qu'elle est absente).
 
 // ---------------- HDMI (paires différentielles, format de l'exemple Sipeed) ----------------
 // [0] = bleu (porte hsync/vsync), [1] = vert, [2] = rouge
@@ -123,3 +122,18 @@ IO_LOC  "bus_ack_es" 86;
 IO_PORT "bus_ack_es" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
 IO_LOC  "bus_rdy_n_es" 48;
 IO_PORT "bus_rdy_n_es" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+
+// ---------------- Bus vers la carte graphique (rapport 16 §5.6) ----------------
+// CLK, RST_N, WE et AD[7:0] : les MÊMES fils que pour la carte E/S (bus partagé, les trois cartes sur les mêmes fils).
+// Trois fils propres à la carte graphique, qui ne sont PAS câblés « tout droit » :
+//   CPU 72 (REQ_GFX)   → broche 80 de la carte graphique
+//   CPU 71 (ACK_GFX)   ← broche 86 de la carte graphique
+//   CPU 41 (RDY_N_GFX) ← broche 48 de la carte graphique
+// JAMAIS ces fils vers 71/72 de la carte E/S : elle y a son 2e port USB (es/es_ref.cst).
+// Mêmes tirages que pour la carte E/S : carte graphique absente = ACK lu 0, RDY_N lu 1 (pas prête).
+IO_LOC  "bus_req_gfx" 72;
+IO_PORT "bus_req_gfx" IO_TYPE=LVCMOS33 PULL_MODE=NONE DRIVE=8 BANK_VCCIO=3.3;
+IO_LOC  "bus_ack_gfx" 71;
+IO_PORT "bus_ack_gfx" IO_TYPE=LVCMOS33 PULL_MODE=DOWN BANK_VCCIO=3.3;
+IO_LOC  "bus_rdy_n_gfx" 41;
+IO_PORT "bus_rdy_n_gfx" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
