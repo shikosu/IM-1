@@ -916,7 +916,9 @@ module im1gfx_core #(
     // ---- TRI_2D (étape 6, gfx/tri_gfx.v) : l'interpréteur lui passe les 12 mots, puis lui laisse le client n°2 de l'arbitre ----
     wire        tri_busy;                 // 1 pendant un TRI_2D : le triangle pilote le client n°2 (sélection par tri_busy)
     wire        tri_go, tw_we;
-    wire [3:0]  tw_i;
+    wire [4:0]  tw_i;
+    wire        tri_tx, lt_start, lt_pd, lt_v;      // TRI_TEX / LOAD_TEX (étape 9b)
+    wire [1:0]  tx_wl, tx_hl;
     wire [15:0] tw_d;
     wire [21:0] o_tb, o_zb;
     wire [15:0] o_tw, o_th;
@@ -932,15 +934,17 @@ module im1gfx_core #(
         .free(mot_free), .busy(mot_busy), .empty(mot_empty), .rd_pix(rd_pix), .pix_cnt(mot_pix),
         .st_state(mot_state), .st_key(mot_key),
         .o_tb(o_tb), .o_zb(o_zb), .o_tw(o_tw), .o_th(o_th),
-        .tw_we(tw_we), .tw_i(tw_i), .tw_d(tw_d), .tri_go(tri_go), .tri_busy(tri_busy), .geo_rej(geo_rej), .pix_add(tri_pix),
+        .tw_we(tw_we), .tw_i(tw_i), .tw_d(tw_d), .tri_tx(tri_tx), .tri_go(tri_go), .tri_busy(tri_busy), .geo_rej(geo_rej), .pix_add(tri_pix),
+        .tx_wl(tx_wl), .tx_hl(tx_hl), .lt_start(lt_start), .lt_pd(lt_pd), .lt_v(lt_v),
         .swap_wr(swap_wr), .swap_h(swap_h), .swap_l(swap_l), .swap_pend(swap_pend), .vb_new(vb_new),
         .req(mot_req), .we(mot_we), .addr(mot_addr), .len(mot_len), .ack(sd_ack[2] & ~tri_busy), .wreq(sd_wreq[2] & ~tri_busy),
         .wdata(mot_wdata), .wmask(mot_wmask), .rvalid(sd_rv[2] & ~tri_busy), .rdata(sd_rdata)
     );
     im1gfx_tri #(.BURST_MAX(MOT_BURST)) u_tri (
         .clk(clk_core), .rst_n(rst_c_n),
-        .tw_we(tw_we), .tw_i(tw_i), .tw_d(tw_d), .go(tri_go), .busy(tri_busy),
-        .st(mot_state[3:0]), .tb(o_tb), .zb(o_zb), .tW(o_tw), .tH(o_th),
+        .tw_we(tw_we), .tw_i(tw_i), .tw_d(tw_d), .tx(tri_tx), .go(tri_go), .busy(tri_busy),
+        .st(mot_state[4:0]), .tb(o_tb), .zb(o_zb), .tW(o_tw), .tH(o_th),
+        .tx_wl(tx_wl), .tx_hl(tx_hl), .lt_start(lt_start), .lt_pd(lt_pd), .lt_v(lt_v),
         .rej(tri_rej), .pix_add(tri_pix),
         .req(tri_req), .we(tri_we), .addr(tri_addr), .len(tri_len), .ack(sd_ack[2]), .wreq_in(sd_wreq[2]),
         .wdata(tri_wdata), .wmask(tri_wmask), .rvalid_in(sd_rv[2]), .rdata(sd_rdata)

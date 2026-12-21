@@ -55,6 +55,12 @@ diff_images (nombre de pixels différents et le premier).
   Générateurs : scene_aleatoire (scène 3D aléatoire pour les bancs du RTL), cube (SET_MATRIX + 8 VERTEX + 12 TRI pour la démo),
   matrice_rotation, geo_transformer, geo_projeter.
 
+Étape 9 (§15) : dans la classe Moteur(mem, tri_2d=True, geo=True, tex=True) : le TRAMAGE de Bayer 4 × 4 (SET_STATE[4], rgb8_565 avec d) et les TEXTURES :
+  LOAD_TEX (0x15 : 3 mots, copie de la SDRAM vers la mémoire de texture de 4 096 mots) et TRI_TEX (0x16 : 19 mots, un TRI_2D avec u et v par sommet,
+  texel au plus proche répété, modulé par la couleur). Règles choisies : R32-R42 de la docstring de Moteur. Avec tex=False (défaut) les codes 0x15
+  et 0x16 restent inconnus et le bit 4 n'a aucun effet (comportement de l'étape 8). Générateurs : load_tex_mots, tri_tex_mots, triangles_tex_aleatoires,
+  liste_aleatoire(tex=…, avec_tex=…).
+
 Ligne de commande :
     python3 outils/gfx_model.py mire 720 sortie.ppm            (720 | 480 | petit)
     python3 outils/gfx_model.py compare a.ppm b.ppm            (aussi .hex : python3 … compare a.hex b.ppm 1280 720)
@@ -465,6 +471,12 @@ FLAG_OK, FLAG_DERRIERE, FLAG_HORS = 0, 1, 2          # drapeaux d'une entrée du
 CACHE_INVALIDE = (None, None, None, 0, FLAG_DERRIERE)   # entrée jamais écrite : comme « derrière » (R22)
 C_NOP, C_SET_TARGET, C_CLEAR, C_FILL_RECT, C_LINE, C_BLIT, C_SET_KEY, C_SWAP, C_WAIT_VBL, C_SET_STATE = range(10)
 C_TRI_2D = 0x10
+C_LOAD_TEX, C_TRI_TEX = 0x15, 0x16                    # étape 9b (§15.2) : seulement avec Moteur(tex=True)
+CODES_TEX = (C_LOAD_TEX, C_TRI_TEX)
+LONGUEURS_TEX = {**LONGUEURS, C_LOAD_TEX: 3, C_TRI_TEX: 19}   # LONGUEURS de l'étape 9 (0x15 et 0x16 cessent d'être inconnus)
+TEX_MOTS = 4096                                       # mémoire de texture : 4 096 texels RGB565 (4 BSRAM, §15.2)
+# matrice de Bayer 4 × 4 du tramage (§15.1) : BAYER[py & 3][px & 3]
+BAYER = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
 
 try:
     import numpy as _np
@@ -595,12 +607,64 @@ class Moteur:
           AVANT) exactement quand N · P0 < 0, c'est-à-dire quand sa normale pointe vers l'observateur. Pour un objet fermé, on écrit donc les triangles
           avec N dirigée VERS L'EXTÉRIEUR (c'est ce que fait CUBE_TRIS). Une matrice de déterminant < 0 (miroir) inverse le sens : ses faces avant
           sont éliminées avec SET_STATE[3] = 1.
+
+    ÉTAPE 9 (§15) : TRAMAGE DE BAYER (9a, SET_STATE[4]) et TEXTURES (9b, LOAD_TEX 0x15 : 3 mots ; TRI_TEX 0x16 : 19 mots), seulement si
+    Moteur(mem, tri_2d=True, geo=True, tex=True) (tex=True impose tri_2d=True). Avec tex=False (défaut) : 0x15 et 0x16 restent des codes
+    INCONNUS (en-tête seul sauté, cerr + 1), le bit 4 de SET_STATE est SANS EFFET, `acces` et `compteurs` sont ceux de l'étape 8 : tout
+    le comportement des étapes 5-8 est identique. Avec tex=True, le mot d'état garde ses 5 bits : [0] test Z, [1] écriture Z, [2] Gouraud,
+    [3] faces arrière, [4] tramage. Mots : LOAD_TEX : en-tête {0x15, p}, base_h, base_l ; TRI_TEX : en-tête {0x16, p} puis 3 × (x, y, z, c, u, v)
+    (x, y S12.4 signés ; z, u, v 16 bits non signés ; c RGB565 ; u, v en 1/256 de texel). Attributs : tex_mem (4 096 mots), tex_w, tex_h.
+    RÈGLES CHOISIES QUE LE RAPPORT N'ÉCRIT PAS pour l'étape 9 (R32-R42, les mêmes dans le RTL et le modèle) :
+      R32 Tramage (§15.1) : d = BAYER[py & 3][px & 3] avec (px, py) = coordonnées ABSOLUES du pixel dans la cible couleur (pas relatives à
+          la boîte du triangle) ; il s'applique à TOUT pixel dont la couleur passe par R8, V8, B8 : triangle Gouraud (SET_STATE[2] = 1, avec
+          TRI_2D ou TRI) et triangle texturé (TRI_TEX, plat ou Gouraud). Un triangle plat NON texturé garde c0 tel quel (le rapport le dit),
+          même avec le bit 4. R5 = min(31, (R8 + (d >> 1)) >> 3), V6 = min(63, (V8 + (d >> 2)) >> 2), B5 comme R5. Les commandes 2D
+          (CLEAR, FILL_RECT, LINE, BLIT) ne trament jamais (R4 : elles ignorent SET_STATE). Le bit 4 ne change ni le test Z, ni le Z écrit,
+          ni GFX_PIX. [Conséquence à connaître : avec le tramage, un texel « exact » (C = 0xFFFF) peut sortir une unité plus haut que T ;
+          sans tramage la modulation par 0xFFFF rend toujours le texel exact.]
+      R33 Mémoire de texture : 4 096 mots de 16 bits, tous à 0 à la construction ; W = H = 8 au départ. Un reset du bus (reset()) remet
+          W = H = 8 mais NE VIDE PAS la mémoire (le rapport : « un reset ne vide pas la mémoire » ; Moteur(tex_mem=…) permet de la garder
+          quand l'objet est refait, c'est ce que fait GfxCard). Une texture jamais chargée est donc indéfinie (0 ici) : un programme fait
+          toujours un LOAD_TEX avant de s'en servir.
+      R34 LOAD_TEX : wl = p[1:0], hl = p[3:2] (p[7:4] ignorés), W = 8 << wl, H = 8 << hl (8, 16, 32, 64 : 16 combinaisons, jusqu'à 64 × 64
+          = 4 096 texels). Adresse du texel (0, 0) = ((base_h & 0x3F) << 16) | base_l, SANS forcer le bit 0 (le rapport dit « adresse A16 »
+          et ne parle pas de base paire ici ; une adresse impaire est donc permise) ; texel (tu, tv) lu à (adresse + tv·W + tu) & 0x3FFFFF
+          (R9 : retour à 0 après 0x3FFFFF) et rangé à tex_mem[tv·W + tu]. Seuls les W × H premiers mots de tex_mem sont écrits ; les autres
+          gardent leur contenu (ils ne sont jamais lus tant que W, H ne changent pas, et un LOAD_TEX qui agrandit la texture les réécrit).
+          LOAD_TEX lit la SDRAM mais n'écrit rien : ni GFX_PIX, ni GFX_REJ, ni cerr. Il est exécuté dans l'ordre des commandes : un
+          TRI_TEX qui le suit voit la nouvelle texture et les nouveaux W, H ; un LOAD_TEX qui lit une zone que des commandes précédentes
+          ont écrite voit leur résultat (la SDRAM du modèle est à jour, comme le matériel : le moteur n'avance qu'à la fin de la commande).
+      R35 TRI_TEX = TRI_2D (R11-R20 : mêmes rejets D = 0 et face arrière, un seul GFX_REJ + 1 par triangle ; boîte vide = pas un rejet ;
+          mêmes règles haut-gauche, mêmes calculs exacts, wrap48, test Z strict, écriture de Z, GFX_PIX = couleur + Z écrit) avec deux
+          attributs de plus u, v, interpolés comme z (attribut(u0, u1, u2) : gradients, origine, wrap48) ; valeur du pixel = min(max(a >> 16,
+          0), 65 535). L'échange des sommets 1 et 2 emporte x, y, z, c, u ET v (R15). L'octet p de TRI_TEX est ignoré. Une cible vide
+          (W = 0 ou H = 0) ne dessine rien comme pour TRI_2D.
+      R36 Texel lu (au plus proche, répété, pas d'interpolation) : tu = (u_pixel >> 8) & (W − 1), tv = (v_pixel >> 8) & (H − 1) avec
+          les W, H du dernier LOAD_TEX (le masque rend toute valeur de u, v valable : répétition en damier de la texture) ; T = tex_mem[tv·W + tu].
+      R37 Modulation : T8 = rgb565_8(T) (recopie des bits de poids fort, §7.2) ; C8 = couleur du pixel sur 8 bits : en Gouraud
+          (SET_STATE[2] = 1) R8, V8, B8 interpolés et bornés à [0, 255] comme au §11.3, sinon rgb565_8(c0 après l'échange des sommets) ;
+          composante = (T8 × (C8 + 1)) >> 8 (C8 = 255 : le texel exact ; C8 = 0 : 0). Puis conversion en RGB565 avec ou sans tramage (R32).
+      R38 TRI_TEX ne passe pas par la géométrie : VERTEX/TRI ne savent pas texturer (le rapport ne le prévoit pas) ; un programme 3D texturé
+          envoie des TRI_TEX avec ses propres sommets projetés. Le cache de sommets, la matrice et la vue n'ont aucun effet sur TRI_TEX.
+      R39 `acces` gagne (tex=True) : 'tex' = texels copiés par les LOAD_TEX (W × H chacun), 'tri_tex' = triangles texturés dessinés (setup
+          fait : un sous-ensemble de 'tri' ; les rejetés et les boîtes vides comptent dans 'tri_court' comme pour TRI_2D). LOAD_TEX
+          n'ajoute ni 'rafales' ni 'mots' (son coût est donné à part dans outils/gfx_card.py) : seul gfx_card.py s'en sert.
+      R40 Un LOAD_TEX ou un TRI_TEX incomplet (fin de liste) attend les mots suivants (R10) ; avec tex=False, 0x15 et 0x16 sont des codes inconnus
+          comme les autres : seul l'en-tête est sauté (cerr + 1) et les mots suivants sont lus comme des commandes.
+      R41 Plan Z et plan couleur qui se recouvrent, test Z, SET_STATE de TRI_TEX : comme R17, R13. La texture (BSRAM) n'est jamais écrite
+          par un triangle : texture et cible ne se recouvrent pas (la copie LOAD_TEX est faite une fois pour toutes).
+      R42 Le résultat d'un TRI_TEX ne dépend pas de la voie de calcul : `rapide` (numpy) et `_tri_lent` (pixel par pixel) donnent les mêmes
+          mots (testé dans outils/test_gfx_tex_emu.py, avec et sans tramage).
     """
 
-    def __init__(self, mem, tri_2d=False, geo=False):
+    def __init__(self, mem, tri_2d=False, geo=False, tex=False, tex_mem=None):
         self.mem = mem
         self.geo = geo
-        self.tri_2d = tri_2d or geo
+        self.tex = tex
+        self.tri_2d = tri_2d or geo or tex
+        self.longueurs = LONGUEURS_TEX if tex else LONGUEURS
+        self.tex_mem = tex_mem if tex_mem is not None else [0] * TEX_MOTS          # R33 : mémoire de texture, vidée seulement à la construction
+        self._tex_tab = None            # tables R8, V8, B8 des 4 096 texels (numpy), refaites après un LOAD_TEX
         self.rapide = _np is not None
         self.reset()
 
@@ -627,6 +691,9 @@ class Moteur:
             self.near = 1
             self.cache = [CACHE_INVALIDE] * 256
             self.acces.update({'vtx': 0, 'vtx_court': 0})
+        if self.tex:                    # étape 9 : W = H = 8 au reset, la mémoire de texture est gardée (R33)
+            self.tex_w = self.tex_h = 8
+            self.acces.update({'tex': 0, 'tri_tex': 0})
         self.pendant = []
 
     # ---- accès à la mémoire (par suites de mots consécutifs, avec retour à 0 après 0x3FFFFF) ----
@@ -676,7 +743,7 @@ class Moteur:
         while i < len(buf):
             h = buf[i]
             code, p = h >> 8, h & 0xFF
-            n = LONGUEURS.get(code)
+            n = self.longueurs.get(code)
             if n is None:                       # code inconnu : l'en-tête seul est sauté
                 self.compteurs['cerr'] += 1
                 i += 1
@@ -736,6 +803,10 @@ class Moteur:
             self._vertex(p, _s16(a[0]), _s16(a[1]), _s16(a[2]), a[3] & 0xFFFF)
         elif code == C_TRI:
             self._tri_cache(p, (a[0] >> 8) & 0xFF, a[0] & 0xFF)
+        elif code == C_LOAD_TEX:        # seulement avec tex=True (voir execute)
+            self._load_tex(p, ((a[0] & 0x3F) << 16) | a[1])
+        elif code == C_TRI_TEX:
+            self._tri_tex(a)
         # C_NOP : rien
 
     def _fill_rect(self, x, y, w, h, c):
@@ -823,6 +894,28 @@ class Moteur:
         """Un TRI_2D (12 mots après l'en-tête) : §11.2 (rejets), §11.3 (setup, parcours), §11.4 (test Z), R11-R20."""
         self._tri_v([(_s16(a[4 * i]), _s16(a[4 * i + 1]), a[4 * i + 2] & 0xFFFF, a[4 * i + 3] & 0xFFFF) for i in range(3)])
 
+    # ---- les textures (étape 9b, §15.2) ----
+    def _load_tex(self, p, base):
+        """LOAD_TEX (R34) : W = 8 << p[1:0], H = 8 << p[3:2] ; copie W × H mots de la SDRAM (à partir de `base`, modulo 2^22) dans tex_mem."""
+        self.tex_w, self.tex_h = 8 << (p & 3), 8 << ((p >> 2) & 3)
+        n = self.tex_w * self.tex_h
+        self.tex_mem[0:n] = [int(v) & 0xFFFF for v in self._lire(base, n)]
+        self._tex_tab = None
+        self.acces['tex'] += n
+
+    def _tri_tex(self, a):
+        """Un TRI_TEX (18 mots après l'en-tête) : comme TRI_2D avec u, v en plus par sommet (R35)."""
+        self._tri_v([(_s16(a[6 * i]), _s16(a[6 * i + 1]), a[6 * i + 2] & 0xFFFF, a[6 * i + 3] & 0xFFFF,
+                      a[6 * i + 4] & 0xFFFF, a[6 * i + 5] & 0xFFFF) for i in range(3)], tex=True)
+
+    def _tex_tables(self):
+        """Tables numpy (R8, V8, B8 des 4 096 mots de la texture), refaites après chaque LOAD_TEX (voie rapide)."""
+        if self._tex_tab is None:
+            t = _np.asarray(self.tex_mem, dtype=_np.int64)
+            r5, v6, b5 = (t >> 11) & 31, (t >> 5) & 63, t & 31
+            self._tex_tab = ((r5 << 3) | (r5 >> 2), (v6 << 2) | (v6 >> 4), (b5 << 3) | (b5 >> 2))
+        return self._tex_tab
+
     # ---- la géométrie (étape 7, §11.1, §11.2) ----
     def _vertex(self, n, x, y, z, c):
         """VERTEX : transformation, projection, rangement dans le cache (R21-R25, R28)."""
@@ -840,11 +933,12 @@ class Moteur:
             return
         self._tri_v([(en[0], en[1], en[2], en[3]) for en in e])
 
-    def _tri_v(self, v):
-        """Un triangle de trois sommets (x, y S12.4 ; z 16 bits ; c RGB565) : rejets D = 0 et face arrière (§11.2), setup (§11.3), dessin."""
+    def _tri_v(self, v, tex=False):
+        """Un triangle de trois sommets (x, y S12.4 ; z 16 bits ; c RGB565 ; si tex : u, v 16 bits) : rejets D = 0 et face arrière (§11.2),
+        setup (§11.3), dessin."""
         base, W, H = self.cible
         gouraud = bool(self.etat & 4)
-        st = tri_preparer(v, bool(self.etat & 8), W, H, gouraud)      # §11.2 et §11.3
+        st = tri_preparer(v, bool(self.etat & 8), W, H, gouraud, tex)      # §11.2 et §11.3
         if isinstance(st, str):                                       # rejeté : 'D0' (D = 0) ou 'dos' (face arrière)
             self.compteurs['rej'] += 1
             self.acces['tri_court'] += 1
@@ -853,21 +947,29 @@ class Moteur:
             self.acces['tri_court'] += 1
             return
         self.acces['tri'] += 1
+        if tex:
+            self.acces['tri_tex'] += 1
         self.acces['boite'] += (st.px_max - st.px_min + 1) * (st.py_max - st.py_min + 1)
         n = W * H
         z0 = self.zbase
         chevauche = ((z0 - base) & A16_MASK) < n or ((base - z0) & A16_MASK) < n      # R17
         if self.rapide and not chevauche and _np is not None:
-            self._tri_rapide(st, base, z0, W, gouraud)
+            self._tri_rapide(st, base, z0, W, gouraud, tex)
         else:
-            self._tri_lent(st, base, z0, W, gouraud)
+            self._tri_lent(st, base, z0, W, gouraud, tex)
 
-    def _tri_lent(self, st, base, z0, W, gouraud):
+    def _tri_lent(self, st, base, z0, W, gouraud, tex=False):
         """VOIE DE RÉFÉRENCE, pixel par pixel, comme le matériel parcourt la boîte (ligne par ligne, de gauche à droite).
-        Pour chaque pixel : 3 fonctions d'arête (§11.3) → dedans ? → attributs (additions de wrap48) → test Z (§11.4) → écritures."""
+        Pour chaque pixel : 3 fonctions d'arête (§11.3) → dedans ? → attributs (additions de wrap48) → test Z (§11.4) → couleur (Gouraud,
+        texel modulé R37, tramage R32) → écritures."""
         mem = self.mem
         etat = self.etat
-        flat = None if gouraud else st.v[0][3]                        # R14 : ombrage plat = c0 (après l'échange)
+        tram = self.tex and bool(etat & 16)                           # R32 : le bit 4 n'a d'effet qu'avec tex=True
+        coul = gouraud or tex                                         # la couleur passe par R8, V8, B8 (sinon c0 telle quelle)
+        flat = None if gouraud else st.v[0][3]                        # R14 : ombrage plat = c0 (après l'échange) ; texturé : c0 sur 8 bits (flat8)
+        flat8 = rgb565_8(st.v[0][3]) if (tex and not gouraud) else None
+        if tex:
+            tw, th, tm = self.tex_w, self.tex_h, self.tex_mem
         ecrits = 0
         for py in range(st.py_min, st.py_max + 1):
             sy = 16 * py + 8
@@ -881,9 +983,16 @@ class Moteur:
                 if etat & 1:                                          # §11.4 : z_pixel > Z_tampon, strict
                     if not zp > int(mem[za]):
                         continue
-                if gouraud:
-                    r, g, b = (min(max(w48(c[0] + iy * c[2] + ix * c[1]) >> 16, 0), 255) for c in st.ac)
-                    col = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)         # {R8[7:3], V8[7:2], B8[7:3]}
+                if coul:
+                    if gouraud:
+                        r, g, b = (min(max(w48(c[0] + iy * c[2] + ix * c[1]) >> 16, 0), 255) for c in st.ac)
+                    else:
+                        r, g, b = flat8
+                    if tex:
+                        up, vp = (min(max(w48(c[0] + iy * c[2] + ix * c[1]) >> 16, 0), 65535) for c in (st.au, st.av))
+                        t8 = rgb565_8(int(tm[((vp >> 8) & (th - 1)) * tw + ((up >> 8) & (tw - 1))]))           # R36
+                        r, g, b = (t8[0] * (r + 1)) >> 8, (t8[1] * (g + 1)) >> 8, (t8[2] * (b + 1)) >> 8      # R37
+                    col = rgb8_565(r, g, b, BAYER[py & 3][px & 3] if tram else None)
                 else:
                     col = flat
                 mem[(base + py * W + px) & A16_MASK] = col
@@ -893,15 +1002,22 @@ class Moteur:
                     ecrits += 1
         self.compteurs['pix'] += ecrits
 
-    def _tri_rapide(self, st, base, z0, W, gouraud):
+    def _tri_rapide(self, st, base, z0, W, gouraud, tex=False):
         """Même résultat que _tri_lent, ligne par ligne avec numpy (int64 : les débordements au-delà de 2^63 sont des multiples de 2^48
         après les produits, donc sans effet sur les 48 bits de poids faible : wrap48 final exact)."""
         etat = self.etat
+        tram = self.tex and bool(etat & 16)
+        coul = gouraud or tex
         i64 = _np.int64
         xs = _np.arange(st.px_min, st.px_max + 1, dtype=i64)
         sxv = 16 * xs + 8
         ix = xs - st.px_min
         flat = None if gouraud else st.v[0][3]
+        flat8 = rgb565_8(st.v[0][3]) if (tex and not gouraud) else None
+        if tex:
+            ttr, ttg, ttb = self._tex_tables()
+            tw, th = self.tex_w, self.tex_h
+        bay = _np.asarray(BAYER, dtype=i64)
         M48, H47 = (1 << 48) - 1, 1 << 47
         ecrits = 0
 
@@ -930,9 +1046,21 @@ class Moteur:
                 ok = ok & (zp > zt)
                 if not ok.any():
                     continue
-            if gouraud:
-                r, g, b = (_np.clip(att(c, iy)[i0:i1] >> 16, 0, 255) for c in st.ac)
-                col = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
+            if coul:
+                if gouraud:
+                    r, g, b = (_np.clip(att(c, iy)[i0:i1] >> 16, 0, 255) for c in st.ac)
+                else:
+                    r, g, b = (_np.full(i1 - i0, c8, dtype=i64) for c8 in flat8)
+                if tex:
+                    up, vp = (_np.clip(att(c, iy)[i0:i1] >> 16, 0, 65535) for c in (st.au, st.av))
+                    ti = ((vp >> 8) & (th - 1)) * tw + ((up >> 8) & (tw - 1))                  # R36
+                    r, g, b = (ttr[ti] * (r + 1)) >> 8, (ttg[ti] * (g + 1)) >> 8, (ttb[ti] * (b + 1)) >> 8      # R37
+                if tram:
+                    d = bay[py & 3][(xs[i0:i1] & 3)]
+                    r5, v6, b5 = _np.minimum(31, (r + (d >> 1)) >> 3), _np.minimum(63, (g + (d >> 2)) >> 2), _np.minimum(31, (b + (d >> 1)) >> 3)
+                else:
+                    r5, v6, b5 = r >> 3, g >> 2, b >> 3
+                col = (r5 << 11) | (v6 << 5) | b5
             else:
                 col = _np.full(i1 - i0, flat, dtype=i64)
             for r0, r1 in _suites(ok):                                # des suites de pixels écrits (toute la travée sans test Z)
@@ -965,6 +1093,14 @@ def rgb565_8(c):
     """RGB565 → (R8, V8, B8) par recopie des bits de poids fort (§7.2) : {R5, R5[4:2]}, {V6, V6[5:4]}, {B5, B5[4:2]}."""
     r5, v6, b5 = (c >> 11) & 31, (c >> 5) & 63, c & 31
     return (r5 << 3) | (r5 >> 2), (v6 << 2) | (v6 >> 4), (b5 << 3) | (b5 >> 2)
+
+
+def rgb8_565(r, g, b, d=None):
+    """R8, V8, B8 → RGB565 : sans tramage {R8[7:3], V8[7:2], B8[7:3]} (§11.3) ; avec tramage (d = BAYER[py & 3][px & 3], §15.1) :
+    R5 = min(31, (R8 + (d >> 1)) >> 3), V6 = min(63, (V8 + (d >> 2)) >> 2), B5 = min(31, (B8 + (d >> 1)) >> 3)."""
+    if d is None:
+        return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
+    return (min(31, (r + (d >> 1)) >> 3) << 11) | (min(63, (g + (d >> 2)) >> 2) << 5) | min(31, (b + (d >> 1)) >> 3)
 
 
 # ---- le calcul de la géométrie : §11.1 (transformation, projection), en entiers exacts ----
@@ -1043,10 +1179,12 @@ class TriSetup:
         return True
 
 
-def tri_preparer(v, cull, W, H, gouraud):
+def tri_preparer(v, cull, W, H, gouraud, tex=False):
     """§11.2 + §11.3. v = [(x, y, z, c)] × 3 (x, y entiers S12.4 signés ; z 16 bits ; c RGB565). cull = faces arrière éliminées.
-    W, H : cible couleur. Rend 'D0' (D = 0 : rejet), 'dos' (D < 0 avec élimination : rejet) ou un TriSetup."""
-    (x0, y0, _, _), (x1, y1, _, _), (x2, y2, _, _) = v
+    W, H : cible couleur. Rend 'D0' (D = 0 : rejet), 'dos' (D < 0 avec élimination : rejet) ou un TriSetup.
+    tex = True (§15.2) : chaque sommet a deux valeurs de plus (x, y, z, c, u, v), u, v 16 bits non signés ; elles suivent l'échange des
+    sommets 1 et 2 et le setup calcule leurs attributs st.au, st.av comme celui de z."""
+    (x0, y0), (x1, y1), (x2, y2) = v[0][:2], v[1][:2], v[2][:2]
     D = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)                 # §11.3
     if D == 0:
         return 'D0'                                                   # §11.2
@@ -1080,6 +1218,10 @@ def tri_preparer(v, cull, W, H, gouraud):
             o = w48(u0 * 65536 + ((gx * (16 * st.px_min + 8 - xs[0]) + gy * (16 * st.py_min + 8 - ys[0])) >> 4))
             return (o, gx, gy)
         st.az = attribut(v[0][2], v[1][2], v[2][2])
+        st.au = st.av = None
+        if tex:                                                       # §15.2 : u, v interpolés exactement comme z
+            st.au = attribut(v[0][4], v[1][4], v[2][4])
+            st.av = attribut(v[0][5], v[1][5], v[2][5])
         st.ac = None
         if gouraud:
             c = [rgb565_8(p[3]) for p in v]
@@ -1105,7 +1247,7 @@ def _set_target(sel, surf):
 
 
 def liste_aleatoire(rng, n, surfaces, avec_swap=True, avec_vbl=True, avec_3d=True, avec_inconnus=True, extremes=0.04,
-                    codes_3d=CODES_3D):
+                    codes_3d=CODES_3D, tex=False, avec_tex=False):
     """Liste aléatoire de commandes 2D (mots de 16 bits) pour comparer le RTL au modèle : n commandes COMPLÈTES (+ des SET_TARGET
     d'accompagnement), toutes les commandes 2D, des coordonnées en partie hors cible (jusqu'à ±32 768), des w et h négatifs ou nuls,
     des BLIT recouvrants (même surface en source et en cible), de la transparence, des codes inconnus et des codes 3D sautés.
@@ -1116,7 +1258,11 @@ def liste_aleatoire(rng, n, surfaces, avec_swap=True, avec_vbl=True, avec_3d=Tru
     petite palette (et KEY aussi) pour que la transparence se produise. avec_swap / avec_vbl / avec_3d / avec_inconnus : mettre à
     False pour retirer ces commandes (SWAP p[0] = 1 et WAIT_VBL font attendre le blanking vertical). extremes : probabilité d'une
     coordonnée ou d'une taille aux bornes 16 bits (±32 768) : 0 pour des bancs RTL où un LINE de 65 000 pas coûterait trop cher
-    (les LINE n'ont des extrêmes que 4 fois moins souvent)."""
+    (les LINE n'ont des extrêmes que 4 fois moins souvent).
+    Étape 9 : tex = True : 0x15 et 0x16 ne sont plus tirés comme codes INCONNUS (ils sont connus) ; avec_tex = True (implique tex) : des
+    LOAD_TEX (adresse = une surface de la liste, W et H quelconques) et des TRI_TEX (sommets près de la cible) sont tirés en plus, et les
+    SET_STATE ont 5 bits (tramage). Avec tex = avec_tex = False (défaut) la suite de nombres tirés est celle de l'étape 8."""
+    tex = tex or avec_tex
     words = []
     cible = source = None
 
@@ -1205,18 +1351,42 @@ def liste_aleatoire(rng, n, surfaces, avec_swap=True, avec_vbl=True, avec_3d=Tru
             if avec_vbl:
                 words.append(_hdr(C_WAIT_VBL))
         elif r < 0.88:
-            words.extend([_hdr(C_SET_STATE), rng.randrange(16)])
+            words.extend([_hdr(C_SET_STATE), rng.randrange(32 if avec_tex else 16)])
         elif r < 0.91:
             words.append(_hdr(C_NOP, rng.randrange(256)))
         elif r < 0.95:
             if avec_inconnus:
-                code = rng.choice([c for c in range(0x0A, 0x10)] + [c for c in range(0x15, 0x100)])
+                code = rng.choice([c for c in range(0x0A, 0x10)] + [c for c in range(0x17 if tex else 0x15, 0x100)])
                 words.append(_hdr(code, rng.randrange(256)))
         else:
-            if avec_3d:
+            if avec_tex and rng.random() < 0.5:                # étape 9b : LOAD_TEX ou TRI_TEX
+                if rng.random() < 0.4:
+                    b = rng.choice(surfaces)[0] + rng.choice((0, 0, 1, rng.randrange(0, 5000)))
+                    words.extend([_hdr(C_LOAD_TEX, rng.randrange(256)), (b >> 16) & 0x3F, b & 0xFFFF])
+                else:
+                    sx_, sy_ = max(W, 1) * 16, max(H, 1) * 16
+                    pts = [(rng.randrange(-sx_ // 8, sx_ + sx_ // 8), rng.randrange(-sy_ // 8, sy_ + sy_ // 8), rng.randrange(65536),
+                            couleur(), rng.randrange(65536), rng.randrange(65536)) for _ in range(3)]
+                    words.extend(tri_tex_mots(*pts, p=rng.randrange(256)))
+            elif avec_3d:
                 code = rng.choice(codes_3d)   # codes_3d : ceux que l'appelant veut voir (le banc 2D de l'étape 6 retire 0x10)
                 words.extend([_hdr(code, rng.randrange(256))] + [rng.randrange(65536) for _ in range(LONGUEURS[code] - 1)])
     return words
+
+
+def load_tex_mots(w, h, base, p_haut=0):
+    """Les 3 mots d'un LOAD_TEX (§15.2) : w, h parmi 8, 16, 32, 64 ; base = adresse A16 du texel (0, 0) ; p_haut = bits p[7:4] (ignorés)."""
+    wl, hl = {8: 0, 16: 1, 32: 2, 64: 3}[w], {8: 0, 16: 1, 32: 2, 64: 3}[h]
+    return [_hdr(C_LOAD_TEX, ((p_haut & 15) << 4) | (hl << 2) | wl), (base >> 16) & 0x3F, base & 0xFFFF]
+
+
+def tri_tex_mots(v0, v1, v2, p=0):
+    """Les 19 mots d'un TRI_TEX (§15.2) : en-tête 0x16pp, puis x, y, z, couleur, u, v de chaque sommet ; chaque sommet = (x, y, z, c, u, v) :
+    x, y entiers S12.4 ; z 0-65 535 ; c RGB565 ; u, v 0-65 535 (1/256 de texel)."""
+    w = [_hdr(C_TRI_TEX, p)]
+    for (x, y, z, c, u, v) in (v0, v1, v2):
+        w += [x & 0xFFFF, y & 0xFFFF, z & 0xFFFF, c & 0xFFFF, u & 0xFFFF, v & 0xFFFF]
+    return w
 
 
 def tri_2d_mots(v0, v1, v2):
@@ -1334,6 +1504,39 @@ def liste_triangles(rng, n, w, h, base=0, zbase=0x080200, z_init=0, **kw):
     (zbase, w × h) ne doit pas recouvrir la cible couleur (R17). Défaut du placement recommandé du §7.2 (640 × 360) : zbase = 0x080200."""
     return (_set_target(0, (base, w, h)) + _set_target(1, (zbase, w, h)) + [_hdr(C_SET_STATE), 0x0003]
             + [_hdr(C_CLEAR, 3), 0, z_init & 0xFFFF] + triangles_aleatoires(rng, n, w, h, **kw))
+
+
+def triangles_tex_aleatoires(rng, n, w, h, tw=32, th=32, avec_tramage=True, **kw):
+    """Liste aléatoire de TRI_TEX (et de SET_STATE à 5 bits) pour comparer le RTL au modèle (étape 9b) : les MÊMES triangles que
+    triangles_aleatoires (normal, minuscule, allongé, hors écran, voisins, extrême, rejets, dos : mêmes réglages **kw), chaque sommet
+    recevant en plus (u, v) : 40 % du temps une texture « dans la texture » (u, v dans [0, tw·256) × [0, th·256), pentes douces),
+    30 % du temps des valeurs au hasard sur 16 bits, 30 % aux extrêmes (0, 65 535, quelques unités des bornes). Les SET_STATE
+    gagnent un bit 4 au hasard (si avec_tramage). tw, th : taille de la texture chargée par le programme (ne sert qu'aux u, v tirés)."""
+    mots = triangles_aleatoires(rng, n, w, h, **kw)
+    out, i = [], 0
+    while i < len(mots):
+        code = mots[i] >> 8
+        if code == C_SET_STATE:
+            e = mots[i + 1]
+            out += [mots[i], (e | 16) if avec_tramage and rng.random() < 0.5 else (e & 15)]
+            i += 2
+        else:                                                   # TRI_2D : 13 mots
+            assert code == C_TRI_2D
+            ext = (0, 65535, 1, 65534, 255, 256, 32767, 32768)
+            r = rng.random()
+            sommets = []
+            for k in range(3):
+                x, y, z, c = mots[i + 1 + 4 * k:i + 5 + 4 * k]
+                if r < 0.4:
+                    u, v = rng.randrange(tw * 256), rng.randrange(th * 256)
+                elif r < 0.7:
+                    u, v = rng.randrange(65536), rng.randrange(65536)
+                else:
+                    u, v = rng.choice(ext), rng.choice(ext)
+                sommets.append((x, y, z, c, u, v))
+            out += tri_tex_mots(*sommets, p=rng.randrange(256))
+            i += 13
+    return out
 
 
 # ---- les commandes de l'étape 7 (mots) et le cube de la démo ----

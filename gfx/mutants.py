@@ -20,6 +20,9 @@
 #   H01-H31 : étape 8, les modes graphiques hérités et le miroir → bancs de tb_gher.v (tb_gherabs, tb_gherstat, tb_gher720b, tb_gher720a,
 #             tb_gher480a, tb_gher480b : CPU réel + carte + deux puces SDRAM ; gen_her.py d'abord). Fautes dans gfx/video_gfx.v (images
 #             1 bit, couleur par case, 4 bits, palette, FB_SHOW), gfx/gfx_ref.v (miroir côté carte, GFX_STAT[7]) et im1_ref.v (miroir côté CPU)
+#   X01-Xnn : étape 9, tramage de Bayer et textures → bancs de tb_gtex.v (tb_gtex_bayer, tb_gtex_ale, tb_gtex, tb_gtex720) ; fautes dans
+#             gfx/tri_gfx.v (tramage, mémoire et lecture de texture, modulation), gfx/moteur_gfx.v (décodage de 0x15 / 0x16, longueurs)
+#             et gfx/gfx_ref.v (mot d'état). gfx/verif/gen_tex.py est lancé tout seul avant les bancs.
 #
 #   python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v                             tous les mutants, chacun avec ses bancs
 #   python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v M05 V12                     ceux-là seulement
@@ -63,6 +66,8 @@ for _b in ("tb_gtri", "tb_gtri_rej", "tb_gtri_maille", "tb_gtri_z", "tb_gtri720"
     TB_FILE[_b] = ("tb_gtri.v", "tb_gvid.v")
 for _b in ("tb_ggeo", "tb_ggeo54", "tb_ggeo_ale", "tb_ggeo_rst"):                  # étape 7 : géométrie
     TB_FILE[_b] = "tb_ggeo.v"
+for _b in ("tb_gtex_bayer", "tb_gtex", "tb_gtex_ale", "tb_gtex720"):               # étape 9 : tramage de Bayer et textures
+    TB_FILE[_b] = ("tb_gtex.v", "tb_gvid.v")
 HER_TAG = {"tb_gher480a": "a480", "tb_gher480b": "b480", "tb_gher720a": "a720", "tb_gher720b": "b720",
            "tb_gherstat": "s", "tb_gherabs": "x"}                      # étape 8 : programme du CPU de chaque banc (build/gher/prog_<tag>.hex)
 for _b in HER_TAG:
@@ -267,7 +272,7 @@ MUTANTS = [
     ("D09", "code 0x14 (TRI) compte comme commande inconnue (etape 7 : bancs tb_ggeo)", "carte", "im1gfx_moteur", r"known\s*=",
      r"c\s*<=\s*8'h14\s*\)", "c <= 8'h13)", False),
     ("D10", "code 0x10 (TRI_2D) : 11 mots lus au lieu de 12 apres l'en-tete", "carte", "im1gfx_moteur", None,
-     r"8'h10:\s*plen\s*=\s*4'd12", "8'h10: plen = 4'd11", False),
+     r"(8'h10:\s*plen\s*=\s*)(\d+)'d12", r"\g<1>\g<2>'d11", False),
     # ---- commandes 2D ----
     ("D11", "CLEAR p = 2 : le plan Z recoit la couleur (champs couleur et z echanges)", "carte", "im1gfx_moteur", None,
      r"bx_c\s*<=\s*cl_z\s*\?\s*pr1\s*:\s*pr0", "bx_c <= cl_z ? pr0 : pr1", False),
@@ -312,7 +317,7 @@ MUTANTS = [
     ("T02", "TRI_2D : l'elimination des faces arriere (SET_STATE[3]) est ignoree", "carte", "im1gfx_tri", r"M_REJ\s*:",
      r"if\s*\(cull\)\s*begin\s*rej", "if (1'b0) begin rej", False),
     ("T03", "GFX_REJ : un rejet compte pour 2", "carte", "im1gfx_core", None,
-     r"rej_cnt\s*<=\s*rej_cnt\s*\+\s*16'd1", "rej_cnt <= rej_cnt + 16'd2", False),
+     r"rej_cnt\s*<=\s*rej_cnt\s*\+\s*\{15'd0,\s*tri_rej\}", "rej_cnt <= rej_cnt + {14'd0, tri_rej, 1'b0}", False),
     ("T04", "GFX_REJ : la lecture ne remet pas le compteur a 0", "carte", "im1gfx_core", None,
      r"if\s*\(rd_rej\)\s*rej_cnt\s*<=\s*\{15'd0,\s*tri_rej\}", "if (1'b0) rej_cnt <= {15'd0, tri_rej}", False),
     ("T05", "TRI_2D : l'echange des sommets 1 et 2 oublie la couleur (ombrage de Gouraud)", "carte", "im1gfx_tri", None,
@@ -341,7 +346,7 @@ MUTANTS = [
      r"qE\[31:16\]\s*>\s*qZ\[15:0\]", "$signed(qE[31:16]) > $signed(qZ[15:0])", False),
     # ---- Gouraud, gradients (diviseur), saturation ----
     ("T15", "TRI_2D : la couleur de Gouraud n'est pas utilisee (couleur du sommet 0 partout)", "carte", "im1gfx_tri", None,
-     r"gour\s*\?\s*\{r8", "1'b0 ? {r8", False),
+     r"usec\s*\?\s*\{r5", "1'b0 ? {r5", False),
     ("T16", "TRI_2D : diviseur, quotient negatif : bits non complementes (tronque vers 0 au lieu de floor)", "carte", "im1gfx_div", None,
      r"ge\s*\^\s*ng\}", "ge}", False),
     ("T17", "TRI_2D : diviseur, numerateur negatif : le -1 (20 uns) est remplace par 0 (ceil au lieu de floor)", "carte", "im1gfx_div", None,
@@ -409,7 +414,7 @@ MUTANTS = [
     ("G32", "aiguillage : l'envoi d'un mot a la geometrie ne attend pas in_ready", "carte", "im1gfx_moteur", r"sh\[S_G1\]\s*\)\s*if",
      r"\(g_in_ready\)", "(1'b1)", False),
     ("G33", "aiguillage : TRI_2D de la geometrie : mot d'indice decale (tw_i = oc au lieu de oc - 1)", "carte", "im1gfx_moteur", None,
-     r"tw_i\s*<=\s*oc\s*-\s*4'd1;\s*tw_d\s*<=\s*g_out_data", "tw_i <= oc; tw_d <= g_out_data", False),
+     r"tw_i\s*<=\s*\{1'b0,\s*oc\s*-\s*4'd1\};\s*tw_d\s*<=\s*g_out_data", "tw_i <= {1'b0, oc}; tw_d <= g_out_data", False),
     ("G34", "GFX_REJ : les rejets du cache de la geometrie ne sont pas comptes", "carte", "im1gfx_core", None,
      r"\+\s*\{15'd0,\s*geo_rej\}", "", True),
     ("G35", "GFX_REJ : un rejet du cache compte pour 2", "carte", "im1gfx_core", None,
@@ -490,6 +495,70 @@ MUTANTS = [
      r"sel_attr\s*\?\s*4'd4", "sel_attr ? 4'd8", False),
     ("H30", "CPU : la lecture d'un attribut est envoyee a la carte (paquet de lecture en trop)", "cpu", "im1r_core", None,
      r"wire\s+gfx_rd\s*=\s*io_gfx\s*\|\s*sel_gwin\s*;", "wire gfx_rd = io_gfx | sel_gwin | sel_attr;", False),
+    # ================ ÉTAPE 9 : tramage de Bayer et textures (bancs de tb_gtex.v ; mutants « X ») ================
+    # ---- tramage (§15.1) : gfx/tri_gfx.v, étage P3 du pipeline de couleur ----
+    ("X01", "tramage : matrice de Bayer, case (1, 0) = 11 au lieu de 12", "carte", "im1gfx_tri", None,
+     r"(4'h4:\s*bayer\s*=\s*)4'd12", r"\g<1>4'd11", False),
+    ("X02", "tramage : matrice de Bayer, case (0, 1) = 7 au lieu de 8", "carte", "im1gfx_tri", None,
+     r"(4'h1:\s*bayer\s*=\s*)4'd8", r"\g<1>4'd7", False),
+    ("X03", "tramage : rouge et bleu ajoutent d >> 2 au lieu de d >> 1 (decalage du rouge)", "carte", "im1gfx_tri", None,
+     r"(rd9\s*=\s*\{1'b0,\s*p3_mr\[15:8\]\}\s*\+\s*\{)6'd0,\s*p3_d\[3:1\]", r"\g<1>7'd0, p3_d[3:2]", False),
+    ("X04", "tramage : le vert ajoute d >> 1 au lieu de d >> 2 (decalage du vert)", "carte", "im1gfx_tri", None,
+     r"(gd9\s*=\s*\{1'b0,\s*p3_mg\[15:8\]\}\s*\+\s*\{)7'd0,\s*p3_d\[3:2\]", r"\g<1>6'd0, p3_d[3:1]", False),
+    ("X05", "tramage : pas de saturation du rouge (31 + 1 repasse a 0)", "carte", "im1gfx_tri", None,
+     r"rd9\[8\]\s*\?\s*5'd31\s*:\s*rd9\[7:3\]", "rd9[7:3]", False),
+    ("X06", "tramage : pas de saturation du vert (63 + 1 repasse a 0)", "carte", "im1gfx_tri", None,
+     r"gd9\[8\]\s*\?\s*6'd63\s*:\s*gd9\[7:2\]", "gd9[7:2]", False),
+    ("X07", "tramage : pas de saturation du bleu (31 + 1 repasse a 0)", "carte", "im1gfx_tri", None,
+     r"bd9\[8\]\s*\?\s*5'd31\s*:\s*bd9\[7:3\]", "bd9[7:3]", False),
+    ("X08", "tramage : indices de la matrice transposes (BAYER[px & 3][py & 3])", "carte", "im1gfx_tri", None,
+     r"bayer\(py\[1:0\],\s*px\[1:0\]\)", "bayer(px[1:0], py[1:0])", False),
+    ("X09", "tramage : le bit 4 n'agit qu'avec Gouraud (un triangle texture plat n'est pas trame)", "carte", "im1gfx_tri", None,
+     r"dith\s*<=\s*st\[4\]", "dith <= st[4] & st[2]", False),
+    ("X10", "tramage : un triangle plat non texture est aussi trame (c0 change avec le bit 4)", "carte", "im1gfx_tri", None,
+     r"usec\s*<=\s*st\[2\]\s*\|\s*tx", "usec <= st[2] | tx | st[4]", False),
+    ("X11", "tramage : SET_STATE[4] n'arrive pas au triangle (mot d'etat sur 4 bits)", "carte", "im1gfx_core", None,
+     r"\.st\(mot_state\[4:0\]\)", ".st({1'b0, mot_state[3:0]})", False),
+    # ---- LOAD_TEX (§15.2) : gfx/moteur_gfx.v (commande), im1gfx_texmem (mémoire) ----
+    ("X12", "LOAD_TEX : largeur et hauteur echangees (wl = p[3:2], hl = p[1:0])", "carte", "im1gfx_moteur", None,
+     r"tx_wl\s*<=\s*hdr\[1:0\];\s*tx_hl\s*<=\s*hdr\[3:2\]", "tx_wl <= hdr[3:2]; tx_hl <= hdr[1:0]", False),
+    ("X13", "LOAD_TEX : seule la moitie des texels est lue", "carte", "im1gfx_moteur", r"if\s*\(sh\[S_LT0\]\)",
+     r"22'd32\s*<<", "22'd16 <<", False),
+    ("X14", "LOAD_TEX : adresse A16 sur 21 bits (base_h[5] perdu : le tour de 2^22 est faux)", "carte", "im1gfx_moteur", r"if\s*\(sh\[S_LT0\]\)",
+     r"\{pr0\[5:0\],\s*pr1\[15:1\]\}", "{1'b0, pr0[4:0], pr1[15:1]}", False),
+    ("X15", "LOAD_TEX : base impaire non reconnue (parite du texel (0, 0) ignoree)", "carte", "im1gfx_moteur", None,
+     r"lt_pd\s*<=\s*pr1\[0\]", "lt_pd <= 1'b0", False),
+    ("X16", "texture : le mot n° 2048 d'une base impaire ecrase le texel (0, 0)", "carte", "im1gfx_texmem", None,
+     r"we_e\s*=\s*lt_v\s*&\s*~j\[11\]", "we_e = lt_v", False),
+    # (X17 retire : « le mot n° 0 d'une base impaire ecrase le texel 4 095 » est EQUIVALENT : le mot n° 2048 de la meme texture 64 x 64 reecrit le texel 4 095,
+    #  et pour toute texture plus petite le texel 4 095 n'est jamais lu.)
+    # ---- TRI_TEX (§15.2) : gfx/tri_gfx.v et décodage dans gfx/moteur_gfx.v ----
+    ("X18", "TRI_TEX : tu masque par H - 1 au lieu de W - 1", "carte", "im1gfx_tri", None,
+     r"tuu\s*=\s*upix\[13:8\]\s*&\s*tumask", "tuu = upix[13:8] & tvmask", False),
+    ("X19", "TRI_TEX : masque de u pour W = 64 faux (31 au lieu de 63)", "carte", "im1gfx_tri", None,
+     r"default:\s*tumask\s*=\s*6'b111111", "default: tumask = 6'b011111", False),
+    ("X20", "TRI_TEX : indice du texel pour W = 16 avec un pas de 8 (tv * 8 + tu)", "carte", "im1gfx_tri", None,
+     r"(2'd1:\s*tidx\s*=\s*)\{2'd0,\s*tvv,\s*4'd0\}", r"\g<1>{3'd0, tvv, 3'd0}", False),
+    ("X21", "TRI_TEX : modulation par C8 au lieu de C8 + 1 (le blanc 0xFFFF n'est plus le texel exact)", "carte", "im1gfx_tri", None,
+     r"(p2_c[rgb]\s*<=\s*\{1'b0,\s*p1_c[rgb]\}\s*\+\s*)9'd1", r"\g<1>9'd0", True),
+    ("X22", "TRI_TEX : T8 sans recopie des bits de poids fort ({R5, 000})", "carte", "im1gfx_tri", None,
+     r"\{tq\[15:11\],\s*tq\[15:13\]\}", "{tq[15:11], 3'b000}", False),
+    ("X23", "TRI_TEX : u et v du sommet 0 echanges a l'arrivee des mots", "carte", "im1gfx_moteur", None,
+     r"(5'd4:\s*txmap\s*=\s*)5'd12;(\s*5'd5:\s*txmap\s*=\s*)5'd13;", r"\g<1>5'd13;\g<2>5'd12;", False),
+    ("X24", "TRI_TEX : l'echange des sommets 1 et 2 oublie u et v", "carte", "im1gfx_tri", None,
+     r"vu1\s*<=\s*vu2;\s*vv1\s*<=\s*vv2;\s*vu2\s*<=\s*vu1;\s*vv2\s*<=\s*vv1;", "", False),
+    ("X25", "TRI_TEX plat : u et v ne sont pas interpoles (sans Gouraud)", "carte", "im1gfx_tri", None,
+     r"3'd0:\s*ou_nx\s*=\s*gour\s*\?\s*3'd1\s*:\s*tex\s*\?\s*3'd4\s*:\s*3'd6", "3'd0: ou_nx = gour ? 3'd1 : 3'd6", False),
+    ("X26", "TRI_TEX : commande de 18 mots au lieu de 19 (une valeur de u2 / v2 manque)", "carte", "im1gfx_moteur", None,
+     r"8'h16:\s*plen\s*=\s*5'd18", "8'h16: plen = 5'd17", False),
+    # ---- décodage 0x15 / 0x16 ----
+    ("X27", "decodage : 0x16 (TRI_TEX) est une commande inconnue", "carte", "im1gfx_moteur", r"function\s+known",
+     r"c\s*<=\s*8'h16", "c <= 8'h15", False),
+    ("X28", "decodage : LOAD_TEX (0x15) est lu puis ignore", "carte", "im1gfx_moteur", None,
+     r"8'h15:\s*dispatch\s*=\s*S_LT0", "8'h15: dispatch = S_IDLE", False),
+    # ---- charge : la SDRAM partagee avec le balayage et la fenetre du CPU ----
+    ("X29", "SDRAM : le moteur (LOAD_TEX, TRI_TEX) passe avant la fenetre du CPU (latence de la fenetre non bornee)", "carte", "im1gfx_sdram", None,
+     r"c_req\[1\]\s*\?\s*2'd1\s*:\s*c_req\[2\]\s*\?\s*2'd2", "c_req[2] ? 2'd2 : c_req[1] ? 2'd1", False),
 ]
 
 # famille d'un mutant → bancs lancés par défaut (option -b : ces bancs-là pour tous les mutants choisis)
@@ -511,10 +580,14 @@ HER_LISTE = {"H01": ["tb_gher720a", "tb_gher480a"], "H02": ["tb_gher720b", "tb_g
 BENCHES_IMAGE = ["tb_gdbuf", "tb_gimg", "tb_gimg480", "tb_gimg720"]    # étape 4 : I01-I15 (du plus court au plus long : voir -k)
 BENCHES_MOTEUR = ["tb_g2dfifo", "tb_g2dswap", "tb_g2d", "tb_g2d720", "tb_g2d54"]   # étape 5 : D01-D25 (du plus court au plus long)
 BENCHES_TRI = ["tb_gtri_rej", "tb_gtri_z", "tb_gtri_maille", "tb_gtri", "tb_gtri720"]   # étape 6 : T01-Tnn (tb_gtri54 : -b)
+BENCHES_TEX = ["tb_gtex_bayer", "tb_gtex_ale", "tb_gtex", "tb_gtex720"]   # étape 9 : X01-Xnn (du plus court au plus long ; XLISTE : ordre propre à certains mutants)
+XLISTE = {}                                                            # X01-Xnn : bancs essayés (dans cet ordre) quand ce n'est pas BENCHES_TEX
 BENCHES_GEO = ["tb_ggeo54", "tb_ggeo_ale", "tb_ggeo", "tb_ggeo_rst"]   # étape 7 : G01-Gnn (avec -k, l'ordre répartit les mutants tués en premier : tb_ggeo54 = un choix des autres à 54 MHz)
 
 
 def famille(name):
+    if name.startswith("X"):
+        return XLISTE.get(name, BENCHES_TEX)
     if name.startswith("G"):
         return BENCHES_GEO
     if name.startswith("H"):
@@ -647,7 +720,7 @@ def main():
             stop_kill = True; i += 1; continue
         if a == "-b":
             only_b = args[i + 1].split(","); i += 2; continue
-        if re.fullmatch(r"[MVSIDTGH]\d+", a):
+        if re.fullmatch(r"[MVSIDTGHX]\d+", a):
             wanted.add(a)
         else:
             files.append(a)
@@ -658,7 +731,7 @@ def main():
     if only_b:
         benches = list(only_b)
     else:
-        benches = [b for b in BENCHES + BENCHES_VIDEO + BENCHES_SDRAM + BENCHES_MODELE + BENCHES_IMAGE + BENCHES_MOTEUR + BENCHES_TRI + BENCHES_GEO + BENCHES_HERITE if any(b in mb(m[0]) for m in sel)]
+        benches = [b for b in BENCHES + BENCHES_VIDEO + BENCHES_SDRAM + BENCHES_MODELE + BENCHES_IMAGE + BENCHES_MOTEUR + BENCHES_TRI + BENCHES_GEO + BENCHES_TEX + BENCHES_HERITE if any(b in mb(m[0]) for m in sel)]
     role, others = {}, []
     for f in files:
         p = f if os.path.isabs(f) else os.path.join(ROOT, f)
@@ -713,6 +786,11 @@ def main():
                            capture_output=True, text=True, cwd=ROOT)
         if r.returncode != 0:
             print("ECHEC gfx/mutants.py : gfx/verif/gen_geo.py : " + (r.stdout + r.stderr)[-300:])
+            sys.exit(2)
+    if any(b.startswith("tb_gtex") for b in benches):                  # listes de commandes, textures et mémoire attendue de l'étape 9
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "gfx", "verif", "gen_tex.py")], capture_output=True, text=True, cwd=ROOT)
+        if r.returncode != 0:
+            print("ECHEC gfx/mutants.py : gfx/verif/gen_tex.py : " + (r.stdout + r.stderr)[-300:])
             sys.exit(2)
     if any(b in HER_TAG for b in benches):                             # programmes du CPU et images attendues des bancs de l'étape 8
         r = subprocess.run([sys.executable, os.path.join(ROOT, "gfx", "verif", "gen_her.py")], capture_output=True, text=True, cwd=ROOT)

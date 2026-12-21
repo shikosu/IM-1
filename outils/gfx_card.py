@@ -75,6 +75,15 @@ gfx_model.Moteur(geo=True), règles du §11.1-§11.2 et R21-R31 de la docstring 
     GFX_STAT vient après toutes les écritures postées (le pont les vide d'abord). Le balayage de la carte n'est pas calé sur celui du CPU
     (autre quartz) : le DÉCALAGE est le paramètre `vf_phase` (cycles du CPU, de 0 à 419 999 ; la carte est en avance de vf_phase) ; en 720p
     le blanking de la carte (ligne 720 sur 750) vient de toute façon 19 200 cycles après celui du CPU (ligne 480 sur 525).
+Étape 9 (GfxCard(etape=9) ; rapport 16 §15) : gfx_model.Moteur(tex=True) : tramage de Bayer (SET_STATE[4], 9a) et textures (LOAD_TEX 0x15,
+TRI_TEX 0x16, 9b), règles R32-R42 de la docstring de Moteur. La mémoire de texture (4 096 mots) survit au reset du bus (elle n'est pas
+vidée, §15.2), W et H reviennent à 8. Avant l'étape 9, 0x15 et 0x16 restent des codes inconnus (en-tête seul sauté, GFX_CERR + 1) et le
+bit 4 de SET_STATE est sans effet. [À VÉRIFIER avec le RTL de l'étape 9 : les coûts ci-dessous sont des ESTIMATIONS ; seuls GFX_STAT[1],
+GFX_FREE et le moment des SWAP en dépendent.]
+  Coût estimé, en cycles de clk_core : LOAD_TEX : 3 + 3 (décodage et mots) + 8 (mise en route) + W × H / 2 (un texel de 16 bits par demi-cycle,
+    comme une lecture en rafale ; 64 × 64 : ≈ 2 060 cycles soit ≈ 28 µs) ; TRI_TEX : comme un TRI_2D (3 + 19 mots, setup COST_TRI_SETUP, 2,2 par
+    pixel de la boîte, 8 si rejeté) PLUS 30 cycles de setup pour les gradients de u et de v (COST_TEX_SETUP : 2 divisions de plus
+    sur 8 diviseurs en parallèle, donc ≈ 30 cycles ; le tramage ne coûte rien : il est calculé à la volée).
 Le paramètre `etape` dit jusqu'où le RTL est arrivé : ce qui n'existe pas encore sur la vraie carte lit 0 (§6.2, §12.2). Défaut : 5
 (l'étape 6 est demandée par GfxCard(etape=6) : avant, les codes 3D sont sautés et GFX_REJ lit 0 ; l'étape 7 par GfxCard(etape=7)).
 
@@ -128,7 +137,7 @@ from collections import deque
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfx_model
-from gfx_model import CGA12, FRAME_CYCLES, LONGUEURS, Moteur
+from gfx_model import CGA12, FRAME_CYCLES, LONGUEURS, LONGUEURS_TEX, Moteur
 
 MASK = 0xFFFF
 GFX_ID = 0x6F01                 # « 6F » ≈ GF, version 01 (§6.2)
@@ -151,6 +160,10 @@ COST_LINE_WRITE = 1.68          # LINE : en plus, un pixel écrit dans la cible 
 COST_TRI_SETUP = 88             # setup d'un triangle dessiné, mesuré sur gfx/tri_gfx.v (étape 6) : 79 cycles en plat, 88 en Gouraud ; on garde le pire
 COST_TRI_PIXEL = 2.2            # par pixel testé de la boîte englobante découpée (§7.3 : 66 cycles pour une travée de 30 pixels)
 COST_TRI_REJ = 8                # triangle rejeté ou de boîte vide : seulement D et la boîte
+# coût des textures (étape 9b), ESTIMÉ [À VÉRIFIER quand l'agent RTL aura mesuré gfx/tri_gfx.v et gfx/moteur_gfx.v de l'étape 9] :
+COST_TEX_LOAD = 8               # LOAD_TEX : mise en route de la lecture SDRAM (en plus de 3 + 3 mots) ; puis COST_TEX_TEXEL par texel copié
+COST_TEX_TEXEL = 0.55           # LOAD_TEX : mesuré sur le RTL (étape 9) : 64×64 en 2 227-2 397 cycles, 32×32 en 559 ≈ 0,55 par texel
+COST_TEX_SETUP = 8              # TRI_TEX : setup en plus de COST_TRI_SETUP, mesuré sur le RTL : 92 / 96 cycles (plat / Gouraud) contre 81 / 90 pour TRI_2D
 # coût de la géométrie (étape 7), en cycles de clk_core, MESURÉ sur le RTL (gfx/geo_gfx.v branchée dans gfx/moteur_gfx.v ; banc de mise
 # au point gfx/verif/geo_misepoint/tb_g7.v, 50 ou 100 commandes identiques d'affilée). Un mot d'une commande 3D coûte 3 cycles à l'interpréteur
 # du moteur (lecture de la FIFO, présentation à la géométrie : 2 + 3 par mot, soit COST_CMD + 3 par mot à 1 cycle près), puis la géométrie calcule :
@@ -291,7 +304,9 @@ class GfxCard:
         self._pixfrac = 0               # pixels écrits pas encore comptés dans GFX_PIX (÷ 256)
         self.eng_t = float(cycles)      # cycle CPU où le moteur sera libre
         self.cur_end = float(cycles)    # fin de la commande en cours
-        self.model = Moteur(SdramVue(self), tri_2d=self.etape >= 6, geo=self.etape >= 7) if self.etape >= 5 else None
+        tex = self.etape >= 9                   # étape 9 : tramage et textures ; la mémoire de texture survit au reset du bus (§15.2)
+        self.model = (Moteur(SdramVue(self), tri_2d=self.etape >= 6, geo=self.etape >= 7, tex=tex,
+                             tex_mem=self.model.tex_mem if tex and self.model is not None else None) if self.etape >= 5 else None)
         self.swap_log = []              # (base, attend, cycle du décodage, cycle où le moteur repart) de chaque SWAP (pour les tests)
         self.fifo_max = 0               # plus grand nombre de mots vus dans la FIFO de commandes (pour les tests)
         self.bank = [0, 1]              # copies de BANK0 / BANK1 (étape 8) : 0 et 1 au reset, comme la carte CPU
@@ -698,7 +713,7 @@ class GfxCard:
             return
         q = self.cmds
         while q:
-            n = LONGUEURS.get(q[0][1] >> 8, 1)                    # code inconnu : en-tête seul (§10.1)
+            n = (LONGUEURS_TEX if self.etape >= 9 else LONGUEURS).get(q[0][1] >> 8, 1)    # code inconnu : en-tête seul (§10.1)
             if len(q) < n:
                 break                                             # les mots suivants ne sont pas arrivés
             start = max(self.eng_t, q[n - 1][0])
@@ -731,6 +746,9 @@ class GfxCard:
             core += da.get('vtx', 0) * COST_VTX + da.get('vtx_court', 0) * COST_VTX_NEAR
             if code == 0x14:
                 core += COST_TRI_EMIT if cache_ok else COST_TRI_CACHE
+        if da.get('tex'):                                         # LOAD_TEX (étape 9) : COST_CMD + 3 mots déjà comptés
+            core += COST_TEX_LOAD + da['tex'] * COST_TEX_TEXEL
+        core += da.get('tri_tex', 0) * COST_TEX_SETUP             # TRI_TEX dessiné (étape 9) : setup plus long
         if da.get('tri') or da.get('tri_court'):                  # TRI_2D (étape 6) et TRI (étape 7)
             core += da['tri'] * COST_TRI_SETUP + da['boite'] * COST_TRI_PIXEL
             if cache_ok:                                          # un TRI rejeté par le cache ne passe pas par le triangle

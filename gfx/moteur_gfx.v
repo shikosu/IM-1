@@ -19,6 +19,10 @@
 //     lit en S_G2 (out_ready = 1), les passe à tri_gfx comme s'il lisait un 0x10 dans la FIFO (tw_we/tw_i/tw_d), puis lance le
 //     triangle (états S_T1, S_T2) ; la commande suivante n'est lue qu'après la fin du triangle. Un TRI rejeté par le cache ne
 //     produit aucun mot : impulsion geo_rej (GFX_REJ + 1). GFX_STAT[1] (busy) comprend le busy de la géométrie.
+//     Étape 9b : LOAD_TEX (0x15, 2 mots de paramètres : S_LT0, S_LT1) lit (32 << (wl + hl)) + pd mots de 32 bits de la SDRAM par l'exécuteur de
+//     rafales (comme la lecture d'un segment de BLIT, mais sans le tampon de BLIT) ; chaque mot lu est rangé par la mémoire de texture
+//     (im1gfx_texmem, tri_gfx.v : lt_start, lt_pd, lt_v). TRI_TEX (0x16, 18 mots, x y z c u v par sommet) : les mots vont à tri_gfx
+//     avec tri_tx = 1 (txmap : indice 0-11 = x y z c, 12-17 = u0 v0 u1 v1 u2 v2). tx_wl / tx_hl : taille de la texture (W = H = 8 au reset).
 //     Tout autre code : en-tête seul sauté, cmd_unknown (GFX_CERR + 1).
 //
 //  3. RÈGLES CHOISIES (le rapport ne les écrit pas) :
@@ -80,12 +84,19 @@ module im1gfx_moteur #(
     output wire [15:0]  o_th,
     // ---- TRI_2D (étape 6, gfx/tri_gfx.v) : les 12 mots, le départ, la fin ; les mots écrits par le triangle (GFX_PIX) ----
     output reg          tw_we,               // impulsion : mot d'indice tw_i de la commande (0-11) = tw_d
-    output reg  [3:0]   tw_i,
+    output reg  [4:0]   tw_i,                // 0-11 : x y z c de chaque sommet ; 12-17 : u0 v0 u1 v1 u2 v2 (TRI_TEX, étape 9b)
     output reg  [15:0]  tw_d,
+    output reg          tri_tx,              // avec tri_go : TRI_TEX (0x16) ; 0 : TRI_2D (0x10 ou TRI)
     output reg          tri_go,              // impulsion : dessiner le triangle
     input  wire         tri_busy,            // 1 pendant le dessin
     output wire         geo_rej,             // impulsion : triangle 3D rejeté par le cache de la géométrie (GFX_REJ + 1, R26)
     input  wire [1:0]   pix_add,             // mots de 16 bits écrits par le triangle (1 cycle après)
+    // ---- LOAD_TEX (étape 9b) : taille de la texture, et mots lus dans la SDRAM pour la mémoire de texture (tri_gfx.v, im1gfx_texmem) ----
+    output reg  [1:0]   tx_wl,               // W = 8 << tx_wl (8 au reset)
+    output reg  [1:0]   tx_hl,               // H = 8 << tx_hl
+    output reg          lt_start,            // impulsion : début d'un LOAD_TEX
+    output reg          lt_pd,               // l'adresse A16 du texel (0, 0) est impaire
+    output wire         lt_v,                // un mot lu par LOAD_TEX est dans rdata (= rvalid pendant LOAD_TEX)
     // ---- SWAP / WAIT_VBL (avec le cœur) ----
     output reg          swap_wr,             // impulsion : écrire DISP_BASE_H/L (comme une écriture directe)
     output reg  [5:0]   swap_h,
@@ -152,8 +163,9 @@ module im1gfx_moteur #(
         S_BL7  = 37, S_BL8  = 38, S_BL9 = 39, S_BL10 = 40, S_BL11 = 41,
         S_BS0  = 42, S_BS1  = 43, S_BS2 = 44, S_BS3 = 45, S_BS4 = 46, S_BS5 = 47, S_BS6 = 48,
         S_T0   = 49, S_T1   = 50, S_T2  = 51,       // TRI_2D : départ, attente de busy, attente de la fin
-        S_G1   = 52, S_G2   = 53;                   // 3D (étape 7) : envoi d'un mot à la géométrie, attente de la fin de la commande
-    localparam NS = 54;
+        S_G1   = 52, S_G2   = 53,                   // 3D (étape 7) : envoi d'un mot à la géométrie, attente de la fin de la commande
+        S_LT0  = 54, S_LT1  = 55;                   // LOAD_TEX (étape 9b) : départ de la lecture, attente de la fin
+    localparam NS = 56;
 
 
     reg  [NS-1:0] sh;                             // état : un bit par état (one-hot : décodage nul, timing)
@@ -162,10 +174,12 @@ module im1gfx_moteur #(
     assign f_pop = sh[S_FG];
     reg         ishdr;
     reg  [15:0] hdr;
-    reg  [3:0]  fidx, fnum;
+    reg  [4:0]  fidx, fnum;
     reg  [15:0] pr0, pr1, pr2, pr3, pr4, pr5;     // paramètres de la commande
     reg         unk_r;
     assign cmd_unknown = unk_r;
+    reg         ldact;                            // LOAD_TEX en cours : les mots lus vont dans la mémoire de texture
+    assign lt_v = rvalid & ldact;
     wire        geo_busy;
     assign busy = ~sh[S_IDLE] | (fcnt != 11'd0) | geo_busy;
 
@@ -175,6 +189,15 @@ module im1gfx_moteur #(
     reg         g_tri;                            // le 12e mot du triangle vient d'être passé à tri_gfx : lancer le dessin
     wire        g_in_ready, g_out_valid;
     wire [15:0] g_out_data;
+    // TRI_TEX : 18 mots (x y z c u v) × 3 sommets → indice de mot de im1gfx_tri (0-11 : x y z c ; 12-17 : u0 v0 u1 v1 u2 v2)
+    function [4:0] txmap;
+        input [4:0] w;
+        case (w)
+            5'd0:  txmap = 5'd0;   5'd1:  txmap = 5'd1;   5'd2:  txmap = 5'd2;   5'd3:  txmap = 5'd3;   5'd4:  txmap = 5'd12;  5'd5:  txmap = 5'd13;
+            5'd6:  txmap = 5'd4;   5'd7:  txmap = 5'd5;   5'd8:  txmap = 5'd6;   5'd9:  txmap = 5'd7;   5'd10: txmap = 5'd14;  5'd11: txmap = 5'd15;
+            5'd12: txmap = 5'd8;   5'd13: txmap = 5'd9;   5'd14: txmap = 5'd10;  5'd15: txmap = 5'd11;  5'd16: txmap = 5'd16;  default: txmap = 5'd17;
+        endcase
+    endfunction
     function is3d;
         input [7:0] c;
         is3d = (c >= 8'h11) && (c <= 8'h14);
@@ -186,19 +209,20 @@ module im1gfx_moteur #(
         .rej_cache(geo_rej), .busy(geo_busy));
 
     // nombre de mots de paramètres (hors en-tête) de chaque code (§10.2, §10.3)
-    function [3:0] plen;
+    function [4:0] plen;
         input [7:0] c;
         case (c)
-            8'h00: plen = 4'd0;   8'h01: plen = 4'd4;   8'h02: plen = 4'd2;   8'h03: plen = 4'd5;
-            8'h04: plen = 4'd5;   8'h05: plen = 4'd6;   8'h06: plen = 4'd1;   8'h07: plen = 4'd2;
-            8'h08: plen = 4'd0;   8'h09: plen = 4'd1;
-            8'h10: plen = 4'd12;  8'h11: plen = 4'd12;  8'h12: plen = 4'd5;   8'h13: plen = 4'd4;   8'h14: plen = 4'd1;
-            default: plen = 4'd0;
+            8'h00: plen = 5'd0;   8'h01: plen = 5'd4;   8'h02: plen = 5'd2;   8'h03: plen = 5'd5;
+            8'h04: plen = 5'd5;   8'h05: plen = 5'd6;   8'h06: plen = 5'd1;   8'h07: plen = 5'd2;
+            8'h08: plen = 5'd0;   8'h09: plen = 5'd1;
+            8'h10: plen = 5'd12;  8'h11: plen = 5'd12;  8'h12: plen = 5'd5;   8'h13: plen = 5'd4;   8'h14: plen = 5'd1;
+            8'h15: plen = 5'd2;   8'h16: plen = 5'd18;
+            default: plen = 5'd0;
         endcase
     endfunction
     function known;
         input [7:0] c;
-        known = (c <= 8'h09) || (c >= 8'h10 && c <= 8'h14);
+        known = (c <= 8'h09) || (c >= 8'h10 && c <= 8'h16);
     endfunction
     function [6:0] dispatch;
         input [7:0] c;
@@ -206,6 +230,7 @@ module im1gfx_moteur #(
             8'h01: dispatch = S_TG;   8'h02: dispatch = S_CL0;  8'h03: dispatch = S_FR0;  8'h04: dispatch = S_LN0;
             8'h05: dispatch = S_BL0;  8'h06: dispatch = S_KY;   8'h07: dispatch = S_SW0;  8'h08: dispatch = S_VBL;
             8'h09: dispatch = S_ST;   8'h10: dispatch = S_T0;
+            8'h15: dispatch = S_LT0;  8'h16: dispatch = S_T0;
             default: dispatch = S_IDLE;                      // NOP (les codes 3D ne passent pas ici : états S_G1/S_G2)
         endcase
     endfunction
@@ -267,11 +292,12 @@ module im1gfx_moteur #(
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            sh <= (54'd1 << S_IDLE); gd <= 16'd0; oc <= 4'd0; g_tri <= 1'b0; mw_ret <= S_IDLE; ishdr <= 1'b1; hdr <= 16'd0; fidx <= 4'd0; fnum <= 4'd0;
+            sh <= (56'd1 << S_IDLE); gd <= 16'd0; oc <= 4'd0; g_tri <= 1'b0; mw_ret <= S_IDLE; ishdr <= 1'b1; hdr <= 16'd0; fidx <= 4'd0; fnum <= 4'd0;
             pr0 <= 16'd0; pr1 <= 16'd0; pr2 <= 16'd0; pr3 <= 16'd0; pr4 <= 16'd0; pr5 <= 16'd0; unk_r <= 1'b0;
             tb <= 22'd0; zb <= 22'd0; sb <= 22'd0; tW <= 16'd0; tH <= 16'd0; sW <= 16'd0; sH <= 16'd0;
             st_state <= 16'h0003; st_key <= 16'd0;
-            swap_wr <= 1'b0; swap_h <= 6'd0; swap_l <= 16'd0; tw_we <= 1'b0; tw_i <= 4'd0; tw_d <= 16'd0; tri_go <= 1'b0;
+            swap_wr <= 1'b0; swap_h <= 6'd0; swap_l <= 16'd0; tw_we <= 1'b0; tw_i <= 5'd0; tw_d <= 16'd0; tri_tx <= 1'b0; tri_go <= 1'b0;
+            tx_wl <= 2'd0; tx_hl <= 2'd0; lt_start <= 1'b0; lt_pd <= 1'b0; ldact <= 1'b0;
             mu_go <= 1'b0; mu_ai <= 32'd0; mu_bi <= 16'd0;
             bx_go <= 1'b0; bx_we <= 1'b0; bx_cm <= 1'b0; bx_key <= 1'b0; bx_sh <= 1'b0; bx_pr <= 1'b0; bx_pd <= 1'b0; bx_eo <= 1'b0;
             bx_wa <= 21'd0; bx_nw <= 22'd1; bx_c <= 16'd0;
@@ -284,27 +310,28 @@ module im1gfx_moteur #(
             rowsl <= 18'sd0; rem <= 18'sd0; off <= 18'sd0; samesurf <= 1'b0; rdown <= 1'b0; rf <= 1'b0; inr_r <= 1'b0;
             srow <= 22'd0; drow <= 22'd0; sstep <= 22'd0; dstep <= 22'd0; sa <= 22'd0; da <= 22'd0; seglen <= 11'd0;
         end else begin
-            mu_go <= 1'b0; bx_go <= 1'b0; swap_wr <= 1'b0; unk_r <= 1'b0; tw_we <= 1'b0; tri_go <= 1'b0;
+            mu_go <= 1'b0; bx_go <= 1'b0; swap_wr <= 1'b0; unk_r <= 1'b0; tw_we <= 1'b0; tri_go <= 1'b0; lt_start <= 1'b0;
                 // ---------------- lecture de la FIFO ----------------
                 if (sh[S_IDLE]) if (fcnt != 11'd0) begin `GO(S_IDLE, S_FQ) ishdr <= 1'b1; end
                 if (sh[S_FQ]) if (fcnt != 11'd0) `GO(S_FQ, S_FG)
                 if (sh[S_FG]) begin                                          // fq = mot en tête, sorti de la FIFO à ce front
                     if (ishdr) begin
-                        hdr <= fq; fidx <= 4'd0; fnum <= plen(fq[15:8]);
+                        hdr <= fq; fidx <= 5'd0; fnum <= plen(fq[15:8]);
                         if (!known(fq[15:8])) begin unk_r <= 1'b1; `GO(S_FG, S_IDLE) end
                         else if (is3d(fq[15:8])) begin gd <= fq; ishdr <= 1'b0; `GO(S_FG, S_G1) end        // 3D : en-tête → géométrie
                         else if (plen(fq[15:8]) == 4'd0) `GO(S_FG, dispatch(fq[15:8]))
                         else begin ishdr <= 1'b0; `GO(S_FG, S_FQ) end
                     end else begin
                         case (fidx)
-                            4'd0: pr0 <= fq;  4'd1: pr1 <= fq;  4'd2: pr2 <= fq;
-                            4'd3: pr3 <= fq;  4'd4: pr4 <= fq;  4'd5: pr5 <= fq;
+                            5'd0: pr0 <= fq;  5'd1: pr1 <= fq;  5'd2: pr2 <= fq;
+                            5'd3: pr3 <= fq;  5'd4: pr4 <= fq;  5'd5: pr5 <= fq;
                             default: ;
                         endcase
                         if (hdr[15:8] == 8'h10) begin tw_we <= 1'b1; tw_i <= fidx; tw_d <= fq; end      // TRI_2D : mot → module triangle
-                        fidx <= fidx + 4'd1;
+                        if (hdr[15:8] == 8'h16) begin tw_we <= 1'b1; tw_i <= txmap(fidx); tw_d <= fq; end   // TRI_TEX : idem, 6 mots par sommet
+                        fidx <= fidx + 5'd1;
                         if (is3d(hdr[15:8])) begin gd <= fq; `GO(S_FG, S_G1) end                        // 3D : mot → géométrie
-                        else if (fidx + 4'd1 == fnum) `GO(S_FG, dispatch(hdr[15:8]))
+                        else if (fidx + 5'd1 == fnum) `GO(S_FG, dispatch(hdr[15:8]))
                         else `GO(S_FG, S_FQ)
                     end
                 end
@@ -319,12 +346,12 @@ module im1gfx_moteur #(
                     if (g_out_valid) begin                                    // mot transféré à ce front (out_ready = 1)
                         if (oc == 4'd0) oc <= 4'd1;                           // en-tête 0x1000 : rien à garder
                         else begin
-                            tw_we <= 1'b1; tw_i <= oc - 4'd1; tw_d <= g_out_data;    // mots 1 à 12 : comme un 0x10 lu dans la FIFO
+                            tw_we <= 1'b1; tw_i <= {1'b0, oc - 4'd1}; tw_d <= g_out_data;    // mots 1 à 12 : comme un 0x10 lu dans la FIFO
                             if (oc == 4'd12) begin oc <= 4'd0; g_tri <= 1'b1; end
                             else oc <= oc + 4'd1;
                         end
                     end
-                    if (g_tri) begin g_tri <= 1'b0; tri_go <= 1'b1; `GO(S_G2, S_T1) end       // tw_we du dernier mot vu : départ
+                    if (g_tri) begin g_tri <= 1'b0; tri_go <= 1'b1; tri_tx <= 1'b0; `GO(S_G2, S_T1) end       // tw_we du dernier mot vu : départ
                     else if (!geo_busy && oc == 4'd0 && !g_out_valid) `GO(S_G2, S_IDLE)
                 end
                 if (sh[S_MW]) if (!mu_go && !mu_busy) `GO(S_MW, mw_ret)           // attente d'une multiplication
@@ -340,7 +367,7 @@ module im1gfx_moteur #(
                     endcase
                     `GO(S_TG, S_IDLE)
                 end
-                if (sh[S_T0]) begin tri_go <= 1'b1; `GO(S_T0, S_T1) end            // TRI_2D : départ
+                if (sh[S_T0]) begin tri_go <= 1'b1; tri_tx <= (hdr[15:8] == 8'h16); `GO(S_T0, S_T1) end            // TRI_2D, TRI_TEX : départ
                 if (sh[S_T1]) `GO(S_T1, S_T2)                                       // busy monte 2 cycles après S_T0
                 if (sh[S_T2]) if (!tri_busy) `GO(S_T2, S_IDLE)
                 if (sh[S_KY]) begin st_key   <= pr0; `GO(S_KY, S_IDLE) end
@@ -352,6 +379,17 @@ module im1gfx_moteur #(
                 end
                 if (sh[S_SW1]) `GO(S_SW1, S_SW2)                                   // swap_wr est vu par le cœur : swap_pend monte au cycle suivant
                 if (sh[S_SW2]) if (!swap_pend) `GO(S_SW2, S_IDLE)
+
+                // ---------------- LOAD_TEX (étape 9b) : p[1:0] = wl, p[3:2] = hl ; base_h, base_l = adresse A16 du texel (0, 0) ----------------
+                // Lecture de (64 << (wl + hl)) texels à partir de A16 = {base_h[5:0], base_l} (le bit 0 n'est PAS forcé à 0) : (32 << (wl + hl)) + pd mots
+                // de 32 bits (pd = base_l[0]), en rafales (exécuteur de rafales) ; chaque mot lu est rangé par im1gfx_texmem (lt_v) ; rien n'est écrit en SDRAM.
+                if (sh[S_LT0]) if (bx_idle) begin
+                    tx_wl <= hdr[1:0]; tx_hl <= hdr[3:2]; lt_start <= 1'b1; lt_pd <= pr1[0]; ldact <= 1'b1;
+                    bx_we <= 1'b0; bx_cm <= 1'b0; bx_wa <= {pr0[5:0], pr1[15:1]};
+                    bx_nw <= (22'd32 << ({1'b0, hdr[1:0]} + {1'b0, hdr[3:2]})) + {21'd0, pr1[0]};
+                    bx_go <= 1'b1; `GO(S_LT0, S_LT1)
+                end
+                if (sh[S_LT1]) if (bx_idle) begin ldact <= 1'b0; `GO(S_LT1, S_IDLE) end
 
                 // ---------------- CLEAR ----------------
                 if (sh[S_CL0]) begin

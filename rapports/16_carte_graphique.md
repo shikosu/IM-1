@@ -742,6 +742,102 @@ Mesures prises après la synthèse de l'étape 8. Un ajout n'est lancé que si `
 
 Marge de setup ≥ +0,5 ns exigée après chaque ajout.
 
+**Décision avec les mesures de l'étape 8** (720p : 11 611 cases = 56,0 % ; 16 BSRAM ; marge de setup +0,919 ns, §27.4) :
+9a lancé (56 % ≤ 64 %) ; 9b lancé (56 % ≤ 59 %, 16 ≤ 32 BSRAM ; au coût haut de 9a et 9b : 11 611 + 200 + 1 200 = 13 011 → 62,7 %) ; 9c ne le sera
+que si 9b coûte peu (13 011 + 900 = 13 911 > plafond de 13 478) ; 9d non (il exige ≤ 56 % **avant** lui, donc après
+9a-9c : déjà dépassé) ; 9e décidé après la synthèse de 9b. La marge de setup (+0,919 ns, seuil +0,5) est la vraie limite.
+
+### 15.1 9a — tramage de Bayer 4×4 (règle exacte)
+
+`SET_STATE[4]` = tramage (0 au reset : rien ne change pour les programmes et les bancs existants). Il ne s'applique qu'aux
+pixels dont la couleur passe par les composantes 8 bits : triangle en Gouraud (`SET_STATE[2]`) et triangle texturé (§15.2).
+Un triangle plat non texturé garde c0 tel quel.
+```
+BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
+d = BAYER[py & 3][px & 3]                       (px, py : coordonnées du pixel dans la cible)
+R5 = min(31, (R8 + (d >> 1)) >> 3) ; V6 = min(63, (V8 + (d >> 2)) >> 2) ; B5 = min(31, (B8 + (d >> 1)) >> 3)
+sans tramage : R5 = R8 >> 3 ; V6 = V8 >> 2 ; B5 = B8 >> 3 (inchangé, §11.3)
+```
+
+### 15.2 9b — textures affines (règles exactes)
+
+Une seule texture à la fois, dans **4 BSRAM** de la carte (4 096 texels RGB565). Deux commandes nouvelles (les codes 0x15
+et 0x16 cessent d'être « inconnus ») :
+
+| Code | Nom | Mots | Paramètres |
+|---|---|---|---|
+| 0x15 | `LOAD_TEX` | 3 | p[1:0] = wl, p[3:2] = hl (p[7:4] ignorés) : W = 8 << wl, H = 8 << hl (8, 16, 32 ou 64) ; base_h ([5:0]), base_l : adresse A16 du texel (0, 0) |
+| 0x16 | `TRI_TEX` | 19 | 3 × (x S12.4, y S12.4, z, couleur RGB565, u, v) ; u, v : 16 bits non signés, en 1/256 de texel |
+
+- `LOAD_TEX` copie W × H mots de la SDRAM (texel (tu, tv) à A16 = base + tv·W + tu, adresses modulo 2^22) dans la mémoire
+  de texture, et fixe W, H pour les `TRI_TEX` suivants. Il ne compte rien dans `GFX_PIX`. Avant le premier `LOAD_TEX`
+  (et après un reset, qui ne vide pas la mémoire), la texture est **indéfinie** (le modèle la met à 0 ; W = H = 8) : un
+  programme charge toujours sa texture avant de s'en servir.
+- `TRI_TEX` est un `TRI_2D` (mêmes rejets, même parcours, même test Z, même `GFX_REJ` et `GFX_PIX`) avec deux attributs de
+  plus, u et v, interpolés **exactement comme z** (§11.3 : gradients, origine, wrap48, valeur = min(max(a >> 16, 0), 65 535)).
+  L'échange des sommets 1 et 2 emporte aussi u et v.
+- Texel lu (au plus proche, répété) : tu = (u_pixel >> 8) & (W − 1) ; tv = (v_pixel >> 8) & (H − 1) ; T = texel[tv·W + tu].
+- Modulation : T → T8 (R, V, B sur 8 bits par recopie des bits de poids fort, §7.2) ; C8 = couleur du pixel sur 8 bits
+  (Gouraud : R8, V8, B8 interpolés ; plat : c0 après échange, recopié sur 8 bits) ; composante = (T8 × (C8 + 1)) >> 8
+  (C8 = 255 donne le texel exact) ; puis RGB565 comme au §15.1 (avec ou sans tramage).
+
+### 15.3 Résultats de 9a et 9b (21 décembre 2026)
+
+**Les deux sont gardés.** Fichiers : `gfx/tri_gfx.v` (tramage, 6 attributs z, R8, V8, B8, u, v avec 12 diviseurs en
+parallèle, pixel en pipeline de 4 étages : texel lu, modulation T8 × (C8 + 1) par 3 multiplications 8 × 9, tramage,
+RGB565 ; module `im1gfx_texmem` = 2 × 2 048 × 16 bits, texels pairs et impairs, 4 BSRAM), `gfx/moteur_gfx.v` (0x15 et 0x16
+connus, `LOAD_TEX` par l'exécuteur de rafales du `BLIT`), `gfx/gfx_ref.v` (mot d'état sur 5 bits) ; modèle
+`Moteur(..., tex=True)` (règles R32-R42 de sa docstring), `GfxCard(etape=9)`, tests `test_gfx_tex_emu.py` et
+`test_gfx_tex_demo_emu.py`, démo `exemples/gfx_tex.asm` (cube texturé 32 × 32, Gouraud + tramage, double tampon) ; bancs
+`tb_gtex.v` + `gfx/verif/gen_tex.py` du vérificateur indépendant. Sans le bit 4 et sans 0x15/0x16, rien ne change : tous
+les bancs des étapes 1-8 passent sans modification (les générateurs `gen_2d.py` et `gen_geo.py` n'utilisent plus 0x15 et
+0x16 comme exemples de codes inconnus).
+
+Règles fixées là où ce paragraphe était muet (modèle, RTL et calcul du vérificateur d'accord) : l'adresse de `LOAD_TEX`
+n'est pas forcée paire ; un reset du bus remet W = H = 8 sans vider la mémoire de texture ; le tramage utilise (px, py)
+absolus dans la cible et ne touche jamais un triangle plat non texturé ; « C8 = 255 donne le texel exact » n'est vrai
+que **sans** tramage (avec, R5 peut monter d'un cran aux pixels où d ≥ 8) ; l'octet p de `TRI_TEX` est ignoré.
+
+| Carte graphique (720p) | Logique | BSRAM | DSP | Fmax `clk_core` | Marge setup / hold |
+|---|---|---|---|---|---|
+| étape 8 | 11 611 (56 %) | 16 | 9,5 | 79,69 MHz | +0,919 / +0,211 ns |
+| + 9a | 11 554 (56 %) | 16 | 9,5 | 80,29 MHz | +1,013 / +0,210 ns |
+| + 9a + 9b | **12 994 (63 %)** | **20** | 15 | 80,24 MHz | **+1,006** / +0,211 ns |
+| + 9a + 9b, 480p | 12 986 (63 %) | 20 | 15 | 83,65 MHz | +1,513 / +0,318 ns |
+
+9a ne coûte rien de mesurable (le placement fait varier la logique de ± 60 cases et les marges de ± 0,5 ns d'une synthèse
+à l'autre) ; 9b coûte ≈ 1 440 cases, 4 BSRAM et 5,5 DSP. Le premier essai de 9b donnait +0,294 ns en 480p : un registre de
+plus (`u0sel`) l'a remonté à +1,513 ns. Débits mesurés : `LOAD_TEX` 64 × 64 en 2 227-2 397 cycles (≈ 31 µs), 32 × 32 en
+559 ; setup de `TRI_TEX` 92 cycles (plat) / 96 (Gouraud), contre 81 / 90 pour `TRI_2D` ; **par pixel, un triangle
+texturé coûte autant qu'un triangle simple**, et le tramage ne coûte rien.
+
+**Suite complète** (`python3 outils/run_tests_par.py -j 8`, 153 tests, 5 166 s) : **152 tests passent**. Le seul échec est `test_im1send` (faux moniteur sur pty, pur Python, fichiers inchangés depuis 51f71cc) : il est resté **figé** sous la charge de 8 simulations en parallèle, je l'ai arrêté au bout de 58 min ; relancé seul, il passe en 6,7 s (« OK test_im1send »), trois fois de suite. Le même blocage sous charge est apparu dans la suite de l'étape 11 : il ne vient pas de la carte graphique [À VÉRIFIER : attente sans délai dans `test_im1send.py` sous charge]. Bancs de l'étape 9 : tb_gtex_bayer 64 s, tb_gtex 166 s, tb_gtex_ale 142 s, tb_gtex720 319 s ; test_gfx_tex_emu 17 s, test_gfx_tex_demo_emu 11 s. Pas de contrôle croisé avec l'étape 8 de la carte E/S : `im1_ref.v`, `im1emu.py`, `run_tests.sh` et `tb_system_ref.v` ne sont pas touchés (§14).
+
+**Mutants X01-X29** (28 gardés ; `python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v X01 … X29 -j 6 -k`) : **tous détectés,
+chaque banc en détecte au moins un** (tb_gtex_bayer 11, tb_gtex_ale 15, tb_gtex 1, tb_gtex720 1). X17 (« le mot n° 0 d'une
+base impaire écrase le texel 4 095 ») est équivalent et retiré : le mot n° 2 048 d'une texture 64 × 64 réécrit ce texel, et
+une texture plus petite ne le lit jamais. **Le vérificateur a aussi trouvé quatre mutants anciens dont le motif ne se
+trouvait plus dans le RTL** : T03 depuis l'étape 7 (le compteur `GFX_REJ` additionne deux sources), D10, T15 et G33 depuis
+l'étape 9 (largeurs passées à 5 bits, chemin de la couleur). `mutants.py` les signale (« motif introuvable »), mais ils
+n'étaient pas relancés à chaque étape (règle « seulement la série de l'étape », §14) : leurs motifs sont corrigés, et les
+quatre sont de nouveau détectés (D10, T03, T15 par tb_gtri_rej, G33 par tb_ggeo54). D'où la série complète de l'étape 10.
+
+### 15.4 9e — transparence 50 % (règle exacte)
+
+**Décision** (mesures après 9a + 9b, 720p : 12 994 cases = 62,7 % ; 20 BSRAM ; marge +1,006 ns) : 9c **non lancé**
+(62,7 % > 61 %) ; 9d non (> 56 %) ; 9e **lancé** (62,7 % ≤ 63 % et 12 994 + 400 = 13 394 ≤ 13 478).
+
+```
+moy(a, b) = ((a & 0xF7DE) >> 1) + ((b & 0xF7DE) >> 1)        (moyenne de chaque composante RGB565, bit de poids faible perdu)
+```
+- Triangles (`TRI_2D`, `TRI`, `TRI_TEX`) : `SET_STATE[5]` = transparence (0 au reset). Pour chaque pixel qui passe le test Z
+  (§11.4), la couleur écrite est moy(couleur calculée, couleur présente dans la cible à ce pixel). Le Z est écrit comme
+  d'habitude (selon `SET_STATE[1]`) ; `GFX_PIX` compte comme d'habitude.
+- `BLIT` : p[1] = transparence 50 % : chaque pixel copié (après le test de `KEY` si p[0] = 1) est écrit moy(source,
+  destination). Même surface qui se recouvre : résultat comme si la source **et** la destination étaient lues avant
+  toute écriture.
+- Bit 5 et p[1] à 0 : rien ne change.
+
 ---
 
 ## 16. Étape 11 : alléger la carte CPU (`CPU_VIDEO = 0`)

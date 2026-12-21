@@ -449,11 +449,11 @@ def hand_cases(rng):
     # --- commandes inconnues, 3D sautées, NOP, SET_STATE ---
     c, L = mk("H14 codes inconnus (en-tête seul sauté, GFX_CERR) puis commandes valides", 0x0D2300, [(64, 40)])
     c.add(L.target(0))
-    c.add(UNKNOWN(0x0A, 0x55)); c.add(FILL(1, 1, 5, 5, 0x1111)); c.add(UNKNOWN(0x0F)); c.add(UNKNOWN(0x15, 0x01))
+    c.add(UNKNOWN(0x0A, 0x55)); c.add(FILL(1, 1, 5, 5, 0x1111)); c.add(UNKNOWN(0x0F)); c.add(UNKNOWN(0x17, 0x01))
     c.add(UNKNOWN(0x20)); c.add(UNKNOWN(0x42, 0xFF)); c.add(UNKNOWN(0xFF, 0xFF)); c.add(FILL(10, 10, 5, 5, 0x2222))
     c.add(UNKNOWN(0x0B)); c.add(UNKNOWN(0x0C)); c.add(UNKNOWN(0x0D)); c.add(UNKNOWN(0x0E))
     c.add([0x0300, 0x0300, 0x0301, 0x0001, 0x0001, 0x7777])          # des mots qui n'ont de sens qu'en en-tête : 0x0300 puis 0x0300...
-    c.add(UNKNOWN(0x80)); c.add(UNKNOWN(0x16)); c.add(UNKNOWN(0x1F)); c.add(UNKNOWN(0x09 + 0x7F, 0))
+    c.add(UNKNOWN(0x80)); c.add(UNKNOWN(0x18)); c.add(UNKNOWN(0x1F)); c.add(UNKNOWN(0x09 + 0x7F, 0))
     cases.append(c)
 
     c, L = mk("H15 commandes inconnues sautées (en-tête seul) entre des FILL_RECT ; plus aucun code 3D sauté depuis l'étape 7", 0x0E2500, [(64, 40)])
@@ -465,7 +465,7 @@ def hand_cases(rng):
         c.add(FILL(5 * (code - 0x0F), 10, 4, 4, 0x2000 + code))
     if SAUTES_3D:
         c.add(SKIP3D(0x11, r3, 0xFF)); c.add(SKIP3D(0x14, r3, 0x07)); c.add(SKIP3D(0x13, r3, 0x80)); c.add(SKIP3D(0x12, r3, 0x01))
-    c.add(UNKNOWN(0x17)); c.add(UNKNOWN(0x0A))
+    c.add(UNKNOWN(0x19)); c.add(UNKNOWN(0x0A))
     c.add(FILL(0, 30, 10, 3, 0x3333))
     cases.append(c)
 
@@ -630,13 +630,13 @@ def random_case(rng, k, ncmd, zbase):
         elif r < 0.83:
             c.add(rng.choice([NOP(rng.getrandbits(8)), SET_STATE(rng.getrandbits(16))]), drain)
         elif r < 0.88:
-            code = rng.choice([0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x15, 0x16, 0x20, 0x7F, 0x80, 0xFE, 0xFF])
+            code = rng.choice([0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x17, 0x18, 0x20, 0x7F, 0x80, 0xFE, 0xFF])
             c.add(UNKNOWN(code, rng.getrandbits(8)), drain)
         elif r < 0.91:
             if SAUTES_3D:
                 c.add(SKIP3D(rng.choice(SAUTES_3D), rng, rng.getrandbits(8)), drain)
             else:                                           # étape 7 : plus de 3D sauté ; un code inconnu à la place (même tirage)
-                c.add(UNKNOWN(rng.choice([0x15, 0x16, 0x17, 0x18, 0x20]), rng.getrandbits(8)), drain)
+                c.add(UNKNOWN(rng.choice([0x17, 0x18, 0x19, 0x1A, 0x20]), rng.getrandbits(8)), drain)
         elif r < 0.93:
             c.add(SWAP(0, 2 * rng.randrange(0, 0x1FFFFF)), drain)
         elif r < 0.935 and not used_vbl:

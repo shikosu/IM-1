@@ -127,6 +127,22 @@ printf '%-21s ' test_gfx_herite_emu
 out=$(python3 outils/test_gfx_herite_emu.py 2>&1 | tail -1); echo "$out"
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 
+# --- Étape 9 : tramage de Bayer (9a) et textures (9b) (rapport 16 §15) ---
+# gen_tex.py : listes, textures et mémoire attendue (calcul indépendant « Mini », comparé au modèle) dans build/verif/gtex_* ; numpy requis
+python3 gfx/verif/gen_tex.py > build/gen_tex.log 2>&1 || { echo "gen_tex ECHEC (voir build/gen_tex.log)"; status=1; }
+for tb in tb_gtex_bayer tb_gtex_ale tb_gtex tb_gtex720; do
+    grun $tb "" tb_gtex.v tb_gvid.v gfx/verif/sdram_rafale_model.v im1_ref.v $GFX
+done
+printf '%-21s ' mk_gfx_tex
+out=$(python3 outils/mk_gfx_tex.py --check 2>&1 | tail -1); echo "$out"
+case "$out" in OK*) ;; *) status=1 ;; esac
+# émulateur : tramage et textures (modèle, carte émulée), démo du cube texturé (gfx_tex.asm)
+for t in test_gfx_tex_emu test_gfx_tex_demo_emu; do
+    printf '%-21s ' $t
+    out=$(python3 outils/$t.py 2>&1 | tail -1); echo "$out"
+    case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+done
+
 # émulateur : gfx_link_test.asm (carte présente, absente, muette, fils collés, paquets mal formés)
 printf '%-21s ' test_gfx_link_emu
 out=$(python3 outils/test_gfx_link_emu.py 2>&1 | tail -1); echo "$out"
