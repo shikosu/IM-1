@@ -32,6 +32,7 @@ struct Ordre: Encodable, Sendable {
     var fichier: String?
     var sortie: String?
     var ecraser: Bool?
+    var vers: String?                                       // « anim » : une vidéo convertie en animation
     var options: [String: Valeur]?
     var temps, secondes: Double?
     var dossier, sd, port: String?
@@ -48,7 +49,7 @@ struct Reponse: Decodable, Sendable {
     var largeur, hauteur, images: Int?
     var duree, fps, temps: Double?
     var son: Bool?
-    var options: [String: Valeur]?                          // valeurs d'origine
+    var options, anim: [String: Valeur]?                    // valeurs d'origine ; anim : celles d'une vidéo convertie en animation
     var sortie, commande: String?, octets, mots: Int?       // conversion
     var lecteur, lecteurEtat: String?, renduMain: Bool?     // copie sur la carte, envoi par le câble
     var video: String?                                      // extrait animé

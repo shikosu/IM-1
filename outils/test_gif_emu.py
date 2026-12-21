@@ -255,6 +255,19 @@ def main():
         r = run_gif(card, f'{CMD} syn{n}.ima', imas, stop_after=shows)
         check_run(f'synthèse {n} image(s)', r, imas, shows)
         check(f'synthèse {n}: bilan', f'syn{n}.ima : {shows} images' in r['out'] and '0 en retard' in r['out'], repr(r['out'][-80:]))
+
+    print('== vidéo convertie par mkgif.py : 30 images/s (le plus rapide), puis 224 images (le plus long)')
+    import mkimv, subprocess
+    subprocess.run([mkimv.ffmpeg_path(), '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-t', '8', '-pix_fmt', 'yuv420p', 'build/anim.mp4'], check=True)
+    for nom, n, shows, video in (('ANIM30', 12, 30, dict(debut=1, duree=0.4, fps=30)), ('ANIM224', 224, 226, dict(debut=0, duree=224 / 30, fps=30))):
+        out = f'build/{nom}.IMA'
+        mkgif.convertir('build/anim.mp4', out, cadrage='entier', fond=(0, 0, 0), quiet=True, verifier=True, video=video)
+        imas = mkgif.lire_ima(out)
+        check(f'{nom}: {n} images de 2 balayages', imas['n'] == n and set(imas['scans']) == {2})
+        card = card_with({'GIF.IMX': IMX, f'{nom}.IMA': open(out, 'rb').read()}, f'build/{nom}.img')
+        r = run_gif(card, f'{CMD} {nom.lower()}.ima', imas, stop_after=shows)
+        check_run(nom, r, imas, shows)
+        check(f'{nom}: bilan', '0 en retard' in r['out'], repr(r['out'][-80:]))
     print(f'({time.time() - t_all:.0f} s)')
     print(f'ECHECS : {fails}')
     sys.exit(1 if fails else 0)

@@ -172,6 +172,21 @@ with tempfile.TemporaryDirectory() as tmp:
     a.faire('convertir', fichier=gif, sortie=S('A.IMA'), options=dict(cadrage='entier'))
     mkgif.convertir(gif, S('REF.IMA'), cadrage='entier', quiet=True)
     ok(octets(S('A.IMA')) == octets(S('REF.IMA')), 'GIF = mkgif.py')
+    # une vidéo convertie comme un GIF
+    base = a.faire('analyser', fichier=film)['anim']
+    opt = dict(debut=0.5, duree=1.0, fps=12)
+    r = a.faire('convertir', fichier=film, vers='anim', sortie=S('V.IMA'), options=opt)
+    mkgif.convertir(film, S('VREF.IMA'), cadrage='entier', fond=(0, 0, 0), quiet=True, verifier=True, video=opt)
+    d = mkgif.lire_ima(S('V.IMA'))
+    ok(octets(S('V.IMA')) == octets(S('VREF.IMA')) and d['scans'] == [5] * 12 and r['commande'] == 'run gif.imx v.ima', 'vidéo -> .IMA = mkgif.py, durées justes')
+    r = a.faire('apercu', fichier=film, vers='anim', options=opt, temps=1.0)
+    ok(r['image'] == 6 and (image(r) == mkgif.rendre_rgb(d['frames'][6], d['palette'])).all(), "aperçu de l'animation = image du .IMA")
+    r = a.faire('apercu', fichier=film, vers='anim', options=opt, temps=1e5)
+    ok(r['type'] == 'fini' and 'image' not in r, 'aperçu après la fin du film : la dernière image', r.get('message', ''))
+    r = a.faire('extrait', fichier=film, vers='anim', options=opt)
+    ok(r['type'] == 'fini' and r['secondes'] == 1.0 and not r['son'], "extrait de l'animation : une boucle")
+    ok(a.faire('apercu', fichier=gif, vers='anim').get('code') == 'demande' and a.faire('apercu', fichier=film, vers='x').get('code') == 'demande'
+       and base['duree'] == 5.0, 'vers : seulement « anim », seulement pour une vidéo')
     a.faire('convertir', fichier=S('テイカー.png'), sortie=S('A.F16'), options=dict(tramage='floyd'))
     ok(octets(S('A.F16')) == mkgfximg.pack(mkgfximg.convert(S('テイカー.png'), tramage='floyd')), 'image = mkgfximg.py')
     r = a.faire('convertir', fichier=CUBE, sortie=S('CUBE.IMX'))
