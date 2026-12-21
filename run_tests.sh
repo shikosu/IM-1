@@ -106,6 +106,9 @@ case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_fenetre_emu
 out=$(python3 outils/test_fenetre_emu.py 2>&1 | tail -1); echo "$out"   # fenetre du Mac : touches, conversion Swift, souris.asm par script (demande swiftc)
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+printf '%-21s ' test_rapide_emu
+out=$(python3 outils/test_rapide_emu.py 2>&1 | tail -1); echo "$out"   # coeur d'emulateur en C contre im1emu.py : ~1700 programmes aleatoires, moniteur, cube, gfx_2d, souris (5 a 25 min)
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_board_programs
 out=$(python3 outils/test_board_programs_emu.py 2>&1 | tail -1); echo "$out"   # programmes de test pour la carte : muldiv.asm (et panne detectee), couleurs.asm, clavier.asm
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac

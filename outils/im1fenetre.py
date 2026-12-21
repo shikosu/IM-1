@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""im1fenetre.py : lance un programme dans l'émulateur IM-1 (outils/im1emu.py) avec la carte graphique émulée (outils/gfx_card.py),
+"""im1fenetre.py : lance un programme dans l'émulateur IM-1 avec la carte graphique émulée (outils/gfx_card.py),
 montre l'écran dans une vraie fenêtre du Mac et lui transmet la souris et le clavier (rapport Irchystem 01 : SOU_ETAT, SOU_X, SOU_Y, TOUCHES).
 
 Usage :
@@ -12,7 +12,9 @@ MONITEUR (monitor_uart.hex, comme « g ADRESSE » depuis la ligne de commande : 
 programme qui commence plus bas (un .hex de moniteur, un .asm en .org 0) est lancé seul, au reset, sans moniteur.
 Options : --sd IMAGE, --moniteur FICHIER.hex, --etape N (étape de la carte graphique, 9 par défaut), --480 (carte en 480p), --direct (jamais de
 moniteur), --sans-souris (la souris n'est « prête » qu'au premier mouvement), --uart (affiche ce que le programme envoie à l'UART),
---vitesse X (1 = temps réel, 0 = aussi vite que possible).
+--vitesse X (1 = temps réel, 0 = aussi vite que possible), --reference (l'émulateur de référence en Python, outils/im1emu.py, ≈ 1 M instr/s ;
+par défaut : le cœur en C, outils/im1rapide.py, plus de 100 M instr/s en calcul), --timing actuel|nouveau|nouveau_saut2 (durées des instructions
+du cœur en C ; « actuel » = celles de im1emu.py).
 
 La fenêtre (outils/fenetre/main.swift, compilée au premier lancement par swiftc dans build/emu/im1fenetre ; rien à installer) :
   - l'écran fait 1280 × 720 ; un clic dans la fenêtre CAPTURE le pointeur (souris relative : dx, dy, boutons, comme une vraie), Ctrl + Alt le libère ;
@@ -48,6 +50,7 @@ import gfx_model as gm
 from gfx_card import GfxCard, SDRAM_WORDS
 from im1asm import Asm, AsmError, expand_includes
 from im1emu import IM1, SDCard, Session, Halt
+import im1rapide
 
 L_ECRAN, H_ECRAN = 1280, 720
 SWIFT_SRC = os.path.join(HERE, 'fenetre', 'main.swift')
@@ -143,25 +146,29 @@ def charger_programme(chemin):
 class Machine:
     """Le processeur, la carte graphique et ce qu'il faut pour les piloter."""
 
-    def __init__(self, programme, sd=None, moniteur=None, etape=9, p720=True, direct=False, souris_prete=True):
+    def __init__(self, programme, sd=None, moniteur=None, etape=9, p720=True, direct=False, souris_prete=True, reference=False, timing='actuel'):
         mem = charger_programme(programme)
         if not mem:
             raise SystemExit(f'{programme} : programme vide')
         if max(mem) >= 0x8000:
             raise SystemExit(f'{programme} : le programme déborde de la mémoire (adresse 0x{max(mem):04X}, 0x7FFF au plus)')
         self.nom = os.path.basename(programme)
-        self.gfx = GfxCard(etape=etape, p720=p720)
+        self.reference = reference                 # True : l'émulateur de référence en Python (im1emu.py) ; sinon le cœur en C (im1rapide.py)
+        self.gfx = GfxCard(etape=etape, p720=p720) if reference else im1rapide.GfxCardRapide(etape=etape, p720=p720)
         carte = SDCard.from_image(sd) if sd else None
         debut = min(mem)
         self.avec_moniteur = debut >= 0x1000 and not direct
         if self.avec_moniteur:
             moniteur = moniteur or os.path.join(ROOT, 'monitor_uart.hex')
-            self.cpu = Session(moniteur, carte, gfx=self.gfx).cpu          # démarre le moniteur jusqu'à son invite
+            if reference:
+                self.cpu = Session(moniteur, carte, gfx=self.gfx).cpu      # démarre le moniteur jusqu'à son invite
+            else:
+                self.cpu = im1rapide.SessionRapide(moniteur, carte, gfx=self.gfx, timing=timing).cpu
             for a, w in mem.items():
                 self.cpu.mem[a] = w & 0xFFFF
             self.cpu.uart_rx.extend(f'g {debut:X}\r'.encode())
         else:
-            self.cpu = IM1(carte)
+            self.cpu = IM1(carte) if reference else im1rapide.IM1Rapide(carte, timing=timing)
             self.cpu.gfx = self.gfx
             for a, w in mem.items():
                 self.cpu.mem[a] = w & 0xFFFF
@@ -180,10 +187,13 @@ class Machine:
 
     def tranche(self, n):
         """Exécute n instructions ; False si le processeur s'est arrêté (HALT)."""
-        step = self.cpu.step
         try:
-            for _ in range(n):
-                step()
+            if self.reference:
+                step = self.cpu.step
+                for _ in range(n):
+                    step()
+            else:                                          # le C : au plus n instructions, et jamais plus de 5 ms émulées d'un coup (souris, image, rythme)
+                self.cpu.run(n, self.cpu.cycles + self.cpu.clk_hz // 200)
         except Halt:
             return False
         return True
@@ -191,6 +201,12 @@ class Machine:
     def avancer_jusqu_a(self, cycles):
         """Exécute jusqu'au cycle `cycles` (± une instruction) ; arrêté par HALT, le temps passe quand même."""
         cpu = self.cpu
+        if not self.reference:
+            try:
+                cpu.run(1 << 60, cycles)
+            except Halt:
+                cpu.cycles = max(cpu.cycles, cycles)
+            return
         while cpu.cycles < cycles:
             if cpu.halted or not self.tranche(max(1, (cycles - cpu.cycles) // 40)):
                 cpu.cycles = max(cpu.cycles, cycles)
@@ -291,8 +307,18 @@ def f16_plein_ecran(gfx, cycles):
     if disp & 3 != 1 or disp & 4 or (w & ~1) != L_ECRAN or h != H_ECRAN:
         return None
     n = L_ECRAN * H_ECRAN
+    a = ((bh << 16) | bl) & (SDRAM_WORDS - 1)
+    texte = bool(disp & 8 and not vreg[2] & 1)
+    if hasattr(gfx, 'pixels_f16'):                         # carte rapide : SDRAM plate, sans copie ; le texte par-dessus est fait en C
+        out = gfx.pixels_f16(a, n).reshape(H_ECRAN, L_ECRAN)
+        if not texte:
+            return Image('F', out.copy())
+        cc = vreg[1]
+        cur = bool(cc & 1 and (not cc & 2 or (gfx.frame(cycles) >> 5) & 1) and vreg[0] < 2400)
+        pal24 = np.array([((c >> 16) & 255, (c >> 8) & 255, c & 255) for c in gm.palette24((vreg[2] >> 3) & 1, pal)], dtype=np.uint8)
+        return Image('R', im1rapide.compose(out, gfx.vram, gfx.font, pal24, cur, vreg[0]))
     out = np.empty(n, dtype=np.uint16)
-    a, i = ((bh << 16) | bl) & (SDRAM_WORDS - 1), 0
+    i = 0
     while i < n:
         off = a & 0xFFF
         k = min(n - i, 0x1000 - off)
@@ -300,7 +326,7 @@ def f16_plein_ecran(gfx, cycles):
         i += k
         a = (a + k) & (SDRAM_WORDS - 1)
     out = out.reshape(H_ECRAN, L_ECRAN)
-    if not (disp & 8 and not vreg[2] & 1):                 # pas de texte par-dessus : l'image seule, en RGB565
+    if not texte:                                          # pas de texte par-dessus : l'image seule, en RGB565
         return Image('F', out)
     masque, encre = texte_par_dessus(gfx, cycles, vreg, pal)
     return Image('R', np.where(masque[:, :, None], encre, lut565()[out]))
@@ -515,7 +541,7 @@ def boucle_fenetre(m, vitesse=1.0, uart=False, ecrire=print):
     debut_total, instr0, envoyees, calculees = t0, cpu.instr, 0, 0
     try:
         while not win.ferme:
-            if not arret and not m.tranche(3000):
+            if not arret and not m.tranche(3000 if m.reference else 1_000_000):
                 arret = True
                 ecrire(f'HALT : {cpu.dump_state()}')
             # ce que la fenêtre a à dire : souris et touches du Mac
@@ -558,7 +584,7 @@ def boucle_fenetre(m, vitesse=1.0, uart=False, ecrire=print):
                     derniere = img
                     envoyees += 1
                 cout = time.monotonic() - debut
-                prochaine_image = now + max(1 / 30, 6 * cout)      # au plus ~15 % du temps passé à l'image
+                prochaine_image = now + max(1 / 60, 6 * cout)      # au plus ~15 % du temps passé à l image
             t = titre_fenetre(m.nom, capturee, vit, arret)
             if t != titre_envoye:
                 win.titre(t)
@@ -583,6 +609,8 @@ def main(argv=None):
     ap.add_argument('--direct', action='store_true', help='ne jamais passer par le moniteur : le programme démarre au reset (PC = 0)')
     ap.add_argument('--sans-souris', action='store_true', help='souris pas « prête » avant le premier mouvement')
     ap.add_argument('--uart', action='store_true', help='affiche sur la sortie standard ce que le programme envoie à l\'UART')
+    ap.add_argument('--reference', action='store_true', help='l\'émulateur de référence en Python (im1emu.py, ≈ 1 M instr/s) au lieu du cœur en C')
+    ap.add_argument('--timing', default='actuel', choices=sorted(im1rapide.TIMINGS), help='durées des instructions du cœur en C (défaut : actuel)')
     ap.add_argument('--vitesse', type=float, default=1.0, help='1 = temps réel (défaut), 2 = deux fois plus vite, 0 = sans limite')
     ap.add_argument('--script', help='sans fenêtre : rejoue ce fichier d\'événements (voir l\'en-tête de ce programme)')
     ap.add_argument('--capture', metavar='PNG', help='sans fenêtre : enregistre l\'écran dans ce PNG à la fin')
@@ -593,7 +621,8 @@ def main(argv=None):
     if a.sd and not os.path.exists(a.sd):
         raise SystemExit(f'{a.sd} : image de carte SD introuvable')
     try:
-        m = Machine(a.programme, sd=a.sd, moniteur=a.moniteur, etape=a.etape, p720=not a.p480, direct=a.direct, souris_prete=not a.sans_souris)
+        m = Machine(a.programme, sd=a.sd, moniteur=a.moniteur, etape=a.etape, p720=not a.p480, direct=a.direct, souris_prete=not a.sans_souris,
+                    reference=a.reference, timing=a.timing)
     except AsmError as e:
         raise SystemExit(f"erreur d'assemblage : {e}")
     if a.script or a.capture or a.duree is not None:
