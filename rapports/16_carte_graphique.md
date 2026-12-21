@@ -822,6 +822,20 @@ l'étape 9 (largeurs passées à 5 bits, chemin de la couleur). `mutants.py` les
 n'étaient pas relancés à chaque étape (règle « seulement la série de l'étape », §14) : leurs motifs sont corrigés, et les
 quatre sont de nouveau détectés (D10, T03, T15 par tb_gtri_rej, G33 par tb_ggeo54). D'où la série complète de l'étape 10.
 
+**Mise en route, dans l'ordre (fiche d'essai de l'étape 9)**
+
+1. Bitstream de la carte graphique de l'étape 9 (`sh gfx/gw_build.sh gfx/build_gfx.tcl <dossier>`) ; carte CPU inchangée
+   depuis l'étape 8 ; les trois cartes reliées comme au §20.3, écran HDMI sur la carte graphique.
+2. `python3 outils/im1send.py exemples/gfx_tex.asm --follow` (ou `run gfx_tex.imx`).
+3. Contrôle de l'image fixe : sur l'UART, `GFX_CERR` = 0 (0x15 et 0x16 connus : sinon la carte est encore celle de
+   l'étape 8), `GFX_LOST` = 0, `GFX_REJ` = 2 (deux rejets mis exprès), pixels relus par la fenêtre 0xE000 tous justes.
+   Un écart arrête le programme avec « RESULTAT : ECHEC (...) » : relancer d'abord `gfx_cube.asm` (§26.4).
+4. Démo : un cube texturé (damier 32 × 32 et trois marqueurs) qui tourne, ombré en Gouraud. **Les dégradés ne doivent
+   pas montrer de bandes** (tramage) ; le damier ne doit pas « nager » sur une face (u, v interpolés comme z) ; aucune
+   déchirure, une image par trame. Puis « RESULTAT : OK » ; une touche rend la main au moniteur.
+5. GAO, si une texture est fausse : observer `tu`, `tv` et l'adresse de lecture de `im1gfx_texmem` sur un pixel connu
+   (les 96 points de contrôle de la démo sont dans sa table `CHK` : x, y, valeur attendue).
+
 ### 15.4 9e — transparence 50 % (règle exacte)
 
 **Décision** (mesures après 9a + 9b, 720p : 12 994 cases = 62,7 % ; 20 BSRAM ; marge +1,006 ns) : 9c **non lancé**
@@ -896,6 +910,20 @@ détectés**, chaque banc en détecte au moins un (card : C01-C03 ; mon : C04, C
 Suite complète, étape 9 + étape 11 (`run_tests_par.py -j 6`, 156 tests) : **tous passent, 2 763 s**
 (tb_cpuvid0_prog 151 s, tb_cpuvid0_mon 309 s, tb_cpuvid0_card 356 s). Contrôle croisé avec l'étape 8 non commitée de la carte E/S (`im1_ref.v` est touché ; `im1emu.py`, `run_tests.sh` et `tb_system_ref.v` fusionnés par `git merge-file` sans conflit) : **165 tests, tous passent, 2 659 s**.
 Non vérifié : rien n'a tourné sur la vraie carte.
+
+**Mise en route, dans l'ordre (fiche d'essai de l'étape 11)**
+
+1. Carte CPU avec `CPU_VIDEO = 1` d'abord (`sh outils/gw_build_cpu.sh 1 <dossier>`) : tout doit marcher comme à
+   l'étape 8 (moniteur sur les deux écrans).
+2. Carte CPU avec `CPU_VIDEO = 0` (`sh outils/gw_build_cpu.sh 0 <dossier>` : macro `IM1R_NO_HDMI`, lignes `tmds_` retirées
+   du `.cst`) ; rapport de gw_sh : 40/46 BSRAM, 0 OSER10. **Ne pas brancher d'écran sur la carte CPU.**
+3. Les trois cartes reliées (§20.3) : le moniteur apparaît sur l'écran de la carte graphique et répond au clavier
+   (carte E/S) et à l'UART.
+4. `run play.imx` : le film passe sans déchirure sur la carte graphique, à la même vitesse qu'avec `CPU_VIDEO = 1`
+   (`VID_FRAME` avance par le compteur local). Puis `vi` et `couleurs` : même image qu'à l'étape 8 sur la carte graphique
+   (couleur par case : les attributs sont relus à travers la liaison).
+5. Débrancher la nappe de la carte graphique : le moniteur répond toujours sur l'UART (rien ne se fige ; une lecture
+   d'attribut rend 0).
 
 ---
 
