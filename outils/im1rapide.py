@@ -40,6 +40,7 @@ sys.path.insert(0, HERE)
 import numpy as np
 import gfx_model
 from gfx_model import Moteur
+import gfx_card
 from gfx_card import GfxCard, SDRAM_WORDS, WIN_WORDS
 from im1emu import IM1, Session, Halt, MASK, SDRAM_WORDS as CPU_SDRAM_WORDS, EXT_WORDS, FRAME_CYCLES, VFRAME_FIRST, FB_LINE0
 
@@ -511,7 +512,7 @@ class IM1Rapide(IM1):
                 c.append(int(g.cur_end))                                   # (arrondi vers le bas : sûr)
             q = g.cmds
             if q:
-                n = (gfx_model.LONGUEURS_TEX if g.etape >= 9 else gfx_model.LONGUEURS).get(q[0][1] >> 8, 1)
+                n = gfx_card.longueurs_etape(g.etape).get(q[0][1] >> 8, 1)
                 if len(q) >= n:
                     c.append(int(max(g.eng_t, q[n - 1][0])))
         if autotest and g.etape >= 3:
@@ -842,7 +843,7 @@ class GfxCardRapide(GfxCard):
         gc.st_start, gc.st_end, gc.st_err, gc.p720 = self.st_start, self.st_end, int(bool(self.st_err)), int(bool(self.p720))
         gc.vf_base = self.vf_base
         if self._clen_etape != self.etape:
-            tab = gfx_model.LONGUEURS_TEX if self.etape >= 9 else gfx_model.LONGUEURS
+            tab = gfx_card.longueurs_etape(self.etape)
             for k in range(256):
                 gc.clen[k] = tab.get(k, 1)
             self._clen_etape = self.etape
@@ -870,7 +871,7 @@ class GfxCardRapide(GfxCard):
         old = self.model
         if old is not None:
             self.model = MoteurRapide(self, old.mem, tri_2d=self.etape >= 6, geo=self.etape >= 7, tex=self.etape >= 9,
-                                      transp=self.etape >= 9, tex_mem=old.tex_mem)
+                                      transp=self.etape >= 9, ligne_v=self.etape >= 10, tex_mem=old.tex_mem)
 
     def pixels_f16(self, base, n):
         """n mots de la SDRAM à partir de A16 = base (tableau numpy uint16, sans copie si la zone ne repasse pas par 0)."""

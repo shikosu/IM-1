@@ -106,6 +106,12 @@ case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_fenetre_emu
 out=$(python3 outils/test_fenetre_emu.py 2>&1 | tail -1); echo "$out"   # fenetre du Mac : touches, conversion Swift, souris.asm par script (demande swiftc)
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+printf '%-21s ' test_gfx_ligne_v_emu
+out=$(python3 outils/test_gfx_ligne_v_emu.py 2>&1 | tail -1); echo "$out"   # LINE_V (0x17, rapport 04 d'Irchystem) : modele, carte, GFX_STAT[11], mutants (environ 1 min)
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+printf '%-21s ' test_gfx_fil_emu
+out=$(python3 outils/test_gfx_fil_emu.py 2>&1 | tail -1); echo "$out"   # gfx_fil.asm : cube et grille en fil de fer, ecran = image reconstruite independamment
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_rapide_emu
 out=$(python3 outils/test_rapide_emu.py 2>&1 | tail -1); echo "$out"   # coeur d'emulateur en C contre im1emu.py : ~1700 programmes aleatoires, moniteur, cube, gfx_2d, souris (5 a 25 min)
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
