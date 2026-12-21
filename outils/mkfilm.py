@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mkfilm.py — PROTOTYPE : vidéo → film 320 × 180 en 65 536 couleurs pour la carte graphique (lecteur : exemples/film.asm).
+"""mkfilm.py : vidéo → film 320 × 180 en 65 536 couleurs pour la carte graphique (lecteur : exemples/film.asm).
 
 Fichier : en-tête de 256 mots ('IM','V2', version 1, largeur 320, hauteur 180, images/s, 15 750 Hz, nombre d'images (bas, haut),
 drapeaux [0] = son), puis un enregistrement par image. Mots de 16 bits, octet haut d'abord. L'image est coupée en blocs de 8 × 8
@@ -14,10 +14,11 @@ drapeaux [0] = son), puis un enregistrement par image. Mots de 16 bits, octet ha
 
   place = rangée [15:11], colonne [10:5], longueur de la suite − 1 [4:0] (suites seulement, sinon 0)
 
+De 24 à 30 images par seconde ; la ligne de commande fait toujours 30, l'appli IM-1 Convert (outils/im1convert.py) laisse choisir.
 Usage : python3 outils/mkfilm.py video.mp4 FILM.IMV [--debut s] [--duree s]
 Environ 90 images par seconde sur un Mac M5 : 3 fois plus vite que la vidéo.
 """
-import os, sys, time
+import os, sys, time, zlib
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -34,6 +35,8 @@ GRIS = np.array([.3, .59, .11], np.float32)
 INCHANGE, DEPLACE, UNI, DEUX, QUATRE, BRUT = range(6)
 MOTS = np.array([0, 2, 2, 7, 13, 65])
 COUT = np.array([0, 320, 280, 1300, 1890, 5520])      # cycles du CPU par bloc (ou par suite), MESURÉS dans l'émulateur (test_film_emu.py)
+FPS_MIN, FPS_MAX = 24, 30                 # moins : 3 tranches de son débordent la FIFO de 1 024 mots ; plus : la carte graphique ne suit pas
+RETRAIT = 256                             # sous 30 images/s, le son est livré 256 échantillons moins en avance (voir son() dans ecrire)
 BUDGET, MOTS_MAX = 520_000, 5500         # par image, sur 840 000 cycles à 30 images par seconde
 LAMBDA_MIN = 0.05                        # prix d'un cycle, en erreur, quand la place ne manque pas
 LIGNE, COLONNE = np.mgrid[0:BY, 0:BX].reshape(2, -1)
@@ -206,27 +209,36 @@ def encoder(prep, prev, budget=BUDGET, mots_max=MOTS_MAX):
     return np.concatenate(out).astype(np.uint16), image(R), dict(cycles=cycles, mots=mots, blocs=np.bincount(k, minlength=6))
 
 
-def images_video(src, debut=None, duree=None, fps=30):
-    vf = f'fps={fps},scale={W}:{H}:force_original_aspect_ratio=decrease:flags=area,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:black,format=rgb24'
+def images_video(src, debut=None, duree=None, fps=30, contraste=1.0, gamma=1.0, saturation=1.0):
+    """Générateur : chaque image = tableau (HP, W, 3) de nombres de 0 à 255 (bandes noires si la vidéo n'est pas en 16:9)."""
+    vf = f'fps={fps},scale={W}:{H}:force_original_aspect_ratio=decrease:flags=area,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:black'
+    if contraste != 1.0 or gamma != 1.0 or saturation != 1.0:
+        vf += f',eq=contrast={contraste}:gamma={gamma}:saturation={saturation}'
+    vf += ',format=rgb24'
     cmd = [mkimv.ffmpeg_path(), '-v', 'error'] + (['-ss', str(debut)] if debut else []) + (['-t', str(duree)] if duree else [])
     for x in mkimv.images_brutes(cmd + ['-i', src, '-an', '-vf', vf, '-f', 'rawvideo', '-'], W * H * 3):
         yield np.pad(np.frombuffer(x, np.uint8).reshape(H, W, 3), ((0, HP - H), (0, 0), (0, 0)), 'edge').astype(np.float32)
 
 
-def ecrire(dst, images, pcm=b'', fps=30, progres=None, **reglages):
+def ecrire(dst, images, pcm=b'', fps=30, progres=None, verifier=False, **reglages):
     """images : itérable de tableaux (HP, W, 3), lues au fur et à mesure ; pcm : échantillons de 8 bits à 15 750 Hz.
     progres(images faites) est appelée après chaque image ; pour annuler, elle lève une exception. → liste des statistiques.
-    Le fichier ne prend son nom qu'une fois complet."""
+    verifier : relit le fichier avec le décodeur séparé et compare chaque image. Le fichier ne prend son nom qu'une fois complet."""
+    if not FPS_MIN <= fps <= FPS_MAX:
+        raise SystemExit(f'ce format demande {FPS_MIN} à {FPS_MAX} images par seconde')
     def son(k):
-        a, z = (i * FS // fps // 2 * 2 for i in (k, k + 1))
+        # Le lecteur garde jusqu'à 3 tranches d'avance. Quand 60 / fps n'est pas entier, une image paraît jusqu'à un balayage trop tôt
+        # (131 mots de son) : à 24 ou 25 images/s la FIFO débordait. Les 16 dernières ms du film n'ont donc pas de son.
+        a, z = (max(0, i * FS // fps // 2 * 2 - (RETRAIT if fps < 30 else 0)) for i in (k, k + 1))
         return np.frombuffer(pcm[a:z].ljust(z - a, b'\x80'), '>u2') if pcm else np.zeros(0, '>u2')
-    prev, st = np.zeros((HP, W, 3), np.float32), []
+    prev, st, attendu = np.zeros((HP, W, 3), np.float32), [], []
     part = dst + '.part'
+    images = iter(images)
     pool = ThreadPoolExecutor(1)        # un fil prépare les images suivantes ; mesuré : 2 fils ou plus se gênent et ralentissent
     try:
         with open(part, 'wb') as f:
             f.write(bytes(512))
-            images, avant, file = iter(images), prev, deque()
+            avant, file = prev, deque()
             while True:
                 while len(file) < 8 and (t := next(images, None)) is not None:
                     file.append(pool.submit(preparer, t, avant))
@@ -237,15 +249,28 @@ def ecrire(dst, images, pcm=b'', fps=30, progres=None, **reglages):
                 a = son(len(st))
                 f.write(np.concatenate([[len(a)], a, v]).astype('>u2').tobytes())
                 st.append(dict(s, son=len(a)))
+                if verifier:
+                    attendu.append((zlib.crc32(mots565(prev).tobytes()), zlib.crc32(a.tobytes())))
                 if progres:
                     progres(len(st))
+            if not st:
+                raise SystemExit('aucune image lue')
             f.write(bytes(-f.tell() % 512))
             h = np.zeros(256, '>u2')
             h[:10] = [*MAGIC, 1, W, H, fps, FS, len(st) & 0xFFFF, len(st) >> 16, 1 if pcm else 0]
             f.seek(0)
             f.write(h.tobytes())
+        if verifier:
+            it = lire(part)
+            next(it)
+            for k, (e, a) in enumerate(it):
+                if progres:
+                    progres(len(st))                               # (pour pouvoir annuler)
+                if (zlib.crc32(e.tobytes()), zlib.crc32(a.astype('>u2').tobytes())) != attendu[k]:
+                    raise SystemExit(f"vérification : l'image {k} relue n'est pas celle qui a été écrite")
         os.replace(part, dst)
     finally:
+        getattr(images, 'close', int)()                            # arrête ffmpeg tout de suite
         pool.shutdown(cancel_futures=True)
         if os.path.exists(part):
             os.unlink(part)
@@ -309,5 +334,5 @@ if __name__ == '__main__':
     def montrer(n):
         if sys.stderr.isatty() and n % 15 == 0:
             print(f'\r  {n} / {total} images, {n / (time.monotonic() - t0):.0f} par seconde ', end='', file=sys.stderr, flush=True)
-    st = ecrire(a.sortie, images_video(a.source, a.debut, a.duree), mkimv.audio_samples(a.source, a.debut, a.duree), progres=montrer)
+    st = ecrire(a.sortie, images_video(a.source, a.debut, a.duree), mkimv.audio_samples(a.source, a.debut, a.duree), progres=montrer, verifier=True)
     print(f'{a.sortie} : {len(st)} images, {os.path.getsize(a.sortie)} octets, {np.mean([s["mots"] for s in st]):.0f} mots par image en moyenne, {time.monotonic() - t0:.0f} s')
