@@ -625,14 +625,11 @@ check('F16 de 96 x 54 : dans la SDRAM de la carte à partir de A16 0x100000, mot
 sr = st['snap_res']
 if sr:
     t_r, scr, vr_, dstate = sr
-    check('F16 de 96 x 54 : image montrée en x2 (192 x 108 au centre, base 0x10 = A16 0x100000, DISP_W = 96, DISP_H = 54) avec le texte par-dessus',
-          dstate[0] == 13 and dstate[1] == 0x10 and dstate[3:5] == (96, 54), str(dstate[:5]))
+    check('F16 de 96 x 54 : image montrée en x2 (192 x 108 au centre, base 0x10 = A16 0x100000, DISP_W = 96, DISP_H = 54), sans le texte',
+          dstate[0] == 5 and dstate[1] == 0x10 and dstate[3:5] == (96, 54), str(dstate[:5]))
     big = exp_render(img_small, 1, '720')
-    opq = arr(gm.text('720', vr_, 0, 0, 0))
-    msk = gm.text('720', vr_, 0, 0, 0, overlay=True)
-    mk = np.array([[v is not None for v in r] for r in msk])
-    want = np.where(mk, opq, big)
-    check('F16 de 96 x 54 : écran = image x2 centrée + texte par-dessus', same(scr, want), first_diff(scr, want))
+    want = big
+    check('F16 de 96 x 54 : écran = image x2 centrée seule (aucun texte)', same(scr, want), first_diff(scr, want))
 else:
     check('F16 de 96 x 54 : instantané de l\'écran', False, 'pas d\'instantané')
 
@@ -640,14 +637,11 @@ wide = mkgfximg.convert(srcp, 650, 40, 'etirer', 'aucun')
 g2 = GfxCard(etape=4)
 st, _ = sd_load_run({'LARGE.F16': mkgfximg.pack(wide)}, 'run gfx_img.imx large.f16', g2, snap=True)
 sr = st['snap_res']
-check('F16 de 650 x 40 (plus large que 640) : montrée en x1 (GFX_DISP = 9), chargée juste', 'RESULTAT : OK' in st['out'] and sr is not None and sr[3][0] == 9
+check('F16 de 650 x 40 (plus large que 640) : montrée en x1 (GFX_DISP = 1), chargée juste', 'RESULTAT : OK' in st['out'] and sr is not None and sr[3][0] == 1
       and np.array(g2.sdram_read(0x100000, 650 * 40), dtype=np.uint16).reshape(40, 650).tolist() == wide.tolist(), st['out'][-400:])
 if sr:
-    opq = arr(gm.text('720', sr[2], 0, 0, 0))
-    msk = gm.text('720', sr[2], 0, 0, 0, overlay=True)
-    mk = np.array([[v is not None for v in r] for r in msk])
-    want = np.where(mk, opq, exp_render(wide, 0, '720'))
-    check('F16 de 650 x 40 : écran = image x1 centrée (noir autour) + texte par-dessus', same(sr[1], want), first_diff(sr[1], want))
+    want = exp_render(wide, 0, '720')
+    check('F16 de 650 x 40 : écran = image x1 centrée (noir autour) seule (aucun texte)', same(sr[1], want), first_diff(sr[1], want))
 
 full = mkgfximg.convert(srcp, 640, 360, 'cadrer', 'floyd')
 g3 = GfxCard(etape=4)
@@ -655,14 +649,11 @@ t = time.time()
 st, _ = sd_load_run({'PLEIN.F16': mkgfximg.pack(full)}, 'run gfx_img.imx plein.f16', g3)
 check('F16 de 640 x 360 (plein format) : OK, SDRAM = fichier mot pour mot (230 400 mots), x2 plein écran', 'RESULTAT : OK' in st['out']
       and np.array(g3.sdram_read(0x100000, 640 * 360), dtype=np.uint16).reshape(360, 640).tolist() == full.tolist()
-      and st['snap_res'] is not None and st['snap_res'][3][0] == 13, st['out'][-400:])
+      and st['snap_res'] is not None and st['snap_res'][3][0] == 5, st['out'][-400:])
 if st['snap_res']:
     t_r, scr, vr_, dstate = st['snap_res']
-    opq = arr(gm.text('720', vr_, 0, 0, 0))
-    msk = gm.text('720', vr_, 0, 0, 0, overlay=True)
-    mk = np.array([[v is not None for v in r] for r in msk])
-    want = np.where(mk, opq, exp_render(full, 1, '720'))
-    check('F16 de 640 x 360 : écran = image x2 plein écran + texte par-dessus (sur l\'image)', same(scr, want), first_diff(scr, want))
+    want = exp_render(full, 1, '720')
+    check('F16 de 640 x 360 : écran = image x2 plein écran seule (aucun texte)', same(scr, want), first_diff(scr, want))
 sec = (st['cpu'].cycles) / 25.2e6
 print(f'      ({time.time() - t:.0f} s de calcul, {sec:.1f} s simulées)')
 

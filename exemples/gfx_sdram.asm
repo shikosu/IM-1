@@ -295,6 +295,7 @@ relance: PUSH R7
         ADDI R3, R3, 2
 rl_w:   LW   R4, 0(R5)            ; on laisse passer 1 a 2 ms : GFX_STAT[8] a le temps de retomber
         SUB  R4, R4, R3
+        TST  R4                   ; V = 0 : le signe de l'ecart seul (juste aussi quand le compteur passe 0x8000)
         BLT  rl_w
         CALL waitfin
         TST  R1

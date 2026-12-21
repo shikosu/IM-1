@@ -115,7 +115,10 @@ module glink_harness #(
     // ---------------- les fils ----------------
     wire g_clk, g_rst_n, g_req, g_we;
     assign #(DCLK) g_clk   = ~clk;        // horloge envoyée INVERSÉE (im1r_top : bus_clk = ~clk_pix)
-    assign #(DFWD) g_rst_n = rst_n;
+    reg  rst_par = 1'b0;                  // 1 = parasite sur le fil RST_N, à la broche de la carte graphique (le pont ne le voit pas)
+    wire rst_fil;
+    assign #(DFWD) rst_fil = rst_n;
+    assign g_rst_n = rst_fil & ~rst_par;
     assign #(DFWD) g_req   = req_w;
     assign #(DFWD) g_we    = we_w;
     wire [7:0] cpu_drv_at_g;
@@ -448,6 +451,20 @@ module glink_harness #(
             rdchk(A_CNT, cnt_b + 16'd3, 16'hFFFF, "GFX_CNT : les paquets mal formes ne comptent pas");
             wr(A_TEST, 16'hC3C3);
             rdchk(A_TEST, 16'hC3C3, 16'hFFFF, "la liaison repart apres les paquets mal formes");
+
+            // ---- 6b. parasites courts sur RST_N (vus sur les vraies cartes, §28.6) : la carte ne doit PAS être remise à zéro ----
+            //  40 parasites de 1 à 150 ns, à des instants différents, pendant des lectures ; témoins dans les deux domaines.
+            wr(A_TEST, 16'h5AA5); wr(A_WIN, 16'h0155);
+            for (k = 0; k < 40; k = k + 1) begin
+                fork
+                    begin #(3.7 * k); rst_par = 1; #((k % 4 == 0) ? 1.0 : (k % 4 == 1) ? 8.0 : (k % 4 == 2) ? 40.0 : 150.0); rst_par = 0; end
+                    rdchk(A_TEST, 16'h5AA5, 16'hFFFF, "GFX_TEST garde sa valeur malgre un parasite sur RST_N");
+                join
+                @(negedge clk);
+                rdchk(A_WIN, 16'h0155, 16'h03FF, "GWIN_BANK garde sa valeur malgre un parasite sur RST_N");
+            end
+            rdchk(A_CNT, n_pk[15:0] + 16'd1, 16'hFFFF, "GFX_CNT ne revient pas a 0 sur un parasite de RST_N");
+            wr(A_WIN, 16'h0000);
 
             // ---- 7. bus_rst_n = 0 pendant le trafic : registres du bus et du cœur aux valeurs de reset ----
             //  8 écritures (registres du cœur et du bus) entassées dans la FIFO (bus_free = 0), puis le bus est rendu :
@@ -963,6 +980,7 @@ endmodule
 module glink_sys #(parameter GFX_PRESENT = 1) ();
     localparam real D = 6.0;
     localparam NLOOP = 100;              // = .equ NLOOP de exemples/gfx_link_sim.asm
+    localparam NWIN  = 64;                 // mots par page dans l'essai de la fenêtre 0xE000 (= NWIN du programme)
     reg clk27 = 0, clk_core = 0, clk_pg = 0, rst_loc_n = 0;
     always #18.5185 clk27 = ~clk27;
     always #6.7340 clk_core = ~clk_core;
@@ -1032,15 +1050,42 @@ module glink_sys #(parameter GFX_PRESENT = 1) ();
         assign bus_g = es_drv_at_g;
         assign bus_g = g_drv;
         assign g_drv = g_ad_oe ? g_ad_o : 8'hzz;
+        wire        sd_cke, sd_cs_n, sd_ras_n, sd_cas_n, sd_we_n, sd_dq_oe;
+        wire [10:0] sd_addr;
+        wire [1:0]  sd_ba;
+        wire [3:0]  sd_dqm;
+        wire [31:0] sd_dq_o;
+        reg  [31:0] sd_dq_i = 32'hz;
         im1gfx_core #(.VIDEO_720P(1), .SIM_PETIT(1), .SELFTEST_WORDS(64)) gfx (
             .bus_clk(g_clk), .bus_rst_n(g_rst_n), .bus_req(g_req), .bus_we(g_we),
             .bus_ad_i(bus_g), .bus_ad_o(g_ad_o), .bus_ad_oe(g_ad_oe), .bus_ack(g_ack), .bus_rdy_n(g_rdy_n),
             .clk_core(clk_core), .clk_pix(clk_pg), .rst_loc_n(rst_loc_n),
             .pll_vid_lock(1'b1), .pll_core_lock(1'b1),
             .tmds_r(), .tmds_g(), .tmds_b(), .dbg_rgb(), .dbg_de(), .dbg_hs(), .dbg_vs(),
-            .sd_cke(), .sd_cs_n(), .sd_ras_n(), .sd_cas_n(), .sd_we_n(), .sd_addr(), .sd_ba(), .sd_dqm(),
-            .sd_dq_i(32'd0), .sd_dq_o(), .sd_dq_oe(), .leds()
+            .sd_cke(sd_cke), .sd_cs_n(sd_cs_n), .sd_ras_n(sd_ras_n), .sd_cas_n(sd_cas_n), .sd_we_n(sd_we_n),
+            .sd_addr(sd_addr), .sd_ba(sd_ba), .sd_dqm(sd_dqm),
+            .sd_dq_i(sd_dq_i), .sd_dq_o(sd_dq_o), .sd_dq_oe(sd_dq_oe), .leds()
         );
+        // la puce SDRAM de la carte graphique (fils de 1 ns, comme tb_gher) : la fenêtre 0xE000 y écrit et y relit
+        wire        chip_clk;
+        assign #(1.0) chip_clk = ~clk_core;
+        reg         c_cke = 1, c_cs_n = 1, c_ras_n = 1, c_cas_n = 1, c_we_n = 1;
+        reg  [10:0] c_addr = 0; reg [1:0] c_ba = 0; reg [3:0] c_dqm = 4'hF; reg [31:0] c_dq_t = 32'hz;
+        always @(sd_cke)   c_cke   <= #(1.0) sd_cke;
+        always @(sd_cs_n)  c_cs_n  <= #(1.0) sd_cs_n;
+        always @(sd_ras_n) c_ras_n <= #(1.0) sd_ras_n;
+        always @(sd_cas_n) c_cas_n <= #(1.0) sd_cas_n;
+        always @(sd_we_n)  c_we_n  <= #(1.0) sd_we_n;
+        always @(sd_addr)  c_addr  <= #(1.0) sd_addr;
+        always @(sd_ba)    c_ba    <= #(1.0) sd_ba;
+        always @(sd_dqm)   c_dqm   <= #(1.0) sd_dqm;
+        always @(sd_dq_oe or sd_dq_o) c_dq_t <= #(1.0) (sd_dq_oe ? sd_dq_o : 32'hz);
+        tri [31:0] dq_chip;
+        assign dq_chip = c_dq_t;
+        always @(dq_chip) sd_dq_i <= #(1.0) dq_chip;
+        em638325_rafale m (
+            .clk(chip_clk), .cke(c_cke), .cs_n(c_cs_n), .ras_n(c_ras_n), .cas_n(c_cas_n), .we_n(c_we_n),
+            .dqm(c_dqm), .ba(c_ba), .a(c_addr), .dq(dq_chip));
         assign #(D) g_drv_at_cpu = g_drv;
         assign #(D) g_drv_at_es = g_drv;
         assign #(D) ack_gfx = g_ack;
@@ -1095,6 +1140,8 @@ module glink_sys #(parameter GFX_PRESENT = 1) ();
             chk(16'h0F89, 16'h0000, 16'hFFFF, "GFX_ERR");
             chk(16'h0F8A, 2 * NLOOP + 23, 16'hFFFF, "GFX_CNT (2 x NLOOP + 23, se compte lui-meme)");
             chk(16'h0F8D, 16'h0005, 16'hFFFF, "LINK_STAT a la fin (bits 1 et 3 = 0 : aucun delai depasse)");
+            chk(16'h0F90, 16'h0000, 16'hFFFF, "mots faux par la fenetre 0xE000 (GFX_WIN de im1r_top)");
+            chk(16'h0F91, 16'h6AAA + NWIN - 1, 16'hFFFF, "fenetre 0xE000 : dernier mot relu");
         end else begin
             chk(16'h0F80, 16'h0001, 16'hFFFF, "LINK_STAT (graphique absente)");
             chk(16'h0F81, 16'h0000, 16'hFFFF, "GFX_ID (absente : 0)");
@@ -1106,6 +1153,8 @@ module glink_sys #(parameter GFX_PRESENT = 1) ();
             chk(16'h0F89, 16'h0000, 16'hFFFF, "GFX_ERR (absente : 0)");
             chk(16'h0F8A, 16'h0000, 16'hFFFF, "GFX_CNT (absente : 0)");
             chk(16'h0F8D, 16'h0001, 16'hFFFF, "LINK_STAT a la fin (bit 3 = 0 : aucun delai maximum)");
+            chk(16'h0F90, 2 * NWIN, 16'hFFFF, "fenetre 0xE000 sans carte : tous les mots faux, sans blocage");
+            chk(16'h0F91, 16'h0000, 16'hFFFF, "fenetre 0xE000 sans carte : lit 0");
             // aucune attente de délai maximum (une seule = 2,6 ms) : le programme entier tient en ≈ 2 ms
             if (t_end > 4_000_000) begin err = err + 1; $display("  ERREUR : trop long, le pont a attendu la carte absente"); end
         end

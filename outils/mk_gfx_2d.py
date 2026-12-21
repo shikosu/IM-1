@@ -75,7 +75,7 @@ mem=np.zeros(1<<22,dtype=np.uint16); m=gm.Moteur(mem)
 m.execute(T_INIT); p0=m.compteurs['pix']
 m.execute(T_SHEET); m.execute(T_TEST)
 tot=m.compteurs['pix']
-EXPPIX=(tot//256)-(p0//256)
+EXPPIX=(tot-p0)//256          # le plus petit résultat possible ; EXPPIX + 1 si le reste laissé par les pixels d'avant (GFX_PIX le garde) fait franchir un multiple de 256
 assert m.compteurs['cerr']==EXP_CERR, m.compteurs
 def px(x,y,base=B0,w=640): return int(mem[base+y*w+x])
 # points de contrôle

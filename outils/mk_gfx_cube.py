@@ -142,7 +142,7 @@ def rejets(words, avant=()):
 
 
 RJT, PIXT, P0, MEMT = rejets(T_TEST, T_INIT)
-EXPPIX = ((P0 + PIXT) // 256) - (P0 // 256)
+EXPPIX = PIXT // 256          # le plus petit résultat possible ; EXPPIX + 1 si le reste laissé par les pixels d'avant (GFX_PIX le garde) fait franchir un multiple de 256
 PREF = T_INIT + st(0, B2, W, Hh)
 RJA = rejets(FA, PREF)[0]
 RJB = rejets(FB, PREF + T_ST0C)[0]

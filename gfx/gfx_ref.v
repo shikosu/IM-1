@@ -108,6 +108,32 @@ module im1gfx_rsync (
     assign rst_n = r[1];
 endmodule
 
+// ---- filtre du reset du bus ----
+//  Constaté sur les vraies cartes (rapport 16 §28.6) : quand la carte graphique répond xxFF, les fils AD montent presque
+//  tous ensemble et le fil RST_N (73), voisin de AD[0] (75), prend un parasite très court. Comme le reset est asynchrone, ce
+//  parasite suffisait à remettre la carte à zéro. Ici RST_N est échantillonné par l'horloge LOCALE clk_core (elle bat même
+//  si bus_clk est arrêtée) : il doit rester à 0 pendant N cycles de suite pour compter ; un seul échantillon à 1 relâche.
+//  Un vrai reset (bouton S1, PLL de la carte CPU) dure des millisecondes. N = 16 : 215 ns à 74,25 MHz, 296 ns à 54 MHz.
+module im1gfx_rstfilt #(
+    parameter N = 16                      // 2 à 32
+) (
+    input  wire clk,                      // horloge locale
+    input  wire arst_n,                   // reset local (asynchrone)
+    input  wire d_n,                      // RST_N du bus, à la broche
+    output reg  q_n                       // RST_N filtré : sort d'une bascule, donc sans parasite
+);
+    reg [1:0] s;                          // 2 bascules de synchronisation
+    reg [4:0] n;                          // échantillons à 0 déjà vus de suite
+    always @(posedge clk or negedge arst_n)
+        if (!arst_n) begin s <= 2'b00; n <= 5'd0; q_n <= 1'b0; end
+        else begin
+            s <= {s[0], d_n};
+            if (s[1])            begin n <= 5'd0; q_n <= 1'b1; end
+            else if (n == N - 1) q_n <= 1'b0;
+            else                 n <= n + 5'd1;
+        end
+endmodule
+
 
 // =============================================================================
 // 2. Esclave du bus (rapport 16 §5.1 ; même principe que im1es_link, es/es_ref.v)
@@ -428,7 +454,10 @@ module im1gfx_core #(
     // =========================================================================
     //  bus_ok = 0 : RST_N du bus à 0 OU reset local. Chaque domaine a sa copie, relâchée sur sa propre horloge.
     //  Sans carte CPU, RST_N est tiré vers le bas (gfx_ref.cst) : tout ce qui dépend du bus reste en reset.
-    wire bus_ok = bus_rst_n & rst_loc_n;
+    //  RST_N passe d'abord par un filtre (im1gfx_rstfilt) : un parasite de quelques ns ne remet plus la carte à zéro.
+    wire bus_rst_f_n;                     // RST_N du bus filtré (0 aussi pendant le reset local)
+    im1gfx_rstfilt u_rstf (.clk(clk_core), .arst_n(rst_loc_n), .d_n(bus_rst_n), .q_n(bus_rst_f_n));
+    wire bus_ok = bus_rst_f_n & rst_loc_n;
     wire rst_b_n;                         // domaine du bus, reset du bus
     wire rst_c_n;                         // domaine du cœur, reset du bus (registres, FIFO, moteur)
     wire rst_cl_n;                        // domaine du cœur, reset LOCAL (contrôleur SDRAM et auto-test, palette)
@@ -1036,7 +1065,7 @@ module im1gfx_core #(
             else if (act_cnt != 24'd0) act_cnt <= act_cnt - 24'd1;
         end
     // LED 4 : bus actif = bus_clk bat (chien de garde) ET RST_N = 1
-    wire bus_actif = ~bus_mort & bus_rst_n;
+    wire bus_actif = ~bus_mort & bus_rst_f_n;
     wire [5:0] etat = {act_cnt != 24'd0, bus_actif, st_ok, pll_core_lock, pll_vid_lock, hb};   // LED 3 : auto-test réussi
     // GFX_LEDS[6] = 1 : prise de main par le programme
     assign leds = leds_reg[6] ? leds_reg[5:0] : etat;

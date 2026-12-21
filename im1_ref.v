@@ -3136,10 +3136,10 @@ module im1r_top #(
                                              //   (étape 4 : 16'h0299, sans 0xF08x ; étape 3 : 16'h0219, son sur la carte CPU ; étape 2 : 16'h0218, clavier aussi ; étape 1 : 16'h0208 ; tout local comme avant : 16'h0000)
     parameter [15:0] REMOTE_SAFE = 16'h0191, // une lecture ratée de l'UART, du clavier, du son ou de USB_PORTS (carte absente) rend « rien reçu, émetteur libre » / « aucune touche » / « FIFO vide » / « rien de branché » au lieu de 0xFFFF (étape 4 : 16'h0091)
     parameter BUS_RX_NEG  = 1,               // 1 : réponses de la carte E/S prises sur le front descendant (changer si link_test échoue)
-    // carte graphique (rapport 16 §5.5) : étape 1 = registres 0xF0Ax/0xF0Bx seulement, pas encore de miroir ni de fenêtre
+    // carte graphique (rapport 16 §5.5) : registres 0xF0Ax/0xF0Bx, miroir vidéo et fenêtre 0xE000
     parameter [15:0] GFX_MASK   = 16'h0C00,  // registres 0xF0A0–0xF0BF sur la carte graphique
     parameter [2:0]  GFX_MIRROR = 3'b111,    // étape 8 : 3'b111 (VRAM + registres vidéo, attributs, BANK0/BANK1 + fenêtres de l'image 4 bits) ; étapes 2-7 : 3'b001
-    parameter        GFX_WIN    = 0,         // à partir de l'étape 3 : 1 (fenêtre 0xE000–0xEFFF)
+    parameter        GFX_WIN    = 1,         // étape 3 : 1 = fenêtre 0xE000–0xEFFF sur la SDRAM de la carte graphique (0 : fenêtre absente, lecture 0)
 `ifdef IM1R_NO_HDMI
     parameter        CPU_VIDEO  = 0          // étape 11 : 1 = la carte CPU affiche (HDMI), 0 = la carte graphique affiche seule
 `else

@@ -25,7 +25,7 @@
 ;       en 480p (carte 640 x 480) les etapes x2 sont sautees (1 280 x 720 ne tient pas) ;
 ;    4. si on a tape « run gfx_img.imx NOM.F16 » : charge l'image NOM.F16 (fabriquee sur le Mac par outils/mkgfximg.py)
 ;       depuis la carte SD, en flux comme PLAY.IMX et GIF.IMX, dans la SDRAM de la carte graphique (A16 0x100000),
-;       la verifie par une somme de controle et la montre (x2 si elle est assez petite) jusqu'a la fin ;
+;       la verifie par une somme de controle et la montre SEULE, sans texte (x2 si elle est assez petite) jusqu'a la touche ;
 ;    5. « RESULTAT : OK » ou « RESULTAT : ECHEC (...) » a l'ecran (ligne 29) et sur l'UART ; une touche : GFX_DISP = 0
 ;       (la carte redevient un ecran de texte), ecran efface, retour au moniteur.
 ;
@@ -942,6 +942,7 @@ wv_lp:  LI   R2, GFX
         LW   R1, 4(R2)
         LW   R3, V_TT(R4)
         SUB  R1, R1, R3
+        TST  R1                   ; V = 0 : le signe de l'ecart seul (juste aussi quand le compteur passe 0x8000)
         BGE  wv_ok
         CALL x_tover
         TST  R1
@@ -962,6 +963,7 @@ x_tover: LI  R2, TIMER
         LW   R1, 0(R2)
         LW   R3, V_LIM(R4)
         SUB  R1, R1, R3
+        TST  R1                   ; V = 0 : le signe de l'ecart seul (juste aussi quand le compteur passe 0x8000)
         BLT  to_no
         LLI  R1, 1
         RET
@@ -1141,13 +1143,14 @@ ls_end: LW   R1, ERR(R4)
         BNE  ld_sum
         LI   R1, m_ldok
         CALL uputs
-        ; ---- on la montre : x2 si 2 x largeur <= 1280 et 2 x hauteur <= 720 (carte en 720p), sinon x1 ; avec le texte par-dessus ----
+        ; ---- on la montre : x2 si 2 x largeur <= 1280 et 2 x hauteur <= 720 (carte en 720p), sinon x1 ; SANS le texte (GFX_DISP[3] = 0) :
+        ;      l'image seule sur l'ecran de la carte graphique ; les messages et le resultat restent sur l'UART et la carte CPU ----
         LI   R2, GFX
         LW   R1, V_LW(R4)
         SW   R1, 12(R2)
         LW   R1, V_LH(R4)
         SW   R1, 13(R2)
-        LLI  R1, 9                ; image F16 + texte par-dessus, x1
+        LLI  R1, 1                ; image F16 seule, x1
         LW   R3, V_P720(R4)
         TST  R3
         BEQ  ld_x1
@@ -1159,7 +1162,7 @@ ls_end: LW   R1, ERR(R4)
         LI   R5, 361
         CMP  R3, R5
         BGEU ld_x1
-        LLI  R1, 13               ; x2
+        LLI  R1, 5                ; x2
 ld_x1:  CALL x_sd
         LI   R1, m_ldshow
         CALL x_msg
@@ -1496,7 +1499,7 @@ m_load:   .string " : chargement dans la SDRAM de la carte graphique (A16 0x1000
 m_ld2:    .string "image F16 : "
 m_x:      .string " x "
 m_ldok:   .string "image chargee et relue : somme de controle identique\r"
-m_ldshow: .string "image du fichier (DISP_BASE_H = 0x10), texte par-dessus"
+m_ldshow: .string "image du fichier (DISP_BASE_H = 0x10), sans texte"
 m_lderr:  .string "chargement de l'image impossible, code "
 m_fs:     .string "systeme de fichiers du moniteur, code "
 m_err:    .string "ERREUR : "

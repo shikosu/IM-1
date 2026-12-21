@@ -148,6 +148,11 @@ Conséquences : sans carte CPU, la carte affiche sa **mire** (§8.3) ; un reset 
 pas la SDRAM de la carte graphique (le rafraîchissement continue) ; la mire est affichée tant que `bus_rst_n = 0`
 **ou** que `bus_clk` ne bat plus (chien de garde dans `clk_pix` : plus aucun front de `bus_clk` vu depuis 2^12 cycles).
 
+**Filtre de `bus_rst_n`** (`im1gfx_rstfilt`, ajouté après les essais sur les vraies cartes, §28.6) : `bus_rst_n` n'est accepté
+comme reset que s'il reste à 0 pendant **16 cycles de `clk_core`** de suite (215 ns à 74,25 MHz, 296 ns à 54 MHz), après deux
+bascules de synchronisation ; un seul échantillon à 1 relâche le reset. Un parasite plus court sur le fil est donc ignoré. S1
+de la carte CPU tient le reset pendant des millisecondes : il est toujours vu.
+
 ---
 
 ## 5. La liaison
@@ -685,6 +690,11 @@ Carte graphique en 720p (`gw_sh` 1.9.11.03), étape par étape ; le détail et l
 | 3 (SDRAM) | 1 925 (10 %) | 1 835 | 5/46 | 114,7 / 105,2 MHz | +3,96 ns |
 | 4 (images F16) | 2 625 (13 %) | 2 298 | 8/46 | 94,46 / 89,59 MHz | +2,31 ns |
 | 5 (moteur 2D) | 5 866 (29 %) | 3 938 | 10/46 | 89,56 / 95,97 MHz | +2,30 ns |
+| 6 (`TRI_2D`) | 10 443 (51 %) | — | 13/46 | — | +2,111 ns |
+| 7 (géométrie) | 11 401 (55 %) | — | 14/46 | — | +2,058 ns |
+| 8 (modes hérités) | 11 611 (56 %) | — | 16/46 | 79,69 MHz / — | +0,919 ns |
+| 9a + 9b (tramage, textures) | 12 994 (63 %) | — | 20/46 | 80,24 MHz / — | +1,006 ns |
+| **final : 9e + 11, `route_option 1` (§28)** | **13 118 (63,3 %)** | 7 636 | **22/46** | **79,17 / 92,64 MHz** | **+0,837 ns** |
 
 Plafonds du §13.2 : logique ≤ 65 %, BSRAM ≤ 36/46, marge ≥ +0,5 ns : tenus.
 
@@ -832,7 +842,9 @@ quatre sont de nouveau détectés (D10, T03, T15 par tb_gtri_rej, G33 par tb_gge
    Un écart arrête le programme avec « RESULTAT : ECHEC (...) » : relancer d'abord `gfx_cube.asm` (§26.4).
 4. Démo : un cube texturé (damier 32 × 32 et trois marqueurs) qui tourne, ombré en Gouraud. **Les dégradés ne doivent
    pas montrer de bandes** (tramage) ; le damier ne doit pas « nager » sur une face (u, v interpolés comme z) ; aucune
-   déchirure, une image par trame. Puis « RESULTAT : OK » ; une touche rend la main au moniteur.
+   déchirure, une image par trame. Depuis 9e, un carré jaune 64 × 64 à 50 % est posé par-dessus : **le cube doit se voir
+   à travers** (carré opaque = carte de l'étape 9 sans 9e : 5 points de contrôle échouent). Puis « RESULTAT : OK » ; une
+   touche rend la main au moniteur.
 5. GAO, si une texture est fausse : observer `tu`, `tv` et l'adresse de lecture de `im1gfx_texmem` sur un pixel connu
    (les 96 points de contrôle de la démo sont dans sa table `CHK` : x, y, valeur attendue).
 
@@ -970,7 +982,7 @@ blocage), `tb_cpuvid0_card` (attribut écrit puis relu à travers la vraie carte
 détectés**, chaque banc en détecte au moins un (card : C01-C03 ; mon : C04, C07, C08 ; prog : C05, C06, C09).
 Suite complète, étape 9 + étape 11 (`run_tests_par.py -j 6`, 156 tests) : **tous passent, 2 763 s**
 (tb_cpuvid0_prog 151 s, tb_cpuvid0_mon 309 s, tb_cpuvid0_card 356 s). Contrôle croisé avec l'étape 8 non commitée de la carte E/S (`im1_ref.v` est touché ; `im1emu.py`, `run_tests.sh` et `tb_system_ref.v` fusionnés par `git merge-file` sans conflit) : **165 tests, tous passent, 2 659 s**.
-Non vérifié : rien n'a tourné sur la vraie carte.
+Non vérifié : la version `CPU_VIDEO = 0` n'a pas tourné sur la vraie carte (la version 1 : §28.6).
 
 **Mise en route, dans l'ordre (fiche d'essai de l'étape 11)**
 
@@ -996,7 +1008,8 @@ Non vérifié : rien n'a tourné sur la vraie carte.
 | vi, cube, cube_mv, couleurs, arcenciel | **aucun** | miroir |
 | `exemples/play.asm`, `gif.asm` (+ `PLAY.IMX`, `GIF.IMX`) | attente de `GFX_STAT[7]` si la carte est présente (étape 8) | double tampon de l'image 4 bits sur l'écran de la carte graphique |
 | `outils/im1emu.py` | crochets vers `outils/gfx_card.py` (registres, fenêtre, miroir, commandes, coût du pont) | les programmes sont d'abord testés dans l'émulateur |
-| nouveaux : `gfx_link_test.asm`, `gfx_texte.asm`, `gfx_img.asm`, `gfx_2d.asm`, `gfx_cube.asm` | — | une démo par fonction |
+| nouveaux : `gfx_link_test.asm`, `gfx_texte.asm`, `gfx_img.asm`, `gfx_2d.asm`, `gfx_cube.asm`, `gfx_tex.asm` (+ `GFX_TEX.IMX`) | — | une démo par fonction (`gfx_tex` : textures, tramage, transparence) |
+| `im1_ref.v` (carte CPU) | pont `im1r_gbridge`, miroir, USB local hors synthèse (étape 1), `GFX_MIRROR` (étape 8), `CPU_VIDEO` (étape 11, défaut 1) | §5, §16 |
 
 ---
 
@@ -1004,7 +1017,7 @@ Non vérifié : rien n'a tourné sur la vraie carte.
 
 | # | Point | Comment le lever |
 |---|---|---|
-| 1 | L'écran accroche-t-il en 720p (FCLK 371,25 MHz, non analysé par Gowin) ? | mire 720p sur l'écran ; sinon bitstream 480p ; oscilloscope sur la paire horloge (74,25 MHz) |
+| 1 | ✅ levé le 21 décembre (§28.6) : l'écran accroche en 720p (FCLK 371,25 MHz, non analysé par Gowin) | mire 720p sur l'écran ; sinon bitstream 480p ; oscilloscope sur la paire horloge (74,25 MHz) |
 | 2 | Capture des lectures SDRAM à 74,25 MHz | auto-test au démarrage (LED 3) ; balayer `GFX_SDCAL` ; repli `CORE_HZ` = 54 MHz |
 | 3 | Timing réel de `clk_core` à 74,25 MHz | rapport `gw_sh` (§13.3) |
 | 4 | Passages d'horloge (bus 25,2 / cœur / pixel) | bancs avec horloges de rapport irrationnel ; contraintes `.sdc` ; essais longs sur les cartes (`gfx_link_test`) |
@@ -1870,3 +1883,190 @@ un plafond de 65 %), qui limitera les ajouts de l'étape 9. Repli connu si un aj
 5. Débrancher la nappe de la carte graphique pendant PLAY : le film continue sur l'écran de la carte CPU (chaque
    attente de `GFX_STAT[7]` s'arrête au bout de 2 à 3 trames).
 6. GAO, si une image diffère : `GFX_STAT[11]` (ligne en retard) doit rester à 0 ; sinon relever le mode et la ligne.
+
+## 28. Étape 10 — synthèse finale, budget réel, démos, fiche d'essai, copie dans FPGA/im1/src
+
+### 28.1 Synthèse finale (gw_sh 1.9.11.03, HEAD de la branche `carte-graphique`)
+
+| Carte | Logique | Registres | BSRAM | DSP | Fmax (cible) | Marge setup / hold |
+|---|---|---|---|---|---|---|
+| graphique 720p (`gfx/build_gfx.tcl`) | **13 035 / 20 736 (62,9 %)** | 7 644 | **22/46** | 15/24 | `clk_core` 90,47 MHz (74,25) ; `clk_pix` 99,90 MHz (74,25) ; `bus_clk` 107,7 MHz (25,2) | **+2,414 / +0,208 ns** |
+| graphique 480p (`gfx/build_gfx480.tcl`) | 13 118 (63,3 %) | 7 598 | 22/46 | 15/24 | `clk_core` 88,07 MHz ; `clk_pix` 96,41 MHz (25,2) ; `bus_clk` 135,5 MHz | +2,113 / +0,217 ns |
+| CPU, `CPU_VIDEO = 1` (`outils/gw_build_cpu.sh 1`, avec `im1_ref.sdc`) | 2 897 (14 %) | 1 410 | 44/46 | — | `clk_pix` 44,46 MHz (25,2) | +17,19 ns |
+| CPU, `CPU_VIDEO = 0` (`outils/gw_build_cpu.sh 0`) | 2 459 (12 %) | 1 284 | **40/46** | — | `clk_pix` 50,07 MHz | +17,35 ns |
+
+Plafonds (§13.2, §4 de l'étape 9) : logique ≤ 65 % (13 478), BSRAM ≤ 36/46, marge ≥ +0,5 ns : **tenus sur les deux
+bitstreams de la carte graphique** ; il reste au moins 360 cases sous le plafond (9c, 900 cases, ne rentre pas). Estimation de départ
+(§13.2, sans ajouts) : 4 400-7 900 LUT, 18-22 BSRAM : la logique réelle est plus haute (le moteur de triangles en pipeline
+avec 12 diviseurs, la géométrie et les textures pèsent ≈ 7 500 cases), la BSRAM est dans la fourchette. Gowin n'analyse
+pas `clk_ser` (371,25 MHz en 720p, 126 MHz en 480p) : seul l'essai sur écran le prouve (§18, point 1). Les marges
+varient d'un placement à l'autre : **resynthétiser après toute modification de `gfx/`**. Exemple : avant le filtre de reset du
+§4.3 (commit 8662fe3), la version 720p donnait 13 118 cases, 79,17 MHz et +0,837 ns ; l'ajout de ce petit filtre a
+changé le placement et la marge est passée à +2,414 ns. Ce gain vient du placement, pas du filtre : ne pas compter dessus.
+
+### 28.2 Série complète des mutants (une fois, toutes les séries)
+
+`python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v -j 8 -k`, sur le commit 8662fe3 (avant les corrections du §28.6) : **258 mutants,
+258 tués**, en 7 049 s. Avec `-k`, un mutant tué n'est plus essayé sur les bancs suivants : la dernière ligne du script signale donc
+quatre bancs sans mutant à leur nom (`tb_glink_sys_absent`, `tb_gsdram54`, `tb_g2d720`, `tb_g2d54`), parce que d'autres bancs, passés avant
+eux, les avaient déjà tués. Ce n'est pas un mutant survivant ; cette série ne prouve pas non plus que ces quatre bancs en détectent
+un seuls. Les mutants ajoutés avec les corrections (M21 à M24) ont été lancés à part : tués tous les quatre.
+
+### 28.3 Contrôle croisé final avec l'étape 8 de la carte E/S
+
+⟨CROISE10⟩
+
+### 28.4 Copie dans FPGA/im1/src (projet Gowin de la carte CPU)
+
+**Écart déjà présent entre les deux `im1_ref.v`** (avant toute copie, `~/Documents/FPGA/im1/src/im1_ref.v` comparé au
+`im1_ref.v` du commit de départ 51f71cc) : **3 lignes seulement**, les paramètres de `im1r_top` qui nomment les fichiers
+`.hex` par des chemins absolus : `MONITOR_HEX = ".../FPGA/im1/src/monitor_uart.hex"` (et non `monitor_ref.hex` : la carte
+démarre le moniteur à UART), `EXT_HEX = ".../FPGA/im1/src/monitor_ext.hex"`, `FONT_HEX = ".../IM-1/font_ref.hex"`.
+`im1_ref.cst` : identique. `monitor_uart.hex`, `monitor_ext.hex` et `font_ref.hex` du projet sont identiques à ceux du
+dépôt (comparés octet par octet). Autre écart : le projet `im1.gprj` **ne contient pas de `.sdc`** ; le
+`src/im1_ref.sdc` du projet est l'ancien (il nomme `pll_usb`, qui n'existe plus en synthèse depuis l'étape 1 : il
+donnerait TA2004) et n'est pas utilisé.
+
+⟨COPIE10⟩
+
+### 28.5 Démos et fiche d'essai d'ensemble (dans l'ordre)
+
+Bitstreams : carte graphique `sh gfx/gw_build.sh gfx/build_gfx.tcl <dossier>` (720p ; `build_gfx480.tcl` en repli) →
+`<dossier>/impl/pnr/gfx_720.fs` ; carte CPU : projet Gowin `~/Documents/FPGA/im1` (§28.4) ou `sh outils/gw_build_cpu.sh 1
+<dossier>` ; carte E/S inchangée (rapport 15). Câblage : §20.3.
+
+| # | Programme | Ce qu'il prouve | Fiche détaillée |
+|---|---|---|---|
+| 1 | (aucun : carte CPU en reset) | mire 720p, PLL, TMDS ; LED 3 = auto-test SDRAM | §21.4, §22.4 |
+| 2 | moniteur | texte 80 × 30 sur l'écran de la carte graphique (miroir de la VRAM) | §21.4 |
+| 3 | `gfx_link_test.asm` | liaison : registres, carte absente / muette, paquets | §20.4 |
+| 4 | `gfx_sdram.asm` | SDRAM de la carte par la fenêtre 0xE000, `GFX_SDCAL` | §22.4 |
+| 5 | `gfx_img.asm` | images F16, double tampon, `DISP_*`, texte par-dessus | §23.4 |
+| 6 | `gfx_2d.asm` | FIFO de commandes, CLEAR, FILL_RECT, LINE, BLIT, SPRITE | §24.4 |
+| 7 | `gfx_cube.asm` | 3D : géométrie, Z, Gouraud, rejets ; images/s mesurées | §25.4, §26.4 |
+| 8 | `play.imx`, `gif.imx`, `vi`, `couleurs`, `arcenciel` | modes hérités et miroir complet | §27.5 |
+| 9 | `gfx_tex.asm` | textures, tramage, **transparence** (carré jaune à 50 %) | §15.3 |
+| 10 | carte CPU `CPU_VIDEO = 0` | carte CPU allégée, tout passe par la carte graphique | §16.1 |
+
+Chaque démo finit par « RESULTAT : OK » ou « RESULTAT : ECHEC (...) » à l'écran et sur l'UART ; un ECHEC renvoie à la
+démo précédente de la liste. La console série (`screen`, `im1send.py`) est sur l'USB-C de la **carte E/S** (rapport 15 §14),
+pas sur celui de la carte CPU : donner son port avec `-p`. Ce qui a déjà tourné sur les
+vraies cartes est au §28.6 ; tout le reste est prouvé en simulation (bancs, modèle, émulateur) et en synthèse seulement.
+
+### 28.6 Premiers essais sur les vraies cartes (21 décembre 2026) : carte CPU + carte E/S, sans carte graphique
+
+Bitstream de la carte CPU : `CPU_VIDEO = 1` du §28.1 (`cpu_vid1.fs`), chargé en SRAM.
+
+| Essai | Résultat relevé par Téo |
+|---|---|
+| `hello.asm` | « Hello, World! », envoi vérifié |
+| `link_test.asm` | **« RESULTAT : OK »** : `LINK_ID` = E501, 32 motifs justes, 16 × 65 536 écritures et relectures, 0 erreur, `LINK_ERR` = 0, 0x072A ms (0x0729 ms à l'étape 1 du rapport 15) ; boutons S1 / S2 de la carte E/S vus |
+| `gfx_link_test.asm` | « Carte graphique ABSENTE », `LINK_STAT` = 0001, `GFX_ID` = 0000, retour au moniteur : **sans carte graphique, rien ne se fige** |
+| `couleurs.asm` | lancé ; l'aspect des trois écrans n'a pas été noté |
+
+Prouvé sur les cartes : le pont de la carte graphique et le miroir ajoutés à `im1_ref.v` ne gênent pas la carte E/S, et une
+carte graphique absente est bien vue absente (broche 41 tirée vers le haut).
+
+**Carte graphique seule** (`gfx_720.fs` du §28.1, sans bus, même jour) : **mire affichée en 720p**, LED 0 clignote, LED 1, 2
+et 3 allumées, LED 4 et 5 éteintes, comme prévu au §21.4 et au §22.4. Prouvé sur la carte : l'écran accroche en 720p
+(`clk_ser` = 371,25 MHz, que Gowin n'analyse pas : §18 point 1), les deux PLL se verrouillent, et l'auto-test de la SDRAM
+passe avec le réglage de capture par défaut à 74,25 MHz (§18 point 2 ; les 8 réglages restent à mesurer avec
+`gfx_sdram.asm`).
+
+**Les trois cartes ensemble : panne trouvée, puis corrigée.** Fils de 10 cm, toutes les masses au même point.
+
+| Essai | Avant (sans filtre) | Après (`im1gfx_rstfilt`, §4.3) |
+|---|---|---|
+| `gfx_link_test.asm` | ECHEC : `GFX_ID` = 6F01, données justes, mais 0x3F erreurs (les 4 affichées en détail : « GFX_CNT paquets d'une passe ») | **« RESULTAT : OK »**, 0 erreur, `GFX_ERR` = 0, `LINK_STAT` = 0005, 0x09D6 ms |
+| `gfx_diag.asm`, phase 1 | **0x1970 = 6 512 remises à zéro**, 0 lecture fausse, 0 saut de compteur | **0 / 0 / 0** |
+| `gfx_diag.asm`, phase 2 | **0x124B = 4 683 remises à zéro**, 0 lecture fausse, 0 saut de compteur | **0 / 0 / 0**, « RESULTAT : OK » |
+
+- **Symptôme** : `GFX_CNT`, `GFX_TEST` et `GWIN_BANK` revenaient à 0 en plein trafic : la carte se remettait à zéro. Les fautes
+  relevées suivent toutes une lecture dont la valeur finit par `FF` (00FF, 03FF, 3DFF, 65FF).
+- **Cause la plus probable** : quand la carte répond `FF`, ses fils `AD` montent presque ensemble, et un parasite court
+  apparaît sur `RST_N` (73, voisine d'`AD[0]` 75). Le reset était asynchrone : quelques nanosecondes suffisaient. Le parasite
+  lui-même n'a **pas été vu à l'oscilloscope** [À VÉRIFIER] ; ce qui est prouvé, c'est que filtrer `RST_N` supprime la panne.
+- **Pourquoi la simulation ne l'avait pas vu** : les bancs retardaient les fils mais n'y mettaient aucun parasite. `tb_glink`
+  (partie 6b) en injecte maintenant 40, de 1 à 150 ns, sur `RST_N` : il échoue sans le filtre (mutant M21) et passe avec.
+  M22 (2 échantillons au lieu de 16) et M23 (vrai reset jamais transmis) sont tués aussi.
+- **Carte E/S** : `es/es_ref.v` a le même reset asynchrone, sans filtre. `link_test.asm` n'y a relevé aucune erreur de données ;
+  à surveiller, avec le même remède si une panne semblable apparaît.
+- `link_test.asm` donnait un faux ECHEC avec la carte graphique branchée (il exigeait `LINK_STAT` = 0001 alors que le bit 2
+  signale la carte graphique) : il ne compare plus que les bits [1:0], ceux de la carte E/S.
+- `gfx_diag.asm` est gardé comme outil de dépannage : il dit si une anomalie est une remise à zéro, une lecture fausse ou un
+  saut du compteur.
+
+**Deuxième panne : la fenêtre 0xE000 ne partait pas vers la carte graphique.** Relevé de `gfx_sdram.asm` avec les trois cartes :
+
+| Mesure | Relevé | Lecture |
+|---|---|---|
+| auto-test de la SDRAM (GFX_SDCAL = 4) | OK, 58 ms | la puce et la capture sont bonnes |
+| 8 réglages de capture | passent : **1** (montant, rd_extra 1) et **4** (descendant, rd_extra 0) ; 0, 2, 3, 5, 6, 7 en erreur | deux réglages voisins (½ cycle d'écart) : 4 reste le bon choix |
+| motifs par la fenêtre | tout est lu à 0 | la fenêtre ne répond pas |
+| vitesse de la fenêtre | 6 144 k mots/s en écriture | impossible par le bus (13 cycles par écriture, soit ≈ 1 940 k mots/s) : les accès restaient dans la carte CPU |
+
+- **Cause** : `GFX_WIN` valait encore **0** dans `im1r_top` (réglage de l'étape 1, à passer à 1 à l'étape 3, §5.5). Sans fenêtre,
+  0xE000 est lu à 0 et les écritures sont ignorées.
+- **Pourquoi la simulation ne l'avait pas vu** : les bancs de la fenêtre pilotent le pont directement, et l'émulateur l'active
+  de lui-même ; aucun banc ne passait par `im1r_top`.
+- **Correction** : `GFX_WIN = 1` dans `im1r_top`. `tb_glink_sys` (carte CPU complète) écrit et relit maintenant 128 mots dans la vraie
+  chaîne CPU, bus, carte, modèle de puce : il échoue avec l'ancien réglage (mutant M24) et passe avec le nouveau. Sans carte
+  graphique, la fenêtre rend 0 sans bloquer (`tb_glink_sys_absent`).
+- **Essai réel refait avec la carte CPU corrigée** (`cpu_vid1.fs` du §28.1) : les 8 motifs sont « OK ».
+
+**Troisième panne : `gfx_2d.asm` annonce « le moteur ne finit pas » alors que tout est dessiné.** Relevé : 0 pixel faux sur 93, compteurs
+justes, moteur au repos à la lecture suivante, mais bits d'échec = 0080 (délai dépassé).
+
+- **Cause** (programme, pas matériel) : l'attente calcule `TIMER_MS - échéance` puis fait `BLT`. `BLT` regarde N ^ V (comparaison signée) :
+  si l'échéance tombe après 0x8000 alors que l'heure est encore avant, la soustraction déborde, V = 1, et le délai paraît dépassé
+  tout de suite. `TIMER_MS` passe 0x8000 toutes les 65,5 s : une attente de 3 s a environ 3 000 / 65 536 = 4,6 % de chances de tomber dessus.
+- **Correction** : un `TST` après la soustraction remet V à 0, et le signe de l'écart suffit. Fait dans `gfx_2d`, `gfx_cube`, `gfx_tex`, `gfx_img`,
+  `gfx_sdram` et `gfx_texte` ; même correction pour les attentes sur `GFX_VFRAME` et `VID_FRAME`.
+- **Vérification** : `outils/test_gfx_temps_emu.py` fait partir `TIMER_MS` et `GFX_VFRAME` juste avant 0x8000 et 0xFFFF, sur cinq démos
+  (`gfx_texte` n'y est pas) : toutes finissent par « RESULTAT : OK ». `gfx_2d` sans les `TST` y redonne exactement le message relevé sur les cartes.
+- **Essai réel refait** : le message a disparu.
+
+**Quatrième panne : `gfx_2d.asm` relancé sans reset lit `GFX_PIX` = 0x03E4 au lieu de 0x03E3.** 0 pixel faux sur 93.
+
+- **Cause** (programme) : `GFX_PIX` compte les pixels divisés par 256 et garde le reste entre deux lectures (§24). Sur une carte neuve le reste
+  de départ est toujours le même ; après une autre démo il est quelconque, et peut ajouter 1 au quotient. Les tests partaient tous d'une carte neuve.
+- **Correction** : `gfx_2d`, `gfx_cube` et `gfx_tex` acceptent `EXPPIX` ou `EXPPIX` + 1, où `EXPPIX` = pixels de la scène / 256 arrondi vers le bas.
+- **Vérification** : `outils/test_gfx_temps_emu.py` enchaîne maintenant 12 démos sur la même carte émulée, sans reset : toutes OK.
+  L'ancienne version y redonnait exactement 03E4.
+- **Essai réel refait** : `gfx_2d.asm` lancé deux fois de suite sans reset, « RESULTAT : OK » les deux fois.
+
+**Démos 2D, 3D et textures sur les trois cartes : toutes « RESULTAT : OK »** (GPU `gfx_720.fs`, CPU `cpu_vid1.fs` du §28.1, 720p, `clk_core` 74,25 MHz).
+
+| Démo | Contrôles | Animation (300 images) |
+|---|---|---|
+| `gfx_2d.asm` (2 fois) | 0 pixel faux sur 93 ; SWAP avec et sans attente du blanking | 4 992 et 4 993 ms, une image par trame, aucun mot perdu, ≈ 289 000 pixels écrits par image |
+| `gfx_cube.asm` (2 fois) | 0 point faux sur 96 | 4 993 ms, **60,0 images/s**, 24 triangles par image, `GFX_REJ` = 4 351 |
+| `gfx_tex.asm` | 0 point faux sur 96 | 4 992 ms, **60,0 images/s**, `GFX_REJ` = 0 |
+
+| Débit | Simulation | Vraie carte | Écart |
+|---|---|---|---|
+| CLEAR 640×360 | ≈ 137 Mpx/s (§24) | 123 Mpx/s | −10 % |
+| BLIT 320×180 avec recouvrement | ≈ 67 Mpx/s | 57 à 58 Mpx/s | −14 % |
+| LINE de 640 pixels | ≈ 12 Mpx/s | 11 Mpx/s | −8 % |
+| CLEAR + 2 cubes, sans attendre le blanking | ≈ 150 images/s (§26) | **139,0 images/s** (7 190 µs) | −7 % |
+| 2 cubes, 24 TRI, sans CLEAR ni test Z | — | 2 240 µs, 10,7 milliers de triangles/s | — |
+| petit cube (8 VERTEX, 12 TRI) | — | 66 µs : 181,8 milliers de triangles/s, 121,2 milliers de sommets/s | — |
+
+La carte réelle est 7 à 14 % sous la simulation. Une explication possible est le balayage de l'image affichée, qui prend ≈ 10 % de la
+SDRAM (§6) pendant les mesures ; ce n'est pas démontré [À VÉRIFIER]. L'aspect des animations (déchirures, scintillement) n'a pas
+été noté : les programmes prouvent les pixels relus et la cadence, pas ce qu'on voit à l'écran.
+
+**Images, texte et ancien mode texte couleur** (même montage) :
+
+| Démo | Résultat relevé |
+|---|---|
+| `gfx_img.asm` | « RESULTAT : OK » : deux images de 230 400 mots écrites par la fenêtre 0xE000 en 189 à 190 ms (≈ 1,2 M mots/s), relues en 435 à 436 ms (≈ 0,53 M mots/s), **0 mot faux** ; **240 échanges en 240 images** de la carte (×2 puis ×1) |
+| `gfx_texte.asm` | « RESULTAT : OK » : pendant la démo `GFX_VFRAME` + 0x2D0 (720) et `VID_FRAME` de la carte CPU + 0x2D1 (721) : les deux écrans avancent ensemble, à 1 image près comme prévu |
+| `couleurs.asm` | les trois écrans ont défilé jusqu'à la fin ; le programme ne contrôle rien, et la ressemblance des deux écrans n'a pas été notée [À VÉRIFIER] |
+
+Restent à essayer sur les vraies cartes : `play.imx`, `gif.imx`, `vi` et `arcenciel` (modes hérités), un fichier `.F16`, le bitstream
+480p et la carte CPU `CPU_VIDEO = 0`.
+
+**Photo depuis la carte SD** : une photo convertie par `outils/mkgfximg.py` (640×360, `PHOTO.F16`) et affichée par `run gfx_img.imx photo.f16` :
+bien affichée sur l'écran de la carte graphique. Le texte du test restait par-dessus ; `gfx_img.asm` montre maintenant l'image chargée seule
+(`GFX_DISP[3]` = 0), et les messages restent sur l'UART et sur l'écran de la carte CPU.

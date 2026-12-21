@@ -474,6 +474,7 @@ waitf:  LI   R2, VIDFR
         ADD  R3, R3, R1
 wf_lp:  LW   R4, 0(R2)
         SUB  R4, R4, R3
+        TST  R4                   ; V = 0 : le signe de l'ecart seul (juste aussi quand le compteur passe 0x8000)
         BLT  wf_lp
         RET
 
@@ -487,6 +488,7 @@ tover:  LI   R2, VIDFR
         LW   R1, 0(R2)
         LW   R3, 5(R5)
         SUB  R1, R1, R3
+        TST  R1                   ; V = 0 : le signe de l'ecart seul (juste aussi quand le compteur passe 0x8000)
         BLT  to_no
         LLI  R1, 1
         TST  R1

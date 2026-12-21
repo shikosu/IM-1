@@ -170,7 +170,7 @@ next:   DEC  R5
         CALL ph
         LI   R1, m_ms
         CALL ps
-        ; OK = aucune erreur (boucle, bits), LINK_ERR = 0, LINK_STAT = 1 (pret, aucun delai depasse)
+        ; OK = aucune erreur (boucle, bits), LINK_ERR = 0, LINK_STAT[1:0] = 01 (pret, aucun delai depasse)
         LI   R2, vars
         LW   R1, 1(R2)
         LW   R3, 6(R2)
@@ -180,6 +180,8 @@ next:   DEC  R5
         CMP  R1, R0
         BNE  ko
         LW   R1, 5(R2)
+        LLI  R3, 3                ; [1:0] seulement : [3:2] sont ceux de la carte graphique (rapport 16)
+        AND  R1, R1, R3
         LLI  R3, 1
         CMP  R1, R3
         BNE  ko

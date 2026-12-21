@@ -325,9 +325,11 @@ sc_s:   LW   R1, 1(R5)            ; GFX_STAT[10] : aucun mot perdu
         LLI  R2, 8
         CALL x_err
 sc_l:   LW   R1, 17(R5)           ; GFX_PIX = pixels ecrits / 256
-        LI   R2, EXPPIX
-        CMP  R1, R2
-        BEQ  sc_p
+        LI   R2, EXPPIX           ; EXPPIX ou EXPPIX + 1 : la carte garde le reste (pixels mod 256) de ce qui a ete dessine
+        SUB  R2, R1, R2           ; avant, donc du programme precedent s'il n'y a pas eu de reset
+        LLI  R3, 2
+        CMP  R2, R3
+        BLTU sc_p
         PUSH R1
         LI   R1, m_e_px
         LLI  R2, 8
@@ -1120,6 +1122,7 @@ tover:  LI   R2, TIMER
         LW   R1, 0(R2)
         LW   R3, V_LIM(R4)
         SUB  R1, R1, R3
+        TST  R1                   ; V = 0 : le signe de l'ecart seul (juste aussi quand le compteur passe 0x8000)
         BLT  to_no
         LLI  R1, 1
         RET
@@ -1159,6 +1162,7 @@ wvf:    PUSH R7
 wv_lp:  LW   R1, 4(R5)
         LW   R3, V_TMP(R4)
         SUB  R1, R1, R3
+        TST  R1                   ; V = 0 : le signe de l'ecart seul (juste aussi quand le compteur passe 0x8000)
         BGE  wv_ok
         CALL tover
         TST  R1

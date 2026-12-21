@@ -3,7 +3,7 @@
 # vérifier que les bancs les détectent. Même principe que sdram/mutants.py : chaque « mutant » remplace UN morceau de
 # code ; un banc qui répond ECHEC (ou ne finit pas) « tue » le mutant. Les fichiers d'origine ne sont jamais modifiés :
 # les copies vont dans build/mut/<mutant>/.
-#   M01-M20 : étape 1, la liaison  → bancs de tb_glink.v (tb_glink, tb_glink_absent, tb_glink_timeout, tb_glink_sys, tb_glink_sys_absent)
+#   M01-M24 : étape 1, la liaison  → bancs de tb_glink.v (tb_glink, tb_glink_absent, tb_glink_timeout, tb_glink_sys, tb_glink_sys_absent)
 #   V01-V21 : étape 2, la vidéo    → bancs de tb_gvid.v  (tb_gmire, tb_gmire720, tb_gtexte, tb_gtexte720)
 #   S01-S19 : étape 3, la SDRAM    → bancs de tb_gsdram.v (tb_gsdram 74,25 MHz, tb_gsdram54 54 MHz) ; fautes dans gfx/sdram_gfx.v et la fenêtre / GFX_SDCAL de gfx/gfx_ref.v
 #   S20-S22 : étape 3, le MODÈLE de puce gfx/verif/sdram_rafale_model.v → banc tb_gmodel (le modèle seul)
@@ -133,6 +133,16 @@ MUTANTS = [
      r"(wire\s+flush\s*=\s*)[^;]*;", r"\1(st == S_IDLE) & ~ready;", False),
     ("M20", "arbitrage : la carte E/S n'a plus la priorite (br_stall oublie)", "cpu", None, r"\bu_gbridge\b",
      r"(\.bus_free\s*\()([^()]*?)\s*&\s*~\s*br_stall(\s*\))", r"\1\2\3", False),
+    # ---------------- carte : filtre de RST_N (parasites vus sur les vraies cartes, §28.6) ----------------
+    ("M21", "filtre de RST_N court-circuite : un parasite remet la carte a zero", "carte", "im1gfx_core", None,
+     r"bus_ok\s*=\s*bus_rst_f_n", "bus_ok = bus_rst_n", False),
+    ("M22", "filtre de RST_N : 2 echantillons a 0 suffisent au lieu de 16", "carte", "im1gfx_rstfilt", None,
+     r"n\s*==\s*N\s*-\s*1", "n == 1", False),
+    ("M23", "filtre de RST_N : un vrai reset du bus n'est jamais transmis", "carte", "im1gfx_rstfilt", r"n\s*==\s*N\s*-\s*1",
+     r"q_n\s*<=\s*1'b0\s*;", "q_n <= q_n;", False),
+    # ---------------- CPU : réglages par défaut de im1r_top (fenêtre oubliée à 0 jusqu'aux essais réels, §28.6) ----------------
+    ("M24", "im1r_top : fenetre 0xE000 desactivee (GFX_WIN = 0)", "cpu", "im1r_top", None,
+     r"(GFX_WIN\s*=\s*)1", r"\g<1>0", False),
     # ================ ÉTAPE 2 : vidéo (bancs de tb_gvid.v ; mutants « V ») ================
     # ---- balayage (§8.1) ----
     ("V01", "balayage : synchro H un pixel trop tard", "carte", "im1gfx_video", None,

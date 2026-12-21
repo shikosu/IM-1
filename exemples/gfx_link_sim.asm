@@ -15,6 +15,8 @@
 ;    0x0F8A GFX_CNT (2 x NLOOP + 23 ; absente 0)  0x0F8B LINK_CNT (2 x NLOOP + 2)
 ;    0x0F8C LINK_ERR (0)                          0x0F8D LINK_STAT a la fin (0x0005 ; absente 0x0001)
 ;    0x0F8E = 0xD0E5 (le programme est alle au bout)
+;    0x0F90 mots faux par la fenetre 0xE000 (0 ; absente 2 x NWIN)   0x0F91 dernier mot relu (0x6AAA + NWIN - 1 ; absente 0)
+;    (fenetre : apres la lecture de GFX_CNT, donc hors du compte ci-dessous ; GFX_WIN = 1 de im1r_top est ainsi verifie)
 ;
 ;  Paquets graphiques (GFX_CNT se compte lui-meme, comme LINK_CNT) :
 ;    GFX_ID + GFX_STAT 2, boucle 2 x NLOOP, rafale 12 + relecture 1, GWIN_BANK 2 + GFX_DISP 2 + remises a 0 2,
@@ -25,6 +27,8 @@
 ; =============================================================================
 .org 0x0000
 .equ NLOOP, 100
+.equ NWIN,  64
+.equ WFIN,  0xE040           ; 0xE000 + NWIN
 
         LI   R4, 0xF0A0           ; registres de la carte graphique
         LI   R5, 0xF090           ; registres de test de la carte E/S
@@ -122,6 +126,56 @@ e_ok:   LI   R1, 0x9E37
         LW   R1, 3(R5)
         SW   R1, 12(R2)           ; 0x0F8C : LINK_ERR
 
+; ---- fenetre 0xE000-0xEFFF : NWIN mots dans les pages 0x001 et 0x2AA, puis relecture des deux ----
+        LI   R6, 500              ; attendre GFX_STAT[8] (auto-test de la SDRAM fini), 500 essais au plus
+        LI   R3, 0x0100
+w_st:   LW   R1, 1(R4)
+        AND  R1, R1, R3
+        BNE  w_sto
+        DEC  R6
+        BNE  w_st
+w_sto:  LLI  R3, 1                ; page 0x001 : mot n = 0x4001 + n
+        SW   R3, 8(R4)
+        LI   R3, 0x4001
+        CALL w_ecr
+        LI   R3, 0x02AA           ; page 0x2AA : mot n = 0x6AAA + n
+        SW   R3, 8(R4)
+        LI   R3, 0x6AAA
+        CALL w_ecr
+        MOV  R5, R0               ; mots faux
+        LLI  R3, 1
+        SW   R3, 8(R4)
+        LI   R3, 0x4001
+        CALL w_lec
+        LI   R3, 0x02AA
+        SW   R3, 8(R4)
+        LI   R3, 0x6AAA
+        CALL w_lec
+        SW   R5, 16(R2)           ; 0x0F90 : mots faux
+        SW   R1, 17(R2)           ; 0x0F91 : dernier mot relu
+        B    w_fin
+
+w_ecr:  LI   R6, 0xE000           ; ecrit NWIN mots R3, R3 + 1, ... dans la fenetre (ecritures postees)
+we_l:   SW   R3, 0(R6)
+        INC  R3
+        INC  R6
+        LI   R1, WFIN
+        CMP  R6, R1
+        BNE  we_l
+        RET
+w_lec:  LI   R6, 0xE000           ; relit et compare ; R5 += mots faux ; R1 = dernier mot relu
+wl_l:   LW   R1, 0(R6)
+        CMP  R1, R3
+        BEQ  wl_ok
+        INC  R5
+wl_ok:  INC  R3
+        INC  R6
+        LI   R1, WFIN
+        CMP  R6, R1
+        BNE  wl_l
+        LW   R1, -1(R6)
+        RET
+w_fin:
         LI   R3, 0xF0F0
         LW   R1, 0(R3)
         SW   R1, 13(R2)           ; 0x0F8D : LINK_STAT a la fin

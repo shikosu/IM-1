@@ -30,7 +30,7 @@ done
 # tb_glink_sys : IM-1 complet + carte E/S + carte graphique sur le bus partagé, programme exemples/gfx_link_sim.asm
 python3 outils/im1asm.py exemples/gfx_link_sim.asm build/gfx_link_prog.hex > /dev/null
 for tb in tb_glink_sys tb_glink_sys_absent; do
-    grun $tb "-DGLINK_PROG=\"build/gfx_link_prog.hex\"" tb_glink.v im1_ref.v $ES $GFX gfx/verif/gowin_prims_sim.v
+    grun $tb "-DGLINK_PROG=\"build/gfx_link_prog.hex\"" tb_glink.v im1_ref.v $ES $GFX gfx/verif/sdram_rafale_model.v gfx/verif/gowin_prims_sim.v
 done
 # tb_top_sansusb : vue de synthèse de la carte CPU (sans hôte USB local ni pll_usb) : moniteur + clavier de la carte E/S
 grun tb_top_sansusb "-DIM1_NO_LOCAL_USB" tb_top_sansusb.v tb_system_ref.v $ES im1_ref.v
@@ -160,6 +160,16 @@ done
 # émulateur : transparence (modèle, carte émulée, coûts mesurés sur le RTL, 26 défauts injectés)
 printf '%-21s ' test_gfx_transp_emu
 out=$(python3 outils/test_gfx_transp_emu.py 2>&1 | tail -1); echo "$out"
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+
+# émulateur : gfx_diag.asm (tri des anomalies de GFX_CNT : remise à zéro, lecture fausse, saut ; §28.6)
+printf '%-21s ' test_gfx_diag_emu
+out=$(python3 outils/test_gfx_diag_emu.py 2>&1 | tail -1); echo "$out"
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+
+# émulateur : les démos quand TIMER_MS et GFX_VFRAME passent 0x8000 et 0xFFFF (§28.6)
+printf '%-21s ' test_gfx_temps_emu
+out=$(python3 outils/test_gfx_temps_emu.py 2>&1 | tail -1); echo "$out"
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 
 # émulateur : gfx_link_test.asm (carte présente, absente, muette, fils collés, paquets mal formés)
