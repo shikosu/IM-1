@@ -23,7 +23,7 @@ struct Ordre: Encodable, Sendable {
     var sortie: String?
     var ecraser: Bool?
     var options: [String: Valeur]?
-    var temps: Double?
+    var temps, secondes: Double?
     var dossier, sd, port: String?
     var cible: Int?
 }
@@ -40,6 +40,7 @@ struct Reponse: Decodable, Sendable {
     var son: Bool?
     var sortie, commande: String?, octets, mots: Int?       // conversion
     var lecteur, lecteurEtat: String?, renduMain: Bool?     // copie sur la carte, envoi par le câble
+    var video: String?                                      // extrait animé
     var png: Data?, image, adresse: Int?                    // aperçu (le JSON donne le PNG en base64, le décodeur le lit tel quel)
 }
 

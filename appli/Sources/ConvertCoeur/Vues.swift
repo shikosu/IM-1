@@ -1,3 +1,4 @@
+import AVFoundation
 import Combine
 import SwiftUI
 import UniformTypeIdentifiers
@@ -210,6 +211,7 @@ struct VueApercu: View {
                 }
                 if analyse.duree > 0 {
                     HStack(spacing: 10) {
+                        boutonExtrait
                         Slider(value: $modele.temps, in: 0...analyse.duree) { Text("Instant") }.labelsHidden()
                         Text(a.info ?? " ").monospacedDigit().foregroundStyle(.secondary).frame(width: 110, alignment: .trailing)
                     }
@@ -219,6 +221,22 @@ struct VueApercu: View {
         }
     }
 
+    @ViewBuilder private var boutonExtrait: some View {
+        if modele.extrait == .aucun {
+            Button(analyse.genre == .gif ? "Animer" : "Lire \(Int(Modele.secondesExtrait)) s", systemImage: "play.fill") { modele.lireExtrait() }
+                .disabled(!modele.extraitPossible)
+                .help(analyse.genre == .gif ? "Joue le GIF tel que l'IM-1 l'affichera" : "Joue un extrait tel que l'IM-1 le jouera, avec le son")
+        } else {
+            Button("Arrêter", systemImage: "stop.fill") { modele.arreterExtrait() }
+        }
+    }
+
+    /// Ce qui se calcule en ce moment, affiché sur l'image de droite.
+    private func attente(_ a: Apercu) -> String? {
+        if case .calcul(let t, let p) = modele.extrait { return t + (p.map { ", \(Int($0 * 100)) %" } ?? "") }
+        return a.attente
+    }
+
     private func cadre(_ titre: String, _ image: NSImage?, _ a: Apercu, rendu: Bool = false) -> some View {
         VStack(spacing: 6) {
             ZStack {
@@ -226,15 +244,16 @@ struct VueApercu: View {
                 if let image {
                     // Les pixels de l'IM-1 restent nets quand on les agrandit ; une image plus grande que le cadre est lissée.
                     Image(nsImage: image).resizable().interpolation(rendu && image.size.width <= 256 ? .none : .high).scaledToFit()
-                        .opacity(rendu && a.attente != nil ? 0.35 : 1)
+                        .opacity(rendu && attente(a) != nil ? 0.35 : 1)
                 }
+                if rendu, case .lecture(let film) = modele.extrait { Lecteur(film: film) }
                 if rendu {
                     if let e = a.erreur {
                         Text(e).font(.callout).foregroundStyle(.white).multilineTextAlignment(.center).padding()
-                    } else if image == nil || a.attente != nil {
+                    } else if image == nil || attente(a) != nil {
                         VStack(spacing: 8) {
                             ProgressView().controlSize(.small)
-                            if let t = a.attente { Text(t).font(.callout).monospacedDigit() }
+                            if let t = attente(a) { Text(t).font(.callout).monospacedDigit() }
                         }
                         .foregroundStyle(.white)
                     }
@@ -265,6 +284,46 @@ struct VueApercu: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.quinary, in: RoundedRectangle(cornerRadius: 8))
     }
+}
+
+/// Joue un petit film en boucle, sans boutons.
+struct Lecteur: NSViewRepresentable {
+    let film: URL
+
+    final class Vue: NSView {
+        let joueur = AVQueuePlayer()
+        private var boucle: AVPlayerLooper?
+        private var film: URL?
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            let c = AVPlayerLayer(player: joueur)
+            c.videoGravity = .resizeAspect
+            layer = c                                       // la couche avant wantsLayer : la vue l'adopte et la redimensionne
+            wantsLayer = true
+        }
+
+        required init?(coder: NSCoder) { fatalError("pas de storyboard") }
+
+        func jouer(_ f: URL) {
+            guard f != film else { return }
+            film = f
+            boucle?.disableLooping()
+            joueur.removeAllItems()
+            boucle = AVPlayerLooper(player: joueur, templateItem: AVPlayerItem(url: f))
+            joueur.play()
+        }
+
+        func arreter() {
+            boucle?.disableLooping()
+            joueur.pause()
+            joueur.removeAllItems()
+        }
+    }
+
+    func makeNSView(context: Context) -> Vue { Vue() }
+    func updateNSView(_ v: Vue, context: Context) { v.jouer(film) }
+    static func dismantleNSView(_ v: Vue, coordinator: ()) { v.arreter() }
 }
 
 /// Avancement d'une copie ou d'un envoi, puis son résultat.

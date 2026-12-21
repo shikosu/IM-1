@@ -76,6 +76,13 @@ struct Apercu {
     var erreur: String?
 }
 
+/// Quelques secondes telles que l'IM-1 les jouera, avec le son.
+enum Extrait: Equatable {
+    case aucun
+    case calcul(String, Double?)
+    case lecture(URL)
+}
+
 public enum Etat: Equatable, Sendable {
     case vide, analyse, pret
     case conversion(etape: String, part: Double?)       // part : 0 à 1, nil si inconnue
@@ -94,6 +101,7 @@ public final class Modele {
         didSet { if profil != oldValue { reglageChange() } }
     }
     private(set) var apercu = Apercu()
+    private(set) var extrait = Extrait.aucun
     /// Les cartes SD présentes dans le Mac.
     private(set) var cartes: [Carte] = []
     private(set) var copie = Transfert.aucun
@@ -109,7 +117,7 @@ public final class Modele {
     var portCable: String?
     /// Instant montré par l'aperçu, en secondes.
     var temps = 0.0 {
-        didSet { if temps != oldValue { demanderApercu() } }
+        didSet { if temps != oldValue { arreterExtrait(); demanderApercu() } }
     }
     /// Nom sans extension : 1 à 8 lettres, chiffres, _ ou - (la carte SD de l'IM-1 ne connaît que les noms 8.3).
     public var nom = "" {
@@ -128,6 +136,7 @@ public final class Modele {
     private var travail: Task<Void, Never>?
     private var travailApercu: Task<Void, Never>?
     private var apercuARefaire = false
+    private var travailExtrait: Task<Void, Never>?
 
     public init(projet: URL, reglages: UserDefaults = .standard) {
         self.reglages = reglages
@@ -149,6 +158,7 @@ public final class Modele {
     public func ouvrir(_ url: URL) {
         guard !occupe else { return }
         travail?.cancel()
+        arreterExtrait()
         travailApercu?.cancel()
         travailApercu = nil
         (fichier, analyse, profil, erreur, etat, apercu) = (url, nil, nil, nil, .analyse, Apercu())
@@ -174,6 +184,7 @@ public final class Modele {
     public func convertir(ecraser: Bool = false) {
         guard peutConvertir, let fichier, analyse != nil else { return }
         let sortie = dossier.appending(path: nomComplet)
+        if case .calcul = extrait { arreterExtrait() }      // le moteur fait une chose à la fois : la conversion d'abord
         (erreur, etat, copie) = (nil, .conversion(etape: "Préparation", part: nil), .aucun)
         travail = Task {
             do {
@@ -270,6 +281,7 @@ public final class Modele {
     }
 
     private func reglageChange() {
+        arreterExtrait()
         resultatPerime()
         demanderApercu()
     }
@@ -321,6 +333,41 @@ public final class Modele {
             }
         }
     }
+
+    // MARK: extrait animé
+
+    static let secondesExtrait = 5.0
+    var extraitPossible: Bool { (analyse?.duree ?? 0) > 0 && !occupe && apercu.erreur == nil }
+
+    /// Calcule l'extrait à partir de l'instant de l'aperçu, puis le joue en boucle.
+    func lireExtrait() {
+        guard extraitPossible, let fichier else { return }
+        arreterExtrait()
+        extrait = .calcul("Préparation", nil)
+        travailExtrait = Task {
+            let ordre = Ordre(cmd: "extrait", fichier: fichier.path, options: profil?.options ?? [:], temps: temps, secondes: Self.secondesExtrait)
+            do {
+                let r = try await moteur.executer(ordre) { [self] r in
+                    guard !Task.isCancelled, case .calcul = extrait, let fait = r.fait else { return }
+                    extrait = .calcul(r.etape == "palette" ? "Choix des 16 couleurs" : "Calcul de l'extrait", Self.part(r, fait))
+                }
+                guard !Task.isCancelled, let v = r.video else { return }
+                extrait = .lecture(URL(filePath: v))
+            } catch {
+                guard !Task.isCancelled else { return }
+                extrait = .aucun
+                if (error as? ErreurMoteur)?.genre != .annule { erreur = error.localizedDescription }
+            }
+        }
+    }
+
+    func arreterExtrait() {
+        travailExtrait?.cancel()
+        travailExtrait = nil
+        extrait = .aucun
+    }
+
+    func attendreExtrait() async { await travailExtrait?.value }
 
     /// Attend la fin de l'opération en cours, puis de l'aperçu (tests).
     func attendre() async { await travail?.value }

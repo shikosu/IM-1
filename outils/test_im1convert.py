@@ -205,6 +205,49 @@ with tempfile.TemporaryDirectory() as tmp:
     r = a.faire('apercu', fichier=CUBE)
     ok(r['adresse'] == 0x1000 and r['mots'] > 1000, 'aperçu du programme : adresse et taille', r['mots'])
 
+    # --- extrait animé : les images et le son du .IMV entier
+    def film_en_images(p, w, h):
+        # en RVB d'abord, à la taille du film, puis réduit : l'inverse mélangerait les couleurs de pixels voisins
+        r = subprocess.run([mkimv.ffmpeg_path(), '-v', 'error', '-i', p, '-vf', f'scale=flags=neighbor+full_chroma_inp,format=rgb24,scale={w}:{h}:flags=area', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+                           capture_output=True, check=True).stdout
+        return np.frombuffer(r, np.uint8).reshape(-1, h, w, 3).astype(int)
+
+    dix = ff('dix.mp4', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-f', 'lavfi', '-i', 'aevalsrc=0.5*sin(2*PI*(200+60*t)*t)', '-t', '10', '-pix_fmt', 'yuv420p')
+    for mode, hauteur in (('pixel', 144), ('case', 192), ('nb', 192)):
+        o = dict(mode=mode, couleurs='1:E')
+        a.faire('convertir', fichier=dix, sortie=S('X.IMV'), options=o, ecraser=True)
+        hdr, it = mkimv.read_imv(S('X.IMV'), with_attr=True)
+        entier = list(it)
+        i = a.envoyer('extrait', fichier=dix, temps=4, secondes=2, options=o)
+        r = a.finale(i)
+        vus = film_en_images(r['video'], 256, hauteur)
+        pal = mkimv.header_palette(hdr)
+        coul = [hdr[10] << 8 | hdr[10]] * 384
+        attendus = [mkimv.render_rgb4(e, pal) if mode == 'pixel' else mkimv.render_rgb(e, at or coul) for e, _, at in entier[120:180]]
+        ecart = np.abs(vus - np.array(attendus)).max(-1)
+        faux = (ecart > 24).mean()                                       # 24 : la compression du film, un cran de palette vaut 17
+        ok(len(vus) == 60 and faux < 0.002, f'extrait (mode {mode}) = images 120 à 179 du .IMV entier', f'{100 * faux:.3f} % de pixels différents')
+    r1 = subprocess.run([mkimv.ffmpeg_path(), '-v', 'error', '-i', r['video'], '-f', 's16le', '-ar', '15750', '-ac', '1', '-'], capture_output=True).stdout
+    son1 = np.frombuffer(r1, np.int16) / 256
+    son2 = np.frombuffer(b''.join(np.array(m, '>u2').tobytes() for _, m, _ in entier), np.uint8).astype(int)[4 * 15750:6 * 15750] - 128
+    n = min(len(son1), len(son2))
+    ok(abs(len(son1) - 31500) < 100 and np.corrcoef(son1[:n], son2[:n])[0, 1] > 0.98, 'extrait : son du bon endroit', f'{len(son1)} échantillons')
+    ok({x['etape'] for x in a.de(i, 'progres')} == {'extrait'}, 'extrait : progression')
+    r = a.faire('extrait', fichier=dix, temps=9.9, secondes=3)
+    ok(r['type'] == 'fini' and abs(r['debut'] - 7) < 0.05 and abs(r['secondes'] - 3) < 0.05, 'extrait à la fin : recule', (r['debut'], r['secondes']))
+    ancien = r['video']
+    r = a.faire('extrait', fichier=gif, options=dict(cadrage='entier'))
+    vus = film_en_images(r['video'], 256, 144)
+    d = mkgif.lire_ima(S('A.IMA'))
+    ok(len(vus) == sum(d['scans']) == 120 and (np.abs(vus[63] - mkgif.rendre_rgb(d['frames'][10], d['palette'])).max(-1) > 24).mean() < 0.002,
+       "extrait d'un GIF : une boucle entière", r['secondes'])
+    ok(not os.path.exists(ancien), "l'extrait précédent est effacé")
+    ok(a.faire('extrait', fichier=CUBE).get('code') == 'demande' and a.faire('extrait', fichier=dix, secondes=99).get('code') == 'demande', 'extrait : demandes refusées')
+    i = a.envoyer('extrait', fichier=long, temps=30, secondes=20)
+    a.recevoir(lambda r: r.get('id') == i and r.get('etape') == 'extrait')
+    a.faire('annuler', cible=i)
+    ok(a.finale(i)['type'] == 'annule', 'extrait : annulation')
+
     # la palette calculée pour l'aperçu sert à la conversion
     a.faire('apercu', fichier=long, temps=1)
     i = a.envoyer('convertir', fichier=long, sortie=S('L.IMV'))

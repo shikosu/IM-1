@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import SwiftUI
 import Testing
@@ -130,6 +131,49 @@ final class ConvertTests {
         await m.attendre()
         await m.attendreApercu()
         #expect(m.apercu.info?.hasSuffix("mots à partir de l'adresse 0x1000") == true && m.apercu.rendu == nil)
+    }
+
+    @Test func extraitVideo() async throws {
+        m.ouvrir(try ffmpeg("f.mp4", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30", "-f", "lavfi", "-i", "sine=440", "-t", "20", "-pix_fmt", "yuv420p"))
+        await m.attendre()
+        await m.attendreApercu()
+        m.lireExtrait()
+        guard case .calcul = m.extrait else { Issue.record("pas de calcul"); return }
+        await m.attendreExtrait()
+        guard case .lecture(let film) = m.extrait else { Issue.record("pas de film : \(m.erreur ?? "")"); return }
+        let a = AVURLAsset(url: film)
+        let video = try #require(try await a.loadTracks(withMediaType: .video).first)
+        let duree = try await a.load(.duration).seconds, taille = try await video.load(.naturalSize)
+        #expect(abs(duree - 5) < 0.1 && taille == CGSize(width: 1024, height: 576))
+        #expect(try await a.loadTracks(withMediaType: .audio).count == 1)
+        // macOS sait vraiment le jouer : le lecteur avance
+        let v = Lecteur.Vue(frame: NSRect(x: 0, y: 0, width: 256, height: 144))
+        v.joueur.isMuted = true
+        v.jouer(film)
+        for _ in 0..<100 where !(v.joueur.currentTime().seconds >= 0.3) {   // vrai aussi pour NaN, avant le départ
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(v.joueur.currentTime().seconds >= 0.3)
+        v.arreter()
+        m.temps = 3                                                     // curseur déplacé : l'extrait ne correspond plus
+        #expect(m.extrait == .aucun)
+        await m.attendreApercu()
+        #expect(m.apercu.info == "3 s")
+    }
+
+    @Test func extraitAbandonne() async throws {
+        m.ouvrir(try film(20))
+        await m.attendre()
+        m.lireExtrait()
+        m.convertir()                                                   // la conversion passe devant
+        #expect(m.extrait == .aucun)
+        await m.attendre()
+        #expect(try resultat().fichier.lastPathComponent == "ETEALAME.IMV")
+        m.lireExtrait()
+        m.ouvrir(Self.projet.appending(path: "exemples/cube.asm"))
+        await m.attendre()
+        await m.attendreApercu()
+        #expect(m.extrait == .aucun && m.erreur == nil && !m.extraitPossible)
     }
 
     @Test func leProfilChangeLeFichier() async throws {
@@ -357,6 +401,12 @@ final class ConvertTests {
         m.convertir()
         try await attendreConversion()
         try photo("5_conversion")
+        m.annuler()
+        await m.attendre()
+        m.lireExtrait()
+        for _ in 0..<2000 { if case .calcul(_, .some) = m.extrait { break }; try await Task.sleep(for: .milliseconds(3)) }
+        try photo("5b_extrait")
+        m.arreterExtrait()
         m.annuler()
         await m.attendre()
         m.ouvrir(Self.projet.appending(path: "exemples/cube.asm"))

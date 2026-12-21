@@ -15,6 +15,9 @@ Ordres (« id » est choisi par l'appli, il est recopié dans chaque réponse) :
            Un nouvel aperçu annule les aperçus plus anciens (un curseur qu'on déplace en demande beaucoup).
   {"id": 3, "cmd": "convertir", "fichier": …, "options": {…}, "sortie": "/chemin/FILM.IMV", "ecraser": false}
         -> fini avec le nombre d'octets et la commande à taper sur l'IM-1
+  {"id": 7, "cmd": "extrait", "fichier": …, "options": {…}, "temps": 80, "secondes": 5}
+        -> fini avec « video » : un petit film (.mov) de ce que l'IM-1 jouera, image et son, à montrer dans l'appli. Pour un GIF :
+           une boucle entière. Le film est effacé quand on en demande un autre ou quand le moteur s'arrête.
   {"id": 4, "cmd": "copier", "fichier": "/chemin/FILM.IMV", "dossier": "/Volumes/IM1", "ecraser": false}
         -> copie sur la carte SD puis relit la copie ; ajoute le lecteur (PLAY.IMX…) s'il manque sur la carte.
            « lecteur_etat » : copie, deja, different (celui de la carte n'est pas celui du projet : laissé tel quel)
@@ -24,7 +27,7 @@ Ordres (« id » est choisi par l'appli, il est recopié dans chaque réponse) :
   {"id": 6, "cmd": "annuler", "cible": 3}
 
 Réponses :
-  {"id": 3, "type": "progres", "etape": "palette", "conversion", "copie", "relecture", "port", "envoi", "sd" ou "lancement",
+  {"id": 3, "type": "progres", "etape": "palette", "conversion", "extrait", "copie", "relecture", "port", "envoi", "sd" ou "lancement",
    "fait": 120, "total": 5400 ou null}
   {"id": 3, "type": "fini", …}   {"id": 3, "type": "annule"}   {"id": 3, "type": "erreur", "code": …, "message": …}
         codes : demande (ordre mal formé), fichier (illisible ou pas pris en charge), nom (pas un nom 8.3),
@@ -404,10 +407,9 @@ def cmd_apercu(tache, d, f, genre):
 
 
 # ------------------------------------------------------------------------------------------------ conversion
-def convertir_video(tache, f, o, part):
-    pal12 = palette_video(f, o, tache)
-    n, son = mkimv.build(
-        f, part, quiet=True, verifier=True, progres=lambda fait, total: tache.progres('conversion', fait, total),
+def construire_video(tache, f, o, pal12, dst, etape, verifier):
+    return mkimv.build(
+        f, dst, quiet=True, verifier=verifier, progres=lambda fait, total: tache.progres(etape, fait, total),
         fps=o['fps'], debut=o['debut'] or None, duree=o['duree'] or None,
         contraste=o['contraste'], gamma=o['gamma'], saturation=o['saturation'],
         couleur_pixel=o['mode'] == 'pixel', palette=pal12, double_tampon=o['mode'] == 'pixel' and o['double_tampon'],
@@ -416,7 +418,104 @@ def convertir_video(tache, f, o, part):
         seuil=o['seuil'], tramage=o['trame'], melange=triplet(o['melange'], 'melange', float), couleurs=couleurs_nb(o['couleurs']),
         son=o['son'], gain=o['gain'], limiter=o['clair'], dither=o['dither'] or o['clair'],
         passe_haut=o['passe_haut'] or (200 if o['clair'] else 0))
+
+
+def convertir_video(tache, f, o, part):
+    n, son = construire_video(tache, f, o, palette_video(f, o, tache), part, 'conversion', verifier=True)
     return dict(images=n, son=son)
+
+
+ECHAUFFEMENT = 1.0                  # secondes converties avant l'extrait puis jetées
+
+
+def ecrire_film(images, fps, son, largeur, hauteur, sortie):
+    """Images RVB + son 15 750 Hz (octets non signés) -> .mov. Chaque pixel de l'IM-1 devient un carré de 4 × 4 : la
+    compression vidéo, qui range une couleur pour 2 × 2 pixels, ne peut pas mélanger les couleurs de deux pixels voisins."""
+    audio = sortie + '.u8'
+    try:
+        entrees, sons = [], []
+        if son:
+            with open(audio, 'wb') as fh:
+                fh.write(son)
+            entrees = ['-f', 'u8', '-ar', str(mkimv.FS), '-ac', '1', '-i', audio]
+            sons = ['-c:a', 'pcm_s16le', '-ar', '48000']
+        p = subprocess.Popen([mkimv.ffmpeg_path(), '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{largeur}x{hauteur}',
+                              '-r', str(fps), '-i', '-', *entrees, '-vf', 'scale=iw*4:ih*4:flags=neighbor:out_color_matrix=bt709:out_range=tv',
+                              '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '10', '-pix_fmt', 'yuv420p', '-colorspace', 'bt709',
+                              '-color_primaries', 'bt709', '-color_trc', 'bt709', *sons, sortie], stdin=subprocess.PIPE)
+        try:
+            for im in images:
+                p.stdin.write(im.tobytes())
+            p.stdin.close()
+            if p.wait():
+                raise SystemExit("ffmpeg a échoué (film de l'extrait)")
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+    finally:
+        if os.path.exists(audio):
+            os.remove(audio)
+
+
+def rendre_imv(hdr, ecran, attr):
+    """Une image décodée d'un .IMV -> RVB, selon le mode écrit dans l'en-tête."""
+    if hdr[9] & 4:
+        return mkimv.render_rgb4(ecran, mkimv.header_palette(hdr))
+    return mkimv.render_rgb(ecran, attr or [hdr[10] << 8 | hdr[10]] * mkimv.ATTRW)
+
+
+def cmd_extrait(tache, d, f, genre):
+    o = lire_options(genre, d.get('options', {}))
+    t, secondes = d.get('temps', 0), d.get('secondes', 5)
+    for v, nom, maxi in ((t, 'temps', 1e6), (secondes, 'secondes', 30)):
+        if type(v) not in (int, float) or not 0 <= v <= maxi:
+            raise Erreur('demande', f'{nom} : un nombre de secondes est attendu')
+    if genre not in ('video', 'gif'):
+        raise Erreur('demande', 'pas d\'extrait pour ce genre de fichier')
+    for n in os.listdir(dossier_tmp):
+        if n.startswith('extrait'):
+            os.remove(os.path.join(dossier_tmp, n))
+    film = os.path.join(dossier_tmp, f'extrait{tache.id}.mov')
+
+    if genre == 'gif':
+        c = gif_calcule(f, o)
+
+        def images():
+            for k, n in enumerate(c['scans']):
+                tache.progres('extrait', k + 1, c['n'])
+                im = mkgif.rendre_rgb(c['frames'][k], c['pal'])
+                for _ in range(n):
+                    yield im
+        ecrire_film(images(), mkgif.SCANS_PER_S, b'', mkgif.W, mkgif.H, film)
+        return dict(video=film, debut=0, secondes=sum(c['scans']) / mkgif.SCANS_PER_S, son=False)
+
+    fps, duree = o['fps'], analyse(f)['duree']
+    if duree:
+        t = max(0.0, min(t, duree - secondes))
+    k0 = round(t * fps)                                     # on part d'une image du film entier
+    avant = min(k0, round(ECHAUFFEMENT * fps))              # l'IM-1 n'écrit que ce qui change : ces images-là installent le décor
+    oe = dict(o, debut=(k0 - avant) / fps, duree=(avant + max(1, round(secondes * fps))) / fps)
+    # la palette est celle de tout le film
+    pal12 = palette_video(f, o, tache)
+    imv = os.path.join(dossier_tmp, 'extrait.imv')
+    construire_video(tache, f, oe, pal12, imv, 'extrait', verifier=False)
+    hdr, it = mkimv.read_imv(imv, with_attr=True)
+    son = bytearray()
+
+    def images():
+        for k, (ecran, mots, attr) in enumerate(it):
+            tache.verifier()
+            son.extend(np.array(mots, dtype='>u2').tobytes())
+            if k >= avant:
+                yield rendre_imv(hdr, ecran, attr)
+    liste = list(images())                                  # au plus 30 s : le son doit être complet avant d'écrire le film
+    if not liste:
+        raise Erreur('fichier', 'aucune image à cet endroit de la vidéo')
+    debut_son = avant * mkimv.FS // fps
+    ecrire_film(liste, fps, bytes(son[debut_son:]), liste[0].shape[1], liste[0].shape[0], film)
+    os.remove(imv)
+    return dict(video=film, debut=k0 / fps, secondes=len(liste) / fps, son=bool(son))
 
 
 def cmd_convertir(tache, d, f, genre):
@@ -610,7 +709,7 @@ def cmd_envoyer(tache, d, f):
     return dict(adresse=adresse, mots=len(mots), port=port, rendu_main=rendu, commande=f'run {sd.lower()}' if sd else None)
 
 
-COMMANDES = {'analyser': cmd_analyser, 'apercu': cmd_apercu, 'convertir': cmd_convertir}
+COMMANDES = {'analyser': cmd_analyser, 'apercu': cmd_apercu, 'convertir': cmd_convertir, 'extrait': cmd_extrait}
 TRANSFERTS = {'copier': cmd_copier, 'envoyer': cmd_envoyer}                # sans analyse du fichier
 
 
