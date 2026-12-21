@@ -362,7 +362,7 @@ Le détail (choix, chronogrammes, budget en cycles, format) est dans `rapports/0
 
 **Broches du son** (`im1_ref.cst`) : `hp_bck` 56, `hp_ws` 55, `hp_din` 54, `pa_en` 51 — relevées dans un projet public, **à confirmer** au premier essai.
 
-**Sur le Mac** (il faut ffmpeg : `brew install ffmpeg`) :
+**Sur le Mac** : il faut ffmpeg (`brew install ffmpeg`), numpy, et Pillow pour les GIF et les images. Les deux derniers vont dans le `.venv` du projet : `.venv/bin/python -m pip install numpy pillow`, puis `source .venv/bin/activate` avant de lancer les outils.
 
 ```bash
 python3 outils/mkimv.py ~/Downloads/badapple.mp4 BADAPPLE.IMV --verifier
@@ -380,9 +380,9 @@ Bad Apple (3 min 39, 30 img/s) donne un `.IMV` de 14,4 Mo. Options : `--debut 30
 
 **16 couleurs par pixel** (rapport 12, version 2 du 7 décembre) : `python3 outils/mkimv.py video.mp4 FILM.IMV --couleur-pixel` : image 256 × 144, 4 bits par pixel **en SDRAM** (`VID_MODE` bit 2 ; banques 504–507 ; `FB_SHOW` `0xF015` choisit entre 2 images sans déchirure). 1 seul bloc BSRAM de plus (≈ 41/46), environ 20 % du temps de la SDRAM ; le CPU perd moins d'un cycle en moyenne par accès SDRAM. Il faut resynthétiser `im1_ref.v` et recopier `PLAY.IMX`. Tests : `tb_gfx_fb4_ref`, `tb_core_fb4_ref` (`tb_fb4_sys.v`, ≈ 4 min), `outils/test_play_emu.py`.
 
-**Palette programmable et double tampon** (rapport 12, version 3) : `python3 outils/mkimv.py video.mp4 FILM.IMV --couleur-pixel --palette-auto --double-tampon`. `--palette-auto` choisit les 16 couleurs d'après la vidéo (k-moyennes) ; elles vont dans la palette matérielle (`PAL_ADDR` `0xF016`, `PAL_DATA` `0xF017`, `VID_MODE` bit 3). `--double-tampon` dessine chaque image dans l'image SDRAM cachée puis bascule avec `FB_SHOW` : plus de course avec le balayage, budget de 5 500 mots par image au lieu de 2 800 (`--budget`). Les anciens films restent lisibles. Il faut resynthétiser `im1_ref.v` et recopier `PLAY.IMX`. Tests : `tb_gfx_fb4_ref` (étendu), `tb_core_pal_ref`, `outils/test_play_emu.py`.
+**Palette programmable et double tampon** (rapport 12, version 3) : `python3 outils/mkimv.py video.mp4 FILM.IMV --couleur-pixel --palette-auto --double-tampon`. `--palette-auto` choisit les 16 couleurs d'après la vidéo (k-moyennes) ; elles vont dans la palette matérielle (`PAL_ADDR` `0xF016`, `PAL_DATA` `0xF017`, `VID_MODE` bit 3). `--double-tampon` dessine chaque image dans l'image SDRAM cachée puis bascule avec `FB_SHOW` : plus de course avec le balayage, budget de 5 500 mots par image au lieu de 2 800 (`--budget`). Les anciens films restent lisibles. `--palette 000,00A,…` impose 16 couleurs, par exemple celles que `--palette-auto` a affichées pour le film entier : un extrait a alors les mêmes couleurs. Il faut resynthétiser `im1_ref.v` et recopier `PLAY.IMX`. Tests : `tb_gfx_fb4_ref` (étendu), `tb_core_pal_ref`, `outils/test_play_emu.py`.
 
-Test : `python3 outils/test_play_emu.py` (vidéo de synthèse, ≈ 1 min) ou `python3 outils/test_play_emu.py BADAPPLE.IMV` (le film entier, ≈ 6 min).
+Test : `python3 outils/test_play_emu.py` (vidéo de synthèse, ≈ 1 min) ou `python3 outils/test_play_emu.py BADAPPLE.IMV` (le film entier, ≈ 6 min). Le convertisseur lui-même (mémoire, progression, annulation, palette) : `python3 outils/test_mkimv.py`.
 
 ## GIF animé : `run gif.imx femme.ima` (rapport 14)
 
