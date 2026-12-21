@@ -52,6 +52,7 @@ def jouer(film, gap=2, images=None, touche=None, etape=9, vf_phase=0, png=None):
     cpu, g = sess.cpu, sess.cpu.gfx
     var = lambda n: cpu.mem[SYM['VB'] + SYM[n]]
     cpu.sd_timing = True
+    cpu.aud_udf = 1                                                # drapeau « coupure » laissé par un film précédent, comme sur la vraie carte
     cpu.uart_rx.extend(b'run film.imx a.imv\r')
     debut_tx = len(cpu.uart_tx)
     it = mkfilm.lire(film)

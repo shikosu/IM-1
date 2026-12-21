@@ -358,6 +358,10 @@ mo_1:   LI   R2, AUD
         BEQ  mo_t
         LLI  R1, PVOL
         SW   R1, 0(R2)
+        LI   R1, 700              ; le drapeau « coupure » ment au départ : le circuit le lève si PLAY arrive entre ses 2 temps
+mo_z:   ADDI R1, R1, -1           ; (1 cas sur 4), et vider la FIFO n'efface pas celui d'un film précédent. On attend plus de
+        BNE  mo_z                 ; 2 échantillons (4 200 cycles), puis on l'efface en le lisant.
+        LW   R1, 2(R2)
         J    mo_t
 mo_st:  LW   R1, 2(R2)            ; AUD_STAT : la FIFO s'est-elle vidée depuis la dernière image ?
         TST  R1
