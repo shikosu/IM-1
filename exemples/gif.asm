@@ -47,6 +47,8 @@
 .equ GB,      32              ; 1re banque des images du GIF
 .equ IO,      0xF000          ; +0x00 KBD_STATUS, +0x01 KBD_DATA, +0x12 VID_MODE, +0x13 VID_COLORS, +0x14 VID_FRAME, +0x15 FB_SHOW, +0x16/0x17 palette
 .equ UART_ST, 0xF040
+.equ LINKST,  0xF0F0          ; LINK_STAT (local) : [2] = carte graphique présente (rapport 16 §5.5)
+.equ GFXST,   0xF0A1          ; GFX_STAT de la carte graphique : [7] = image 4 bits affichée par ELLE = image demandée (rapport 16 §6.2)
 .equ SDB,     0xF050
 .equ CURPOS,  0xF010
 .equ FS_SH,   0x7EA1          ; variables du système de fichiers du moniteur, valables après l'appel « taille »
@@ -329,6 +331,23 @@ lp_go:  LW   R1, DBH(R4)          ; ---- montrer l'image : FB_SHOW, puis attendr
 lp_fw:  LW   R1, 0x15(R2)
         CMP  R1, R3
         BNE  lp_fw
+        ; ---- carte graphique (rapport 16 §5.4) : son balayage n'est pas calé sur le nôtre : on attend AUSSI qu'elle montre l'image demandée ----
+        LI   R3, LINKST           ; (LINK_STAT est local : cette lecture n'attend jamais)
+        LW   R1, 0(R3)
+        LLI  R3, 4
+        AND  R1, R1, R3           ; bit 2 : carte graphique présente ?
+        BEQ  lp_sh                ; non : rien de plus qu'avant
+        LW   R1, 0x14(R2)         ; oui : GFX_STAT[7] = 1, mais au plus 3 balayages (si la carte meurt, on continue)
+        ADDI R3, R1, 3
+lp_gw:  LI   R2, GFXST
+        LW   R1, 0(R2)
+        LLI  R2, 0x80
+        AND  R1, R1, R2
+        BNE  lp_sh
+        LI   R2, IO
+        LW   R1, 0x14(R2)
+        SUB  R1, R1, R3
+        BLT  lp_gw
 lp_sh:  LW   R1, DBH(R4)          ; (l'image est affichée : repère pour les tests)
         LLI  R2, 1
         XOR  R1, R1, R2

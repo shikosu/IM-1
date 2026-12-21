@@ -114,6 +114,19 @@ for t in test_gfx_geo_emu test_gfx_cube_emu; do
     case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 done
 
+# --- Étape 8 : modes graphiques hérités, miroir complet, GFX_STAT[7] (rapport 16 §5.4, §8, §27) ---
+# gen_her.py assemble la petite machine du CPU (gfx/verif/her_vm.asm) et écrit build/gher/*.hex (programmes, images attendues) ;
+# chaque banc = CPU réel + sa puce SDRAM + carte graphique + sa puce : 480p = carte CPU = modèle, 720p = modèle, GFX_STAT[7], miroir, carte absente
+python3 gfx/verif/gen_her.py > build/gen_her.log 2>&1 || { echo "gen_her ECHEC (voir build/gen_her.log)"; status=1; }
+for p in tb_gherabs:x tb_gherstat:s tb_gher720b:b720 tb_gher720a:a720 tb_gher480a:a480 tb_gher480b:b480; do
+    tb=${p%%:*}; tag=${p##*:}
+    grun $tb "-DGHER_PROG=\"build/gher/prog_$tag.hex\"" tb_gher.v tb_gvid.v sdram/sdram_model.v gfx/verif/sdram_rafale_model.v im1_ref.v $GFX
+done
+# émulateur : miroir complet, 480p = carte CPU, 720p = modèle, GFX_STAT[7], PLAY et GIF avec la carte, anciens programmes (ffmpeg, mtools, numpy)
+printf '%-21s ' test_gfx_herite_emu
+out=$(python3 outils/test_gfx_herite_emu.py 2>&1 | tail -1); echo "$out"
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+
 # émulateur : gfx_link_test.asm (carte présente, absente, muette, fils collés, paquets mal formés)
 printf '%-21s ' test_gfx_link_emu
 out=$(python3 outils/test_gfx_link_emu.py 2>&1 | tail -1); echo "$out"

@@ -53,11 +53,28 @@ gfx_model.Moteur(geo=True), règles du §11.1-§11.2 et R21-R31 de la docstring 
       séquentielles à un bit de quotient par cycle sur un seul diviseur partagé (29 + 29 + 16 pas), test « hors format », écriture du cache ;
       78 de calcul seulement si K ≥ ze (mesuré 95 : le modèle compte le pire cas). VERTEX « derrière » (ze ≤ NEAR) : 3 + 15 + 14 = 32 (mesuré 31).
     TRI : 3 + 2 × 3 = 9 ; rejeté par le cache : + 4 (mesuré 12) ; accepté : + 17 (lecture du cache, émission des 13 mots du TRI_2D) puis le
-      triangle comme TRI_2D (40 de setup + 2,2 par pixel testé de la boîte, ou + 8 si rejeté par D ou boîte vide ; mesuré 34 pour un D = 0).
+      triangle comme TRI_2D (88 de setup, mesuré à l'étape 6, + 2,2 par pixel testé de la boîte, ou + 8 si rejeté par D ou boîte vide ; mesuré 34 pour un D = 0).
   Ordre de grandeur : les 8 VERTEX d'un cube coûtent 8 × 112 = 900 cycles de clk_core (≈ 12 µs), sans compter les triangles.
   Débit mesuré d'une image de la démo (CLEAR 640 × 360 couleur + Z, 2 cubes, 24 TRI) : ≈ 487 000 cycles de clk_core (6,6 ms) dont ≈ 237 000 pour
   les deux cubes ; la géométrie (VERTEX, TRI) en occupe 2 300 : c'est le remplissage qui limite, pas la géométrie.
-  [À VÉRIFIER : les coûts du triangle (40, 2,2) restent des estimations de l'étape 6 ; seuls GFX_STAT[1], GFX_FREE et le moment des SWAP en dépendent.]
+  [À VÉRIFIER : 2,2 cycles par pixel de la boîte est un majorant (≈ 1,4 mesuré sur les cubes de l'étape 7) ; seuls GFX_STAT[1], GFX_FREE et
+  le moment des SWAP en dépendent.]
+Étape 8 (modes graphiques hérités, GfxCard(etape=8) ; rapport 16 §5.3, §5.4, §6.2, §8.2) :
+  - le MIROIR est complet : GFX_MIRROR = 3'b111 par défaut ([0] VRAM + registres vidéo, [1] attributs 0x8C00-0x8D7F, [2] BANK0/BANK1
+    0xF060-0xF061 + fenêtres 0xA000-0xDFFF SEULEMENT quand la banque de la fenêtre (celle du CPU : cpu.bank[(a >> 14) & 1]) est une des 4
+    banques FB_BANK0 … +3 de l'image 4 bits) ; la carte garde ses copies de BANK0 / BANK1 (0 et 1 au reset du bus) et écrit le mot dans SA
+    SDRAM à A16 = banque × 8 192 + (a & 0x1FFF), refaisant le même test de banque que le CPU. Les lectures de ces adresses restent LOCALES
+    (la carte rend 0). Les écritures miroir coûtent comme toutes les écritures postées (FIFO de 8, 12 cycles de bus chacune) ;
+  - l'ÉCRAN en mode graphique hérité (VID_MODE[0] = 1, GFX_DISP[1:0] = 0) : image 1 bit, couleur par case, image 4 bits, palettes CGA et
+    programmable, 480p et 720p (gfx_model.legacy_graphics). Les attributs et la VRAM sont lus EN DIRECT, les registres (VID_MODE,
+    VID_COLORS, FB_SHOW, palette) sont ceux pris au dernier blanking (comme le texte), l'image 4 bits est lue dans la SDRAM au moment
+    où l'on demande l'écran (image n° FB_SHOW de ce blanking : banques FB_BANK0 + 2 × FB_SHOW) ;
+  - GFX_STAT[7] = « image 4 bits affichée = image demandée » : 1 quand FB_SHOW pris au dernier blanking vertical DE LA CARTE (la « photo »
+    de im1gfx_fetch4 : show_l, prise à CHAQUE blanking, même hors mode image 4 bits) est égal à FB_SHOW reçu par le miroir. Il vaut 1 au
+    reset ; après un changement de FB_SHOW il retombe à 0 jusqu'au prochain blanking de la carte (au plus une trame) ; la lecture de
+    GFX_STAT vient après toutes les écritures postées (le pont les vide d'abord). Le balayage de la carte n'est pas calé sur celui du CPU
+    (autre quartz) : le DÉCALAGE est le paramètre `vf_phase` (cycles du CPU, de 0 à 419 999 ; la carte est en avance de vf_phase) ; en 720p
+    le blanking de la carte (ligne 720 sur 750) vient de toute façon 19 200 cycles après celui du CPU (ligne 480 sur 525).
 Le paramètre `etape` dit jusqu'où le RTL est arrivé : ce qui n'existe pas encore sur la vraie carte lit 0 (§6.2, §12.2). Défaut : 5
 (l'étape 6 est demandée par GfxCard(etape=6) : avant, les codes 3D sont sautés et GFX_REJ lit 0 ; l'étape 7 par GfxCard(etape=7)).
 
@@ -99,6 +116,7 @@ Utilisation :
     cpu.gfx = GfxCard(etape=5)              # FIFO de commandes + moteur 2D (GFX_FREE, GFX_LOST, GFX_STAT[1], [2] et [10], GFX_PIX…), défaut
     cpu.gfx = GfxCard(etape=6)              # + TRI_2D (3D en coordonnées d'écran) et GFX_REJ
     cpu.gfx = GfxCard(etape=7)              # + SET_MATRIX, SET_VIEW, VERTEX, TRI (géométrie : transformation, projection, cache de 256 sommets)
+    cpu.gfx = GfxCard(etape=8)              # + modes graphiques hérités, miroir complet (attributs, BANK0/1, fenêtres 504-507), GFX_STAT[7]
     cpu.gfx = GfxCard(etape=2)              # comme avant l'étape 3 (pas de SDRAM, pas d'images, pas de commandes)
     cpu.gfx.settle()                        # (tests) finit toutes les commandes en attente avant de relire la SDRAM
     img = cpu.gfx.screen(cpu.cycles)        # image active de la carte (liste de lignes de pixels RVB 24 bits)
@@ -191,17 +209,19 @@ class SdramVue:
 
 
 class GfxCard:
-    def __init__(self, present=True, p720=True, win=None, mirror=1, ad_stuck=None, bad_every=0, mute=False,
+    def __init__(self, present=True, p720=True, win=None, mirror=None, ad_stuck=None, bad_every=0, mute=False,
                  rd_wait=12, bus_wr=12, fifo_d=8, gtimeout=1023, rd_absent=1, sdcal_init=0b100, sdcal_bon=0b000,
                  sdcal_larg=2, sd_dq_stuck=None, sd_alias=0, selftest_ms=SELFTEST_MS, win_rd_wait=WIN_RD_WAIT,
-                 vf_phase=0, log=False, etape=5, font=None, moteur=True):
+                 vf_phase=0, log=False, etape=5, font=None, moteur=True, fb_bank0=504):
         # ---- paramètres ----
         self.etape = etape              # étape du plan (§14) atteinte par le RTL : ce qui n'existe pas encore lit 0
         self.present = present          # False = carte absente (RDY_N_GFX = 1, tirage vers le haut)
         self.p720 = p720                # bitstream 720p (True) ou 480p (False) : GFX_STAT[5], DISP_H au reset, écran
         self.fmt = '720' if p720 else '480'
         self.win = (etape >= 3) if win is None else win   # GFX_WIN : 0xE000-0xEFFF va vers la carte (1 à partir de l'étape 3)
-        self.mirror = mirror            # GFX_MIRROR : [0] VRAM + 0xF010-0xF017 ; [1] attributs et [2] fenêtres SDRAM (étape 8)
+        self.mirror = (7 if etape >= 8 else 1) if mirror is None else mirror   # GFX_MIRROR : [0] VRAM + 0xF010-0xF017 ; [1] attributs ; [2] BANK0/BANK1 + fenêtres (étape 8 : 3'b111)
+        self.legacy = etape >= 8        # modes graphiques hérités (1 bit, couleur par case, image 4 bits) et GFX_STAT[7] : étape 8
+        self.fb_bank0 = fb_bank0        # image 4 bits : banques fb_bank0 … +3 (paramètre FB_BANK0 de la carte : A16 0x3F0000-0x3F7FFF)
         self.rd_wait = rd_wait          # cycles CPU AJOUTÉS à un LW vers la carte (5 + 12, §5.2)
         self.bus_wr = bus_wr            # cycles de bus d'une écriture (4 octets + ACK + silence, §5.2)
         self.fifo_d = fifo_d            # FIFO des écritures postées du pont (FIFO_D = 8)
@@ -236,6 +256,7 @@ class GfxCard:
         self.sdcal = sdcal_init         # GFX_SDCAL : SDCAL_INIT à la mise sous tension, gardé au reset du bus (§6.2)
         self.sd_pages = {}              # SDRAM : page de 4 096 mots → array ; page absente = motif de l'auto-test
         self.vram = [0] * 0x0C00        # VRAM miroir (BSRAM : non remise à zéro par le reset du bus)
+        self.attr = [0] * 384           # attributs de couleur par case miroir 0x8C00-0x8D7F (étape 8 ; BSRAM aussi)
         self.mire_force = False         # True = bus en reset ou bus_clk arrêtée : la carte montre sa mire (§4.3)
         self.model = None               # le moteur (gfx_model.Moteur, étape 5 et suivantes), refait à chaque reset du bus
         self.cmd_log = []               # mots reçus par GFX_CMD (pour les tests)
@@ -273,6 +294,7 @@ class GfxCard:
         self.model = Moteur(SdramVue(self), tri_2d=self.etape >= 6, geo=self.etape >= 7) if self.etape >= 5 else None
         self.swap_log = []              # (base, attend, cycle du décodage, cycle où le moteur repart) de chaque SWAP (pour les tests)
         self.fifo_max = 0               # plus grand nombre de mots vus dans la FIFO de commandes (pour les tests)
+        self.bank = [0, 1]              # copies de BANK0 / BANK1 (étape 8) : 0 et 1 au reset, comme la carte CPU
         self.vreg = [0, 0, 0, 0x0F, 0, 0, 0, 0]     # 0xF010-0xF017 au reset, comme la carte CPU (VID_COLORS = 0x0F)
         self.pal = list(CGA12)          # palette programmable : 16 entrées de 12 bits ; au départ la palette CGA
         self.pal_addr = 0
@@ -285,17 +307,26 @@ class GfxCard:
     # =================================================================================================================
     #  1. Le pont de la carte CPU : appelé par les crochets de IM1 (im1emu.py)
     # =================================================================================================================
-    def sends(self, a):
-        """Vrai si le pont envoie une écriture du CPU à l'adresse a vers la carte graphique (§5.3, §5.5)."""
+    def sends(self, a, bank=None):
+        """Vrai si le pont envoie une écriture du CPU à l'adresse a vers la carte graphique (§5.3, §5.5). bank : la banque que le CPU a
+        choisie pour la fenêtre de a (BANK0 pour 0xA000-0xBFFF, BANK1 pour 0xC000-0xDFFF), seulement pour ces adresses."""
         if 0xF0A0 <= a <= 0xF0BF:
             return True                                           # GFX_MASK = 0x0C00 : 0xF0Ax, 0xF0Bx
         if self.mirror & 1 and (0x8000 <= a < 0x8C00 or 0xF010 <= a <= 0xF017):
             return True                                           # miroir : VRAM (sans les attributs) et registres vidéo
+        if self.mirror & 2 and 0x8C00 <= a < 0x8D80:
+            return True                                           # miroir : attributs de couleur par case
+        if self.mirror & 4:
+            if a in (0xF060, 0xF061):
+                return True                                       # miroir : BANK0, BANK1
+            if 0xA000 <= a < 0xE000:                              # miroir : fenêtres SDRAM, seulement la banque de l'image 4 bits
+                return bank is not None and ((bank - self.fb_bank0) & 0x1FF) < 4
         return self.win and 0xE000 <= a < 0xF000                  # fenêtre sur la SDRAM de la carte
 
     def write(self, a, v, cpu):
         """Crochet de IM1.write : toute écriture du CPU à partir de 0x8000, APRÈS l'écriture locale (miroir = en plus)."""
-        if not self.sends(a) or not self.present:                 # carte absente : écriture jetée sans attente
+        bank = cpu.bank[(a >> 14) & 1] if 0xA000 <= a < 0xE000 else None
+        if not self.sends(a, bank) or not self.present:           # carte absente : écriture jetée sans attente
             return
         self._packet(True, a, v, cpu)
 
@@ -394,19 +425,30 @@ class GfxCard:
     def _card_write(self, a, v):
         if 0x8000 <= a < 0x8C00 or 0xF010 <= a <= 0xF017:
             self.mirror_write(a, v)
+        elif self.legacy and 0x8C00 <= a < 0x8D80:                # étape 8 : attributs de couleur par case
+            self.n_mirror += 1
+            self.attr[a - 0x8C00] = v
+        elif self.legacy and a in (0xF060, 0xF061):               # étape 8 : BANK0, BANK1 (9 bits)
+            self.n_mirror += 1
+            self.bank[a - 0xF060] = v & 0x1FF
+        elif self.legacy and 0xA000 <= a < 0xE000:                # étape 8 : fenêtre SDRAM, seulement si la banque est celle de l'image 4 bits
+            bk = self.bank[(a >> 14) & 1]
+            if ((bk - self.fb_bank0) & 0x1FF) < 4:
+                self.n_mirror += 1
+                self.win_write((bk << 13) | (a & 0x1FFF), v)
         elif 0xE000 <= a < 0xF000:
             if self.etape >= 3:
                 self.win_write(self.gwin_bank * WIN_WORDS + (a - 0xE000), v)
         elif 0xF0A0 <= a <= 0xF0BF:
             self.reg_write(a - 0xF0A0, v)
-        # attributs 0x8C00-0x8D7F, fenêtres 0xA000-0xDFFF, BANK0/BANK1 (étape 8) ; autres adresses : écriture ignorée
+        # autres adresses (et, avant l'étape 8, attributs, fenêtres 0xA000-0xDFFF et BANK0/BANK1) : écriture ignorée
 
     def _card_read(self, a):
         if 0xE000 <= a < 0xF000:
             return self.win_read(self.gwin_bank * WIN_WORDS + (a - 0xE000)) if self.etape >= 3 else 0
         if 0xF0A0 <= a <= 0xF0BF:
             return self.reg_read(a - 0xF0A0)
-        return 0                                                  # attributs (étape 11) ; autres adresses : lecture 0x0000
+        return 0                                                  # attributs (étape 11), BANK0/BANK1, fenêtres 0xA000-0xDFFF, autres : lecture 0x0000
 
     def mirror_write(self, a, v):
         """Écriture miroir reçue (§5.4) : VRAM 0x8000-0x8BFF ou registres vidéo 0xF010-0xF017 (mêmes bits que la carte CPU)."""
@@ -484,8 +526,14 @@ class GfxCard:
         if self.etape >= 4:
             disp, bh, bl, w, h, vreg, pal = self.display_state(t)
             img = (self.sdram_read, (bh << 16) | bl, w, h)
+            kw = {}
+            if self.legacy:                                       # étape 8 : attributs en direct, image 4 bits n° FB_SHOW (du dernier blanking)
+                fb4 = None
+                if disp & 3 == 0 and vreg[2] & 5 == 5 and not self.mire_force:
+                    fb4 = self.sdram_read((self.fb_bank0 + 2 * (vreg[5] & 1)) << 13, 9216)
+                kw = dict(attr=list(self.attr), fb4=fb4)
             return gfx_model.screen(self.fmt, disp, list(vreg), self.vram, list(pal), self.frame(t), self.font,
-                                    mire_force=self.mire_force, img=img)
+                                    mire_force=self.mire_force, img=img, **kw)
         return gfx_model.screen(self.fmt, self.disp, self.vreg, self.vram, self.pal, self.frame(t), self.font,
                                 mire_force=self.mire_force)
 
@@ -519,7 +567,14 @@ class GfxCard:
             v |= 1 << 3                                           # échange (DISP_BASE écrit) pas encore pris : attend le blanking
         if self.etape >= 5:
             v |= (int(self.busy()) << 1) | (int(not self.cmds) << 2) | (self.lost_flag << 10)
+        if self.legacy and self.fb_shown() == self.vreg[5] & 1:
+            v |= 1 << 7                                           # étape 8 : image 4 bits affichée = demandée
         return v
+
+    def fb_shown(self, cycles=None):
+        """Image 4 bits « affichée » par la carte (étape 8) : FB_SHOW pris au dernier blanking vertical de la carte avant `cycles`
+        (défaut : le dernier paquet) = la photo `show_l` de im1gfx_fetch4, prise à chaque blanking (même hors mode image 4 bits)."""
+        return self.display_state(self.now if cycles is None else cycles)[5][5] & 1
 
     def free(self):
         """GFX_FREE : places libres dans la FIFO de commandes (0 … 1 024). La FIFO n'arrive qu'à l'étape 5 : avant, 0."""

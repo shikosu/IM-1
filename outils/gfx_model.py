@@ -28,6 +28,14 @@ Ce modèle suit le rapport (§8.1-8.3) ; pour le texte en 480p, il reprend exact
   prend la couleur d'encre de sa case, les autres pixels (le fond du texte) restent ceux de l'image. Avec la couche 0 le texte est
   déjà là (bit 3 sans effet) ; avec la mire (2) et la couche 3 (noir) le bit 3 est sans effet aussi (comme le RTL : le rapport ne dit
   rien de ces cas). La mire forcée (bus en reset) n'a pas de texte par-dessus.
+Étape 8 (§8.2, modes hérités de la carte CPU) : si VID_MODE[0] = 1 (et GFX_DISP[1:0] = 0), screen() montre l'image GRAPHIQUE héritée
+  (legacy_graphics) quand on lui donne attr (les 384 attributs miroir) ; image 1 bit 256 × 192 (mot n° y × 16 + x / 16, bit 15 = pixel de
+  gauche), couleur par case de 8 × 8 (VID_MODE[1] ; attribut n° (y / 8) × 32 + x / 8, 2 cases par mot, octet HAUT = case paire),
+  image 4 bits 256 × 144 (VID_MODE[2], mot n° y × 64 + x / 4 de la SDRAM, pixel de gauche = bits 15-12 ; prioritaire sur la couleur par
+  case), palette CGA ou programmable (VID_MODE[3]), bordure et pixels éteints = fond de VID_COLORS ({fond[7:4], encre[3:0]}).
+      480p : ×2, 512 × 384 à (64, 48) ; image 4 bits ×2, 512 × 288 à (64, 96) (IDENTIQUE à la carte CPU : im1r_video) ;
+      720p : image 1 bit et couleur par case ×3, 768 × 576 à (256, 72) ; image 4 bits ×5, 1 280 × 720 (plein écran).
+  Sans attr (étapes 2 à 7 de la carte) : noir, comme avant.
 Formats : '720' (1280 × 720), '480' (640 × 480), 'petit' = SIM_PETIT (160 × 90, bancs seulement : la géométrie du texte
 est celle du format de base, `base`, coupée à 160 × 90 ; la mire prend des bandes de 20 pixels).
 
@@ -168,11 +176,14 @@ def black(fmt):
     return [[0] * w for _ in range(h)]
 
 
-def screen(fmt, disp, vreg, vram, pal, frame, font=None, mire_force=False, base=None, img=None):
+def screen(fmt, disp, vreg, vram, pal, frame, font=None, mire_force=False, base=None, img=None, attr=None, fb4=None):
     """L'image active de la carte graphique.
     disp : GFX_DISP ; vreg : 8 registres 0xF010-0xF017 (CURSOR_POS, CURSOR_CTRL, VID_MODE, VID_COLORS, -, FB_SHOW, PAL_ADDR,
     PAL_DATA) ; pal : 16 entrées de 12 bits ; frame : compteur d'images de la carte ; mire_force : bus en reset ;
-    img : (mem, base, w, h) = la surface F16 de la SDRAM (étape 4, voir f16_layer) ou None (étapes 2-3 : couche F16 noire)."""
+    img : (mem, base, w, h) = la surface F16 de la SDRAM (étape 4, voir f16_layer) ou None (étapes 2-3 : couche F16 noire) ;
+    attr : les 384 attributs de couleur par case (étape 8 ; None = étapes 2 à 7 : graphique hérité NOIR) ;
+    fb4 : la SDRAM de l'image 4 bits (étape 8) : fonction n -> mot n° n (0 … 9 215) de l'image affichée, ou liste de 9 216 mots,
+    ou None (image 4 bits sans SDRAM : indices 0)."""
     if mire_force:
         return mire(fmt)
     layer = disp & 3
@@ -181,7 +192,9 @@ def screen(fmt, disp, vreg, vram, pal, frame, font=None, mire_force=False, base=
     if layer == 0:
         if txt_ok:
             return text(fmt, vram, vreg[0], vreg[1], frame, font, **kw)
-        return black(fmt)                                 # graphique hérité (étape 8)
+        if attr is None:
+            return black(fmt)                             # graphique hérité : pas encore (étapes 2 à 7)
+        return legacy_graphics(fmt, vreg, vram, attr, pal, fb4)
     if layer == 2:
         under = mire(fmt)
     elif layer == 1 and img is not None:
@@ -191,6 +204,76 @@ def screen(fmt, disp, vreg, vram, pal, frame, font=None, mire_force=False, base=
     if disp & 8 and txt_ok and layer == 1:
         return overlay(under, text(fmt, vram, vreg[0], vreg[1], frame, font, overlay=True, **kw))
     return under
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+#  Les modes graphiques hérités (étape 8, §8.2) : 1 bit 256 × 192, couleur par case, image 4 bits 256 × 144
+# ---------------------------------------------------------------------------------------------------------------------
+def legacy_geometry(fmt, fb4):
+    """(x0, y0, échelle, largeur, hauteur) de l'image héritée dans l'écran : 480p ×2 (512 × 384 à (64, 48) ; image 4 bits 512 × 288 à
+    (64, 96)), 720p ×3 (768 × 576 à (256, 72)) ou, pour l'image 4 bits, ×5 plein écran. Seulement les formats '480' et '720'."""
+    if fmt == '480':
+        return (64, 96, 2, 256, 144) if fb4 else (64, 48, 2, 256, 192)
+    return (0, 0, 5, 256, 144) if fb4 else (256, 72, 3, 256, 192)
+
+
+def legacy_indices(vreg, vram, attr, fb4):
+    """Les indices de palette (0 … 15) de l'image héritée : liste de lignes (192 de 256, ou 144 de 256 en mode 4 bits). vreg : les 8
+    registres 0xF010-0xF017 (VID_MODE = vreg[2], VID_COLORS = vreg[3]) ; vram : mots 0x8000 + n ; attr : 384 attributs ;
+    fb4 : fonction n -> mot n° n de l'image 4 bits, ou liste, ou None."""
+    mode, col = vreg[2], vreg[3]
+    if mode & 4:                                          # image 4 bits : prioritaire sur la couleur par case
+        if fb4 is None:
+            return [[0] * 256 for _ in range(144)]
+        wd = [fb4(n) for n in range(9216)] if callable(fb4) else list(fb4[:9216])
+        out = []
+        for y in range(144):
+            row = []
+            for w in wd[y * 64:(y + 1) * 64]:
+                row += [(w >> 12) & 15, (w >> 8) & 15, (w >> 4) & 15, w & 15]
+            out.append(row)
+        return out
+    fg, bg = col & 15, (col >> 4) & 15
+    out = []
+    for y in range(192):
+        bits = []
+        for w in vram[y * 16:(y + 1) * 16]:
+            bits += [(w >> (15 - i)) & 1 for i in range(16)]
+        if mode & 2:                                      # une paire {fond, encre} par case de 8 × 8
+            row = []
+            for x8 in range(32):
+                c = (y // 8) * 32 + x8
+                a = attr[c // 2]
+                a = (a & 0xFF) if c & 1 else (a >> 8)
+                row += [(a & 15) if b else ((a >> 4) & 15) for b in bits[x8 * 8:x8 * 8 + 8]]
+        else:
+            row = [fg if b else bg for b in bits]
+        out.append(row)
+    return out
+
+
+def legacy_graphics(fmt, vreg, vram, attr, pal, fb4):
+    """L'image active (480p ou 720p) du mode graphique hérité (VID_MODE[0] = 1) : voir l'en-tête (étape 8)."""
+    if fmt not in ('480', '720'):
+        return black(fmt)
+    mode = vreg[2]
+    colors = palette24((mode >> 3) & 1, pal)
+    idx = legacy_indices(vreg, vram, attr, fb4)
+    x0, y0, s, w, h = legacy_geometry(fmt, bool(mode & 4))
+    W, H = FORMATS[fmt]
+    bg = colors[(vreg[3] >> 4) & 15]
+    rows = []
+    for y in range(H):
+        sy = (y - y0) // s if y0 <= y < y0 + h * s else None
+        if sy is None:
+            rows.append([bg] * W)
+            continue
+        if (y - y0) % s:
+            rows.append(list(rows[-1]))
+            continue
+        px = [c for i in idx[sy] for c in (colors[i],) * s]
+        rows.append([bg] * x0 + px + [bg] * (W - x0 - w * s))
+    return rows
 
 
 def overlay(under, top):
@@ -260,11 +343,22 @@ def f16_layer(fmt, mem, base, w, h, x2=0):
 
 
 def cpu_screen(cpu, frame=None, font=None):
-    """Écran 640 × 480 de la CARTE CPU (mode texte) calculé avec les mêmes règles, à partir de l'état de l'émulateur
-    (VRAM et registres locaux) ; frame : compteur d'images de la carte CPU (défaut : celui du balayage émulé, + 1 au début
-    de chaque synchro V, ligne 490). Mode graphique : None (l'émulateur a screen_colors / screen_colors4)."""
+    """Écran 640 × 480 de la CARTE CPU calculé avec les mêmes règles, à partir de l'état de l'émulateur (VRAM et registres locaux) ;
+    frame : compteur d'images de la carte CPU (défaut : celui du balayage émulé, + 1 au début de chaque synchro V, ligne 490).
+    Mode texte : gfx_model.text. Mode graphique (étape 8) : les indices de palette que calcule l'émulateur lui-même (IM1.screen_colors,
+    screen_colors4 : image affichée = FB_SHOW de la carte CPU), la palette de l'émulateur (IM1.palette_rgb), chaque pixel ×2 dans le cadre
+    de im1r_video (512 × 384 à (64, 48) ; image 4 bits : 512 × 288 à (64, 96)), le reste = fond de VID_COLORS. C'est volontairement un
+    autre chemin de calcul que legacy_graphics (celui de la carte graphique, qui part des registres et des mémoires)."""
     if cpu.gfx_mode:
-        return None
+        pal = [(r << 16) | (g << 8) | b for r, g, b in cpu.palette_rgb()]
+        bg = pal[(cpu.gfx_colors >> 4) & 15]
+        rows = [[bg] * 640 for _ in range(480)]
+        idx, y0 = (cpu.screen_colors4(), 96) if cpu.gfx_fb4 else (cpu.screen_colors(), 48)
+        for sy, line in enumerate(idx):
+            px = [pal[i] for i in line for _ in (0, 1)]
+            for dy in (0, 1):
+                rows[y0 + 2 * sy + dy] = [bg] * 64 + px + [bg] * 64
+        return rows
     if frame is None:
         frame = cpu_frame(cpu.cycles)
     return text('480', cpu.vram, cpu.cursor, cpu.cursor_ctrl, frame, font, pal_en=cpu.pal_en, pal=cpu.pal)

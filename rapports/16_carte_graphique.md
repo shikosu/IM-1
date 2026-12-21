@@ -1537,3 +1537,112 @@ celui de la géométrie a +3,05 ns. Il reste ≈ 2 080 cases sous le plafond de 
    (le programme vérifie `GFX_VFRAME`).
 6. ≈ 1 s : mesures (lignes 24 à 27 de l'écran) : images/s maximum (≈ 150 attendues d'après la simulation), temps d'un
    petit cube, triangles/s. Puis « RESULTAT : OK ». Une touche rend la main au moniteur (la carte redevient un écran de texte).
+
+## 27. Étape 8 — modes hérités sur la carte graphique, miroir complet, `GFX_STAT[7]`
+
+### 27.1 Les fichiers
+
+| Fichier | Contenu |
+|---|---|
+| `im1_ref.v` | **une ligne** : dans `im1r_top`, `GFX_MIRROR` passe de 3'b001 à 3'b111. Le miroir lui-même (attributs, `BANK0`/`BANK1`, écritures de fenêtre des banques `FB_BANK0` … +3, écritures postées, lectures locales) était déjà dans `im1r_core` depuis l'étape 1 |
+| `gfx/gfx_ref.v` | `FB_BANK0` = 504 ; copies de `BANK0`/`BANK1` (0 et 1 au reset du bus) ; fenêtres miroir 0xA000-0xDFFF (A[14] choisit `BANK1`) écrites dans la SDRAM de la carte par le client 1, avec le même automate que la fenêtre 0xE000 ; `GFX_STAT[7]` ; le client 0 de l'arbitre est partagé par le récupérateur F16 et le récupérateur 4 bits (jamais actifs ensemble) |
+| `gfx/video_gfx.v` | `im1gfx_attr` (attributs 384 × 16, 1 BSRAM), `im1gfx_lb4` (tampon de ligne 4 bits, 1 BSRAM), `im1gfx_fetch4` (une rafale de 32 mots de 32 bits par ligne source, 2 lignes d'avance) ; modes hérités dans `im1gfx_video` : 1 bit 256 × 192, couleur par case, image 4 bits 256 × 144, palettes CGA et programmable |
+| `tb_glink.v` | par défaut à l'étape 8 : `GFX_STAT` = 0x00A5 juste après le reset (bit 7 à 1) |
+| `outils/gfx_card.py`, `outils/gfx_model.py` | `GfxCard(etape=8)` : miroir complet, écran en mode hérité (`legacy_graphics`), `GFX_STAT[7]`, décalage réglable des deux balayages (`vf_phase`) ; `cpu_screen` calcule l'écran de la carte CPU en mode graphique par un autre chemin, pour que « 480p = carte CPU » ne soit pas une tautologie |
+| `outils/test_gfx_herite_emu.py` | test de l'émulateur (144 contrôles) |
+| `exemples/play.asm`, `exemples/gif.asm`, `exemples/PLAY.IMX`, `exemples/GIF.IMX` | attente de `GFX_STAT[7]` après celle de `FB_SHOW` (voir 27.3) ; `.IMX` refaits par `outils/mkimx.py` ; `monitor_ext.hex` inchangé (vérifié en le refaisant) |
+| `tb_gher.v`, `gfx/verif/gen_her.py`, `gfx/verif/her_vm.asm` | bancs du vérificateur indépendant : 6 bancs système (CPU réel + sa puce SDRAM + carte graphique + sa puce) ; le CPU exécute une petite machine (`her_vm.asm`, assemblée par `gen_her.py`) qui joue des scripts (écritures, copies, attente de trame, lectures) ; les images attendues viennent de l'émulateur (`gfx_model.screen`) |
+| `gfx/mutants.py` | mutants H01-H31 (carte et CPU) |
+
+### 27.2 Ce qui est miroité, et les règles que le rapport n'écrivait pas
+
+Côté CPU : VRAM et registres vidéo (depuis l'étape 2), attributs 0x8C00-0x8D7F, `BANK0`/`BANK1` (0xF060-0xF061) et toute
+écriture d'une fenêtre 0xA000-0xDFFF **dont la banque est une des 4 banques de l'image 4 bits** (504-507) ; les autres
+écritures de fenêtre ne passent pas par la liaison (elles ne coûtent rien) ; les lectures restent locales. Côté carte :
+attributs dans 1 BSRAM ; les deux images 4 bits dans la SDRAM de la carte (A16 0x3F0000-0x3F7FFF, 9 216 mots chacune) ;
+la carte refait le test de banque avec ses propres copies de `BANK0`/`BANK1` et ignore une écriture hors des 4 banques.
+
+Placement à l'écran : **480p** : 1 bit et couleur par case ×2 sur 512 × 384 en (64, 48) ; image 4 bits ×2 sur 512 × 288
+en (64, 96) : **exactement comme la carte CPU**. **720p** : 1 bit ×3 sur 768 × 576 en (256, 72) ; image 4 bits ×5, plein
+écran. Bordure = fond de `VID_COLORS` ; l'image 4 bits passe avant la couleur par case.
+
+Règles choisies (les mêmes dans le RTL et l'émulateur) :
+- `FB_SHOW` est photographié à **chaque** début de blanking vertical de la carte, même hors mode image 4 bits ;
+  `GFX_STAT[7]` = (photo = dernier `FB_SHOW` reçu) : 1 au reset, 0 après un changement, 1 au blanking suivant de la carte
+  (au plus une trame) ; l'attendre ne bloque donc jamais ;
+- les registres (palette comprise) sont pris au blanking : une palette écrite en cours de trame s'applique à la trame
+  suivante sur la carte graphique, tout de suite sur la carte CPU. Les deux balayages n'étant pas calés (§5.4), seule une
+  écriture en cours de trame peut faire différer les deux écrans, pendant une trame ;
+- en couche 0 avec `VID_MODE[0]` = 1, l'image graphique est maintenant affichée (noire aux étapes 2-7).
+
+### 27.3 PLAY et GIF avec la carte graphique
+
+Juste après leur attente locale de `FB_SHOW`, les deux programmes lisent `LINK_STAT` (local, sans attente) : carte
+absente → ils continuent comme avant. Carte présente → ils lisent `VID_FRAME`, fixent une échéance à +3 trames, puis
+sondent `GFX_STAT[7]` et continuent dès qu'il vaut 1, ou à l'échéance (2 à 3 trames selon l'instant de la lecture) si la
+carte ne répond plus (chaque lecture coûte alors 1 023 cycles, mais `VID_FRAME` est local : le programme ne se bloque pas).
+Sans carte : **20 cycles de plus par image** (0,002 % d'une image à 30 images/s), même résultat (45 images, 0 en retard).
+Avec la carte (émulateur, temps de bascule mesuré) : 480p +12,3 ms d'attente au pire, 720p 0 à +11,8 ms selon le décalage
+des balayages ; **aucune image en retard** dans tous les cas, y compris le film de bruit (pire cas du temps de dessin) :
+quand le dessin est long, l'écriture de `FB_SHOW` tombe en milieu de trame et le blanking de la carte passe pendant
+l'attente locale. Sans cette attente, l'émulateur voit l'image se déchirer (91 images incomplètes pour PLAY, 28 pour GIF).
+
+### 27.4 Ce que les bancs vérifient
+
+| Banc | Vérifie |
+|---|---|
+| `tb_gherabs` (≈ 5 s) | carte graphique absente : le CPU va au bout de son programme (aucune requête vers la carte), 42 lectures locales justes |
+| `tb_gherstat` (≈ 40 s) | `GFX_STAT[7]` : 1 au reset, 6 suites d'écritures de `FB_SHOW` (en texte, même valeur, en mode 5, doubles écritures), 1 après un reset du système ; miroir : `GFX_CNT` = attendu, 18 écritures de fenêtre retrouvées à la bonne adresse de la SDRAM de la carte (banques 504-507, deux fenêtres, `BANK0`/`BANK1` sur 9 bits) et **aucun autre mot changé sur les 2 M** ; rien pour les banques 100, 503, 508, 0xFFF8 |
+| `tb_gher480a` (≈ 10 min) | 480p, texte + curseur, 1 bit, couleur par case avec mise à jour par le miroir, texte + palette programmable : **carte graphique = carte CPU = modèle**, 307 200 pixels chacun |
+| `tb_gher480b` (≈ 10 min) | 480p, image 4 bits n° 0 et n° 1, 4 bits + couleur par case (priorité), 4 bits + palette programmable : carte graphique = carte CPU = modèle, sur le flux de pixels **et sur le TMDS décodé** |
+| `tb_gher720a`, `tb_gher720b` (≈ 7 min chacun) | 720p : 1 bit, couleur par case et palette ×3 au centre ; image 4 bits ×5 plein écran, priorité, palette : carte = modèle |
+| `test_gfx_herite_emu` (≈ 3 min) | émulateur : miroir, 480p = carte CPU sur 8 scénarios, 720p = modèle numpy, `GFX_STAT[7]`, PLAY et GIF avec et sans carte, carte qui meurt, anciens programmes (moniteur, arcenciel, couleurs, cube, cube_mv, vi) |
+
+Les images de la carte CPU sont la référence : dans les bancs `480a/480b`, le flux de pixels de la vidéo de la carte CPU
+(`im1r_top`) est capturé en même temps que celui de la carte graphique. Les comparaisons se font sur des images stables
+(après un blanking), à cause de la palette prise au blanking (§27.2).
+
+**Résultats en simulation (21 décembre 2026)** : **suite complète** (`python3 outils/run_tests_par.py -j 8`) : **146 tests,
+tous passent**, en 1 813 s. Durées des bancs de l'étape : tb_gherabs 4 s, tb_gherstat 36 s, tb_gher720a 407 s,
+tb_gher720b 424 s, tb_gher480a 624 s, tb_gher480b 623 s, test_gfx_herite_emu 118 s. **Contrôle croisé avec l'étape 8 de
+la carte E/S** (non commitée ; obligatoire ici, car `im1_ref.v` change) : copie de `IM-1/` + fichiers de la carte graphique,
+`im1emu.py`, `run_tests.sh` et `tb_system_ref.v` fusionnés par `git merge-file` sans conflit : **148 tests, tous passent**
+(2 560 s), dont `tb_usb8`, `tb_usb8u_*`, `tb_usb8_fsck` et `tb_system_ref` avec le miroir complet (`GFX_MIRROR` = 3'b111).
+
+**Mutants H01-H31** (`python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v H01 … H31 -j 6 -k`, sur le RTL fusionné des étapes
+5-8) : **les 31 sont détectés, chaque banc en détecte au moins un** (premiers bancs : tb_gherstat 16, tb_gher720a 7,
+tb_gher480a 6, tb_gher480b 6, tb_gher720b 5, tb_gherabs 1). 13 sont dans les modes hérités de la carte (octets d'attribut,
+priorité, palette, encre et fond, bordure, ordre des quartets, placement à un pixel près en 480p et en 720p, facteur ×5),
+3 dans `GFX_STAT[7]`, 6 dans le miroir côté carte, **9 dans le miroir côté CPU (`im1_ref.v`)** : attributs non envoyés,
+`BANK1` non envoyé, une banque de trop ou de moins, test de banque faux, filtre d'adresse trop large, lecture d'un attribut
+envoyée à la carte. Variantes équivalentes écartées : le test de banque refait par la carte (`< 5` au lieu de `< 4`) ne se
+voit pas dans le système, puisque le CPU n'envoie déjà que les banques 504-507 ; il protège seulement contre un CPU
+différent.
+
+**Synthèse (`gw_sh` 1.9.11.03, arbre fusionné étapes 5-8, 21 décembre 2026)** :
+
+| Carte graphique | Logique | Registres | BSRAM | MULT18X18 / ALU54D | Fmax `clk_core` | Fmax `clk_pix` | Pire marge setup / hold |
+|---|---|---|---|---|---|---|---|
+| 720p | 11 611 / 20 736 (56 %) | 6 867 | 16/46 | 3 / 8 | 79,69 MHz | 87,67 MHz | +0,919 / +0,211 ns, 0 violation |
+| 480p | 11 447 (56 %) | 6 821 | 16/46 | 3 / 8 | 79,44 MHz | 89,49 MHz (25,2 visés) | +0,880 / +0,208 ns, 0 violation |
+
+Les modes hérités coûtent ≈ 210 cases de logique et 2 BSRAM (attributs, tampon de ligne 4 bits). **La marge de setup de
+`clk_core` tombe de +2,06 ns (étape 7) à +0,92 ns** alors que la logique ajoutée est petite : le pire chemin est maintenant
+dans le moteur (`u_moteur/wmask`, 720p) et dans le récupérateur d'image (`u_fetch/busy`, 480p), deux blocs que l'étape 8
+a rendus plus chargés (partage du client 0, ports `hold`/`bsy`). Elle reste au-dessus du seuil de +0,5 ns fixé pour l'étape 9
+(§15), mais il ne reste que **≈ 0,4 ns** de marge avant ce seuil : c'est la marge de setup, plus que la logique (56 % pour
+un plafond de 65 %), qui limitera les ajouts de l'étape 9. Repli connu si un ajout la fait passer sous zéro : `clk_core`
+à 54 MHz (§2, bancs `*54` déjà verts).
+
+### 27.5 Mise en route, dans l'ordre (fiche d'essai)
+
+1. Bitstreams de l'étape 8 : carte graphique (`sh gfx/gw_build.sh gfx/build_gfx.tcl <dossier>`) **et carte CPU** (le
+   miroir complet est un changement de `im1_ref.v`) ; les trois cartes reliées comme au §20.3.
+2. Le moniteur s'affiche sur les deux écrans (carte CPU et carte graphique) : identique en 480p.
+3. Lancer, sans les modifier, `arcenciel`, `couleurs`, `cube`, `cube_mv`, `vi` : même image sur les deux écrans en 480p ;
+   en 720p l'image de la carte graphique est ×3 (1 bit, couleur par case) au centre de l'écran.
+4. `run play.imx` puis `run gif.imx` sur un film et un GIF de la carte SD : sur l'écran de la carte graphique, **aucune
+   image déchirée** (l'image 4 bits passe en plein écran ×5 en 720p) ; même nombre d'images et même durée qu'avant.
+5. Débrancher la nappe de la carte graphique pendant PLAY : le film continue sur l'écran de la carte CPU (chaque
+   attente de `GFX_STAT[7]` s'arrête au bout de 2 à 3 trames).
+6. GAO, si une image diffère : `GFX_STAT[11]` (ligne en retard) doit rester à 0 ; sinon relever le mode et la ligne.

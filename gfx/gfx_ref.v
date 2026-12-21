@@ -50,8 +50,10 @@
 //    - FENÊTRE 0xE000-0xEFFF (étape 3, §5.3) sur la SDRAM de la carte : mot de 16 bits n° GWIN_BANK × 4 096 + (A − 0xE000)
 //      (adresse A16 du §7.1). Une lecture attend la SDRAM (≤ ≈ 550 cycles de clk_core pour UN accès, balayage actif compris, voir 5.7) ; une écriture reçoit
 //      son ACK dès qu'elle est dans la FIFO asynchrone et elle est faite ensuite, dans l'ordre.
-//    - les autres adresses du §5.3 (attributs 0x8C00-0x8D7F, fenêtres 0xA000-0xDFFF, BANK0/1 0xF060-0xF061) sont
-//      DÉCODÉES et leurs écritures acceptées (ACK) puis ignorées : elles seront traitées à l'étape 8. Lecture : 0x0000.
+//    - ÉTAPE 8 (modes graphiques hérités) : attributs de couleur par case 0x8C00-0x8D7F (→ im1gfx_attr, BSRAM), BANK0/BANK1
+//      0xF060-0xF061 (registres miroir bank0 / bank1, reset 0 et 1 comme la carte CPU), fenêtres 0xA000-0xDFFF (écriture en
+//      SDRAM à A16 = {banque, A[12:0]} SEULEMENT si la banque est FB_BANK0 … +3, par le client 1 comme la fenêtre 0xE000 ;
+//      sinon ignorée), GFX_STAT[7] (image 4 bits affichée = demandée). Lectures de ces adresses : 0x0000.
 //
 //  Vidéo (étape 2, §8 ; gfx/video_gfx.v) : 1280×720 (VIDEO_720P = 1) ou 640×480 ; MIRE tant que le bus est en reset ou
 //  que bus_clk ne bat plus, ou si GFX_DISP[1:0] = 2 ; TEXTE 80×30 de la carte CPU (GFX_DISP = 0, VID_MODE[0] = 0) ;
@@ -373,7 +375,8 @@ module im1gfx_core #(
     parameter FONT_HEX       = "font_ref.hex",    // police 8×16 (étape 2)
     parameter SDCAL_INIT     = 3'b100,            // GFX_SDCAL au reset local : [2] front de capture, [1:0] rd_extra
     parameter SELFTEST_WORDS = 2_097_152,         // mots de 32 bits de l'auto-test SDRAM (toute la puce)
-    parameter MOT_BURST      = 64                 // moteur 2D : mots de 32 bits au plus par rafale SDRAM (étape 5, §23)
+    parameter MOT_BURST      = 64,                // moteur 2D : mots de 32 bits au plus par rafale SDRAM (étape 5, §23)
+    parameter [8:0] FB_BANK0 = 9'd504             // image 4 bits héritée : banques FB_BANK0 … +3 (A16 0x3F0000-0x3F7FFF, §7.1)
 ) (
     // ---- bus (broches, domaine bus_clk) ----
     input  wire        bus_clk,
@@ -569,10 +572,15 @@ module im1gfx_core #(
     wire z_vid  = (c_a[15:3] == 13'h1E02);                          // 0xF010-0xF017  registres vidéo (étape 2)
     wire z_bank = (c_a[15:1] == 15'h7830);                          // 0xF060-0xF061  BANK0, BANK1 (étape 8)
     wire z_reg  = (c_a[15:5] == 11'h785);                           // 0xF0A0-0xF0BF  registres de la carte
-    // Impulsions d'écriture (w_attr, w_fen, w_bank, w_cmd : étapes suivantes, la synthèse les retire)
+    // Impulsions d'écriture
     wire w_vram = c_wr & z_vram;
     wire w_attr = c_wr & z_attr;
-    wire w_fen  = c_wr & z_fen;
+    //  Fenêtres SDRAM de l'image 4 bits (étape 8, §5.3, §5.4) : le CPU ne poste que les écritures dont la banque est une des 4 banques
+    //  FB_BANK0 … +3 ; la carte refait le même test avec SES copies de BANK0 / BANK1 (0xA000-0xBFFF : fenêtre 0, 0xC000-0xDFFF :
+    //  fenêtre 1) et écrit le mot en SDRAM à A16 = {banque, A[12:0]}, par le client 1 (comme la fenêtre 0xE000).
+    reg  [8:0] bank0, bank1;             // 0xF060 BANK0 (0 au reset), 0xF061 BANK1 (1) : banques des fenêtres 0xA000 / 0xC000 (miroir)
+    wire [8:0] fen_bank = c_a[14] ? bank1 : bank0;
+    wire       fen_ok   = ((fen_bank - FB_BANK0) < 9'd4);
     wire w_vid  = c_wr & z_vid;
     wire w_bank = c_wr & z_bank;
     wire w_cmd  = c_wr & z_reg & (c_a[4:0] == 5'h03);               // GFX_CMD (étape 5)
@@ -636,8 +644,8 @@ module im1gfx_core #(
     wire         vb_new = vb_s[2] ^ vb_s[1];
 
     // GFX_STAT : [0] carte prête, [3] échange de DISP_BASE en attente (étape 4), [4] SDRAM prête, [5] 720p, [6] blanking
-    // vertical, [8] auto-test fini, [9] erreur d'auto-test, [10] mot de commande perdu, [11] ligne d'image en retard
-    // (étape 4, AJOUT au rapport : voir 5.6) ; [1], [2], [7] : étapes 5 et 8
+    // vertical, [7] image 4 bits affichée = demandée (étape 8), [8] auto-test fini, [9] erreur d'auto-test, [10] mot de
+    // commande perdu, [11] ligne d'image en retard (étape 4, AJOUT au rapport : voir 5.6)
     wire        st_fini, st_err;          // auto-test (5.7, reset LOCAL)
     wire        st_ok = st_fini & ~st_err;
     wire        swap_wr;                  // moteur : SWAP, écriture atomique de DISP_BASE_H/L
@@ -648,7 +656,8 @@ module im1gfx_core #(
     wire        mot_busy, mot_empty;      // moteur occupé (commande en cours ou FIFO non vide), FIFO de commandes vide
     wire [10:0] mot_free;                 // GFX_FREE
     wire [15:0] mot_pix;                  // GFX_PIX
-    wire [15:0] gfx_stat = {4'd0, late_flag, lost_flag, st_err, st_fini, 1'b0, vbl_s[1], V720, st_ok, swap_pend, mot_empty, mot_busy, 1'b1};
+    wire        fb_shown;                 // image 4 bits : image affichée (photo de FB_SHOW au dernier blanking, 5.6b)
+    wire [15:0] gfx_stat = {4'd0, late_flag, lost_flag, st_err, st_fini, (fb_shown == fb_show), vbl_s[1], V720, st_ok, swap_pend, mot_empty, mot_busy, 1'b1};
 
     // ---- lecture (combinatoire, prise dans c_resp_data au front suivant) ----
     reg  [15:0] c_rdata;
@@ -692,7 +701,7 @@ module im1gfx_core #(
             disp_w <= 16'd640; disp_h <= DISP_H0; leds_reg <= 7'd0;
             cerr_cnt <= 16'd0; rej_cnt <= 16'd0; lost_cnt <= 16'd0; lost_flag <= 1'b0;
             cursor_pos <= 12'd0; cursor_ctrl <= 2'b00; vid_mode <= 4'd0; vid_colors <= 8'h0F; fb_show <= 1'b0;
-            pal_wa <= 4'd0;
+            pal_wa <= 4'd0; bank0 <= 9'd0; bank1 <= 9'd1;
             vb_s <= 3'b000; vbl_s <= 2'b00; cp_go <= 1'b0; cp_tgl <= 1'b0; vframe <= 16'd0;
             swap_pend <= 1'b0; late_flag <= 1'b0; late_s <= 3'b000;
         end else begin
@@ -727,6 +736,10 @@ module im1gfx_core #(
                 endcase
             // SWAP du moteur : DISP_BASE_H et DISP_BASE_L d'un seul coup (comme une écriture directe, mais atomique)
             if (swap_wr) begin disp_base_h <= swap_h; disp_base_l <= swap_l; end
+            // BANK0 / BANK1 (miroir, étape 8) : mêmes valeurs au reset que la carte CPU ; les lectures restent locales à la carte CPU
+            if (w_bank) begin
+                if (c_a[0]) bank1 <= c_d[8:0]; else bank0 <= c_d[8:0];
+            end
             // écriture des registres vidéo hérités (miroir)
             if (w_vid)
                 case (c_a[2:0])
@@ -824,11 +837,31 @@ module im1gfx_core #(
         .wclk(clk_core), .we(lb_wr_we), .wbuf(lb_wr_buf), .widx(lb_wr_idx), .wdata(lb_wr_data),
         .rclk(clk_pix),  .rbuf(lb_rd_buf), .ridx(lb_rd_idx), .q(lb_rd_q)
     );
+    //  Modes graphiques hérités (étape 8, §8.2) : attributs de couleur par case miroir (0x8C00-0x8D7F, écrits par le cœur, lus par le
+    //  balayage) et tampon de ligne de l'image 4 bits (rempli par im1gfx_fetch4, 5.7).
+    wire [8:0]  vid_attr_addr;
+    wire [15:0] vid_attr_q;
+    im1gfx_attr u_attr (
+        .wclk(clk_core), .we(w_attr), .waddr(c_a[8:0]), .wdata(c_d),
+        .rclk(clk_pix),  .raddr(vid_attr_addr), .q(vid_attr_q)
+    );
+    wire        l4_we, l4_buf;
+    wire [4:0]  l4_widx;
+    wire [31:0] l4_wdata;
+    wire [5:0]  vid_ext_addr;
+    wire [31:0] vid_ext_q;
+    im1gfx_lb4 u_lb4 (
+        .wclk(clk_core), .we(l4_we), .wbuf(l4_buf), .widx(l4_widx), .wdata(l4_wdata),
+        .rclk(clk_pix),  .raddr(vid_ext_addr), .q(vid_ext_q)
+    );
+    wire        go4_tgl_p, done4_tgl_c;
     //  Balayage, mire, texte, image, TMDS : reset LOCAL (rst_pl_n) ; registres d'affichage : reset du bus (rst_p_n).
     im1gfx_video #(.VIDEO_720P(VIDEO_720P), .SIM_PETIT(SIM_PETIT), .FONT_HEX(FONT_HEX)) u_video (
         .clk(clk_pix), .rst_n(rst_pl_n), .rst_bus_n(rst_p_n), .mire_force(mire_on),
         .cp_data({scan_geo, cp_snap}), .cp_tgl(cp_tgl), .vb_tgl(vb_tgl), .vblank(vblank_p),
         .vram_addr(vid_vram_addr), .vram_q(vid_vram_q),
+        .attr_addr(vid_attr_addr), .attr_q(vid_attr_q), .ext_addr(vid_ext_addr), .ext_q(vid_ext_q),
+        .go4_tgl(go4_tgl_p), .done4_tgl(done4_tgl_c),
         .lb_buf(lb_rd_buf), .lb_idx(lb_rd_idx), .lb_q(lb_rd_q),
         .go_tgl(go_tgl_p), .done_tgl(done_tgl_c), .late_tgl(late_tgl_p),
         .tmds_r(tmds_r), .tmds_g(tmds_g), .tmds_b(tmds_b),
@@ -847,16 +880,29 @@ module im1gfx_core #(
 
     // ---- client 0 : balayage (étape 4) : lecteur de lignes de l'image (im1gfx_fetch, reset du bus) ----
     //  Le plus prioritaire (§9). Une ligne de l'image est lue UNE fois, en rafales de ≤ 256 mots dans une page.
-    wire        bal_req;
-    wire [20:0] bal_addr;
-    wire [8:0]  bal_len;
+    //  ÉTAPE 8 : le même client 0 sert aussi l'image 4 bits héritée (im1gfx_fetch4) ; les deux couches ne sont jamais affichées
+    //  ensemble, et un lecteur ne lance pas de ligne tant que l'autre en lit une (hold / bsy / tk) : jamais deux lignes en même
+    //  temps, les mots reçus ne se mélangent pas.
+    wire        f16_req, f4_req, f16_bsy, f4_bsy, f4_tk;
+    wire [20:0] f16_addr, f4_addr;
+    wire [8:0]  f16_len, f4_len;
+    wire        bal_req  = f16_req | f4_req;
+    wire [20:0] bal_addr = f4_bsy ? f4_addr : f16_addr;
+    wire [8:0]  bal_len  = f4_bsy ? f4_len  : f16_len;
     im1gfx_fetch #(.H_ACT(H_ACT_G), .H_TOT(H_TOT_G), .V_ACT(V_ACT_G), .V_TOT(V_TOT_G)) u_fetch (
         .clk(clk_core), .rst_n(rst_c_n),
         .r_disp(gfx_disp), .r_base_h(disp_base_h), .r_base_l(disp_base_l), .r_w(disp_w), .r_h(disp_h),
         .snap(vb_new), .geo(scan_geo), .geo_ok(scan_ok),
-        .go_tgl(go_tgl_p), .done_tgl(done_tgl_c),
-        .req(bal_req), .addr(bal_addr), .len(bal_len), .ack(sd_ack[0]), .rvalid(sd_rv[0]), .rdata(sd_rdata),
+        .go_tgl(go_tgl_p), .done_tgl(done_tgl_c), .hold(f4_bsy | f4_tk), .bsy(f16_bsy),
+        .req(f16_req), .addr(f16_addr), .len(f16_len), .ack(sd_ack[0]), .rvalid(sd_rv[0]), .rdata(sd_rdata),
         .lb_we(lb_wr_we), .lb_buf(lb_wr_buf), .lb_idx(lb_wr_idx), .lb_data(lb_wr_data)
+    );
+    im1gfx_fetch4 #(.FB_BANK0(FB_BANK0)) u_fetch4 (
+        .clk(clk_core), .rst_n(rst_c_n),
+        .snap(vb_new), .r_act((gfx_disp[1:0] == 2'd0) & vid_mode[0] & vid_mode[2]), .r_show(fb_show), .show_l(fb_shown),
+        .go_tgl(go4_tgl_p), .done_tgl(done4_tgl_c), .hold(f16_bsy), .bsy(f4_bsy), .tk(f4_tk),
+        .req(f4_req), .addr(f4_addr), .len(f4_len), .ack(sd_ack[0]), .rvalid(sd_rv[0]), .rdata(sd_rdata),
+        .lb_we(l4_we), .lb_buf(l4_buf), .lb_idx(l4_widx), .lb_data(l4_wdata)
     );
     // ---- client 2 : FIFO de commandes + moteur 2D (étape 5, gfx/moteur_gfx.v, reset du bus) ----
     //  GFX_CMD (0xF0A3) pousse un mot dans la FIFO de 1 024 mots ; le moteur est le client 2 de l'arbitre. Longueur d'une rafale
@@ -906,10 +952,11 @@ module im1gfx_core #(
     //  asynchrone (c_take = 0), donc les accès restent dans l'ordre (une lecture voit les écritures d'avant).
     //  Écriture : la donnée est recopiée dans les deux moitiés, le masque garde l'autre moitié (DQM).
     reg         win_req, win_we, win_busy, win_h;
+    wire        w_fen_c = c_v & ~c_rd & z_fen & fen_ok;       // écriture miroir d'une fenêtre de l'image 4 bits (étape 8)
     reg  [20:0] win_a;
     reg  [15:0] win_d;
     reg  [1:0]  win_m;                    // 1 = moitié NON écrite
-    assign c_take = ~win_busy & ~(c_v & z_gwin);
+    assign c_take = ~win_busy & ~(c_v & (z_gwin | w_fen_c));
     assign win_rv = win_busy & ~win_we & sd_rv[1];
     assign win_q  = win_h ? sd_rdata[31:16] : sd_rdata[15:0];
     always @(posedge clk_core or negedge rst_c_n)
@@ -917,9 +964,9 @@ module im1gfx_core #(
             win_req <= 1'b0; win_we <= 1'b0; win_busy <= 1'b0; win_h <= 1'b0;
             win_a <= 21'd0; win_d <= 16'd0; win_m <= 2'b11;
         end else begin
-            if (c_v && z_gwin) begin
+            if (c_v && (z_gwin || w_fen_c)) begin
                 win_req <= 1'b1; win_busy <= 1'b1; win_we <= ~c_rd;
-                win_a <= {gwin_bank, c_a[11:1]}; win_h <= c_a[0];
+                win_a <= z_gwin ? {gwin_bank, c_a[11:1]} : {fen_bank, c_a[12:1]}; win_h <= c_a[0];
                 win_d <= c_d; win_m <= c_a[0] ? 2'b01 : 2'b10;
             end
             if (sd_ack[1]) win_req <= 1'b0;

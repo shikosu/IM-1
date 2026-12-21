@@ -54,6 +54,8 @@
 .equ ATTR,    0x8C00          ; 384 mots d'attributs : une paire {fond, encre} par case de 8 × 8 (rapport 11)
 .equ IO,      0xF000          ; +0x00 KBD_STATUS, +0x12 VID_MODE, +0x13 VID_COLORS, +0x14 VID_FRAME
 .equ UART_ST, 0xF040
+.equ LINKST,  0xF0F0          ; LINK_STAT (local) : [2] = carte graphique présente (rapport 16 §5.5)
+.equ GFXST,   0xF0A1          ; GFX_STAT de la carte graphique : [7] = image 4 bits affichée par ELLE = image demandée (rapport 16 §6.2)
 .equ SDB,     0xF050          ; +0 SD_CTRL, +1 SD_DATA, +2 SD_STATUS
 .equ PVOL,    0x03          ; AUD_CTRL pendant le jeu : bit 0 PLAY, bit 1 AMP, bits 6:4 = atténuation (0x03 = plein volume, 0x13 = ÷2, 0x23 = ÷4)
 .equ AUD,     0xF070          ; +0 AUD_CTRL, +1 AUD_DATA, +2 AUD_STAT
@@ -440,7 +442,24 @@ fr_flip: LI  R2, IO
 fr_fw:  LW   R1, 0x15(R2)
         CMP  R1, R3
         BNE  fr_fw
-        LW   R1, DBH(R4)
+        ; ---- carte graphique (rapport 16 §5.4) : son balayage n'est pas calé sur le nôtre : on attend AUSSI qu'elle montre l'image demandée ----
+        LI   R3, LINKST           ; (LINK_STAT est local : cette lecture n'attend jamais)
+        LW   R1, 0(R3)
+        LLI  R3, 4
+        AND  R1, R1, R3           ; bit 2 : carte graphique présente ?
+        BEQ  fr_fe                ; non : rien de plus qu'avant
+        LW   R1, 0x14(R2)         ; oui : GFX_STAT[7] = 1, mais au plus 3 balayages (si la carte meurt, on continue)
+        ADDI R3, R1, 3
+fr_gw:  LI   R2, GFXST
+        LW   R1, 0(R2)
+        LLI  R2, 0x80
+        AND  R1, R1, R2
+        BNE  fr_fe
+        LI   R2, IO
+        LW   R1, 0x14(R2)
+        SUB  R1, R1, R3
+        BLT  fr_gw
+fr_fe:  LW   R1, DBH(R4)
         LLI  R2, 1
         XOR  R1, R1, R2
         SW   R1, DBH(R4)          ; l'autre image devient la cachée

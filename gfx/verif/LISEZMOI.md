@@ -697,3 +697,18 @@ Mutants G01-G40 (33 gardés, tous tués sur l'arbre intégré, `-j 8 -k`) : tb_g
 tb_ggeo_rst 1. Retirés car équivalents : G38 (sortie de `S_G2` sans `oc == 0 && !g_out_valid`), un premier G40 (`busy` sans
 `geo_busy` : le moteur n'est pas au repos tant que la géométrie travaille), le premier G05 (K > ze : la division donne
 65 535 de toute façon). D09 passe aux bancs de la géométrie (le banc 2D n'envoie plus de 0x14).
+
+## Étape 8 — modes hérités et miroir (`tb_gher.v`, `gen_her.py`, `her_vm.asm`, mutants H)
+
+`python3 gfx/verif/gen_her.py` assemble `her_vm.asm` (petite machine du CPU pilotée par scripts : WR, CPY, SYNC, RD, STAT,
+FILL, DBL) et écrit `build/gher/` : `prog_<tag>.hex` (programme du CPU de chaque banc), `exp_<tag>_<i>.hex` (images
+attendues, calculées par `gfx_model.screen()`), tables du miroir. Bancs (tag) : `tb_gherabs` (x), `tb_gherstat` (s),
+`tb_gher480a` (a480), `tb_gher480b` (b480), `tb_gher720a` (a720), `tb_gher720b` (b720) ; ils se compilent avec
+`-DGHER_PROG="build/gher/prog_<tag>.hex"`, `tb_gvid.v`, `sdram/sdram_model.v` (puce de la carte CPU) et le modèle de puce
+de la carte. Captures : `dbg_rgb/de/hs/vs` de la carte, flux de pixels de la carte CPU par référence hiérarchique
+(`dut.u_video.*`), TMDS décodé dans `480b`. Comparaisons sur des images stables (palette prise au blanking par la carte).
+La RAM du CPU 0x0000-0x0EFF n'est pas inscriptible : les cases de résultat des scripts sont à partir de 0x0F00.
+
+Mutants H01-H31 (31, tous tués, `-j 6 -k`) : tb_gherstat 16, tb_gher720a 7, tb_gher480a 6, tb_gher480b 6, tb_gher720b 5,
+tb_gherabs 1. Écartés car équivalents dans le système : le filtre de banque côté carte (`fen_ok`, borne haute de
+`z_attr`, `< 5` au lieu de `< 4`) : le CPU n'envoie déjà que les banques 504-507.

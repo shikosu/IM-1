@@ -17,6 +17,9 @@
 #   G01-Gnn : étape 7, la géométrie 3D (SET_MATRIX, SET_VIEW, VERTEX, TRI) → bancs de tb_ggeo.v (tb_ggeo54, tb_ggeo, tb_ggeo_ale, tb_ggeo_rst) ;
 #             fautes dans gfx/geo_gfx.v et dans son branchement (aiguillage 0x11-0x14, comptage de GFX_REJ, GFX_STAT[1], reset de
 #             gfx/moteur_gfx.v et gfx/gfx_ref.v). gfx/verif/gen_geo.py est lancé tout seul avant les bancs.
+#   H01-H31 : étape 8, les modes graphiques hérités et le miroir → bancs de tb_gher.v (tb_gherabs, tb_gherstat, tb_gher720b, tb_gher720a,
+#             tb_gher480a, tb_gher480b : CPU réel + carte + deux puces SDRAM ; gen_her.py d'abord). Fautes dans gfx/video_gfx.v (images
+#             1 bit, couleur par case, 4 bits, palette, FB_SHOW), gfx/gfx_ref.v (miroir côté carte, GFX_STAT[7]) et im1_ref.v (miroir côté CPU)
 #
 #   python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v                             tous les mutants, chacun avec ses bancs
 #   python3 gfx/mutants.py gfx/gfx_ref.v im1_ref.v M05 V12                     ceux-là seulement
@@ -60,6 +63,10 @@ for _b in ("tb_gtri", "tb_gtri_rej", "tb_gtri_maille", "tb_gtri_z", "tb_gtri720"
     TB_FILE[_b] = ("tb_gtri.v", "tb_gvid.v")
 for _b in ("tb_ggeo", "tb_ggeo54", "tb_ggeo_ale", "tb_ggeo_rst"):                  # étape 7 : géométrie
     TB_FILE[_b] = "tb_ggeo.v"
+HER_TAG = {"tb_gher480a": "a480", "tb_gher480b": "b480", "tb_gher720a": "a720", "tb_gher720b": "b720",
+           "tb_gherstat": "s", "tb_gherabs": "x"}                      # étape 8 : programme du CPU de chaque banc (build/gher/prog_<tag>.hex)
+for _b in HER_TAG:
+    TB_FILE[_b] = ("tb_gher.v", "tb_gvid.v")
 COMPAGNONS = ["gfx/video_gfx.v", "gfx/tmds_gfx.v", "gfx/sdram_gfx.v", "gfx/moteur_gfx.v", "gfx/tri_gfx.v", "gfx/geo_gfx.v", MODELE]
 RUN_TIMEOUT = 2400                                                    # s par simulation
 
@@ -415,12 +422,92 @@ MUTANTS = [
      r"assign\s+busy\s*=\s*~sh\[S_IDLE\]\s*\|", "assign busy = ", False),
     ("G40", "GFX_STAT[1] : la FIFO non vide n'occupe plus le moteur (moteur et geometrie seulement)", "carte", "im1gfx_moteur", None,
      r"\|\s*\(fcnt\s*!=\s*11'd0\)\s*\|\s*geo_busy", "| geo_busy", False),
+    # ================ ÉTAPE 8 : modes graphiques hérités et miroir (bancs de tb_gher.v ; mutants « H ») ================
+    # ---- carte : image 1 bit, couleur par case, image 4 bits, palette (gfx/video_gfx.v) ----
+    ("H01", "couleur par case : octets haut et bas de l'attribut echanges (case paire / impaire)", "carte", "im1gfx_video", None,
+     r"lpx2\[3\]\s*\?\s*lc2\[7:0\]\s*:\s*lc2\[15:8\]", "lpx2[3] ? lc2[15:8] : lc2[7:0]", False),
+    ("H02", "priorite : la couleur par case passe devant l'image 4 bits", "carte", "im1gfx_video", None,
+     r"\(lin2\s*&\s*p_mode\[2\]\)\s*\?\s*gnib2", "(lin2 & p_mode[2] & ~p_mode[1]) ? gnib2", False),
+    ("H03", "palette programmable ignoree dans les modes graphiques", "carte", "im1gfx_video", None,
+     r"rgb_txt\s*=\s*p_mode\[3\]\s*\?", "rgb_txt = (p_mode[3] & ~p_mode[0]) ?", False),
+    ("H04", "image 1 bit : encre et fond de VID_COLORS echanges", "carte", "im1gfx_video", None,
+     r"\(\(lin2\s*&\s*gbit2\)\s*\?\s*p_colors\[3:0\]\s*:\s*p_colors\[7:4\]\)", "((lin2 & gbit2) ? p_colors[7:4] : p_colors[3:0])", False),
+    ("H05", "bordure : le fond n'est plus force hors de l'image (le dernier mot lu s'y voit)", "carte", "im1gfx_video", None,
+     r"\(\(lin2\s*&\s*gbit2\)\s*\?\s*p_colors\[3:0\]", "((gbit2) ? p_colors[3:0]", False),
+    ("H06", "image 4 bits : pixel de gauche = bits 3-0 au lieu de 15-12", "carte", "im1gfx_video", None,
+     r"\(lpx2\[1:0\]\s*==\s*2'd0\)\s*\?\s*lw2\[15:12\]", "(lpx2[1:0] == 2'd0) ? lw2[3:0]", False),
+    ("H07", "image 4 bits : moitiés du mot de 32 bits echangees (mots de 16 bits pair / impair)", "carte", "im1gfx_video", None,
+     r"lpx1\[2\]\s*\?\s*ext_q\[31:16\]\s*:\s*ext_q\[15:0\]", "lpx1[2] ? ext_q[15:0] : ext_q[31:16]", False),
+    ("H08", "480p : image 1 bit une ligne trop bas (y0 = 49 au lieu de 48)", "carte", "im1gfx_video", None,
+     r"(LGY0\s*=\s*V720\s*\?\s*72\s*:\s*)48\b", r"\g<1>49", False),
+    ("H09", "720p : image 1 bit / couleur par case un pixel a gauche (x0 = 255 au lieu de 256)", "carte", "im1gfx_video", None,
+     r"(LGX0\s*=\s*V720\s*\?\s*)256\b", r"\g<1>255", False),
+    ("H10", "720p : image 4 bits x4 au lieu de x5", "carte", "im1gfx_video", None,
+     r"(L4S\s*=\s*V720\s*\?\s*)5\b", r"\g<1>4", False),
+    ("H11", "couleur par case : adresse de l'attribut decalee (ligne de cases de lpy[6:2])", "carte", "im1gfx_video", None,
+     r"attr_addr\s*=\s*\{lpy\[7:3\]", "attr_addr = {lpy[6:2]", False),
+    ("H12", "image 4 bits : FB_SHOW = 0 lit l'image 1 et FB_SHOW = 1 l'image 0", "carte", "im1gfx_fetch4", None,
+     r"BASE32\s*\+\s*\(show_n\s*\?\s*IMG1\s*:\s*21'd0\)", "BASE32 + (show_n ? 21'd0 : IMG1)", False),
+    # ---- carte : GFX_STAT[7] ----
+    ("H13", "GFX_STAT[7] : la photo de FB_SHOW n'est prise que si l'image 4 bits est affichee", "carte", "im1gfx_fetch4", None,
+     r"show_l\s*<=\s*r_show\s*;\s*start_pend", "if (r_act) show_l <= r_show; start_pend", False),
+    ("H14", "GFX_STAT[7] : la photo de FB_SHOW vaut 1 apres le reset du bus", "carte", "im1gfx_fetch4", None,
+     r"done_tgl\s*<=\s*1'b0\s*;\s*show_l\s*<=\s*1'b0", "done_tgl <= 1'b0; show_l <= 1'b1", False),
+    ("H15", "FB_SHOW : le miroir ecrit le bit 1 au lieu du bit 0", "carte", "im1gfx_core", None,
+     r"3'd5\s*:\s*fb_show\s*<=\s*c_d\[0\]", "3'd5: fb_show     <= c_d[1]", False),
+    # ---- carte : miroir des attributs, de BANK0 / BANK1 et des fenetres ----
+    ("H16", "miroir : attribut i ecrit a l'indice i + 1", "carte", "im1gfx_core", r"\bu_attr\b",
+     r"\.waddr\s*\(\s*c_a\[8:0\]\s*\)", ".waddr(c_a[8:0] + 9'd1)", False),
+    ("H17", "miroir : la fenetre 0xA000 utilise BANK1 et la fenetre 0xC000 BANK0", "carte", "im1gfx_core", None,
+     r"fen_bank\s*=\s*c_a\[14\]\s*\?\s*bank1\s*:\s*bank0", "fen_bank = c_a[14] ? bank0 : bank1", False),
+    ("H18", "miroir : BANK0 et BANK1 echanges (0xF060 -> bank1)", "carte", "im1gfx_core", None,
+     r"if\s*\(c_a\[0\]\)\s*bank1\s*<=\s*c_d\[8:0\]\s*;\s*else\s*bank0\s*<=\s*c_d\[8:0\]\s*;",
+     "if (c_a[0]) bank0 <= c_d[8:0]; else bank1 <= c_d[8:0];", False),
+    ("H19", "miroir : BANK1 copie sur 8 bits seulement", "carte", "im1gfx_core", None,
+     r"bank1\s*<=\s*c_d\[8:0\]", "bank1 <= {1'b0, c_d[7:0]}", False),
+    ("H20", "miroir : ecriture de fenetre rangee a l'adresse sur 12 bits (A[11:0] au lieu de A[12:0])", "carte", "im1gfx_core", None,
+     r"\{fen_bank\s*,\s*c_a\[12:1\]\}", "{fen_bank, 1'b0, c_a[11:1]}", False),
+    ("H21", "miroir : la carte n'accepte que les banques 504-506 (fenetre de 3 banques)", "carte", "im1gfx_core", None,
+     r"\(fen_bank\s*-\s*FB_BANK0\)\s*<\s*9'd4", "(fen_bank - FB_BANK0) < 9'd3", False),
+    # ---- CPU : le miroir (im1_ref.v) ----
+    ("H31", "480p : image 4 bits une ligne trop bas (y0 = 97 au lieu de 96)", "carte", "im1gfx_video", None,
+     r"(L4Y0\s*=\s*V720\s*\?\s*0\s*:\s*)96\b", r"\g<1>97", False),
+    ("H22", "CPU : les attributs 0x8C00-0x8D7F ne sont pas envoyes", "cpu", "im1r_core", None,
+     r"\|\s*mir_vreg\s*\|\s*mir_attr\s*\|", "| mir_vreg |", False),
+    ("H23", "CPU : BANK1 (0xF061) n'est pas envoye, seulement BANK0", "cpu", "im1r_core", None,
+     r"d_addr\[15:1\]\s*==\s*15'h7830", "d_addr[15:0] == 16'hF060", False),
+    ("H24", "CPU : une banque de trop est envoyee (504-508)", "cpu", "im1r_core", None,
+     r"\(fb_rel\s*<\s*9'd4\)", "(fb_rel < 9'd5)", False),
+    ("H25", "CPU : la banque 507 n'est pas envoyee (504-506)", "cpu", "im1r_core", None,
+     r"\(fb_rel\s*<\s*9'd4\)", "(fb_rel < 9'd3)", False),
+    ("H26", "CPU : le test de banque ignore BANK1 (fenetre 0xC000 jugee avec BANK0)", "cpu", "im1r_core", None,
+     r"win_bank\s*=\s*sel_win1\s*\?\s*bank1\s*:\s*bank0", "win_bank = bank0", False),
+    ("H27", "CPU : le miroir de fenetre oublie de verifier l'adresse (toute ecriture part si la banque est bonne)", "cpu", "im1r_core", None,
+     r"GFX_MIRROR\[2\]\s*&\s*sel_sdr\s*&", "GFX_MIRROR[2] &", False),
+    ("H28", "CPU : le filtre de la VRAM laisse passer 0x8D80-0x8FFF", "cpu", "im1r_core", None,
+     r"\(d_addr\[11:10\]\s*!=\s*2'b11\)", "1'b1", False),
+    ("H29", "CPU : la lecture d'un attribut rend la reponse de la carte (au lieu de la valeur locale)", "cpu", "im1r_core", None,
+     r"sel_attr\s*\?\s*4'd4", "sel_attr ? 4'd8", False),
+    ("H30", "CPU : la lecture d'un attribut est envoyee a la carte (paquet de lecture en trop)", "cpu", "im1r_core", None,
+     r"wire\s+gfx_rd\s*=\s*io_gfx\s*\|\s*sel_gwin\s*;", "wire gfx_rd = io_gfx | sel_gwin | sel_attr;", False),
 ]
 
 # famille d'un mutant → bancs lancés par défaut (option -b : ces bancs-là pour tous les mutants choisis)
 BENCHES_VIDEO = ["tb_gmire", "tb_gmire720", "tb_gtexte", "tb_gtexte720"]
 BENCHES_SDRAM = ["tb_gsdram", "tb_gsdram54"]                           # étape 3 : S01-S19
 BENCHES_MODELE = ["tb_gmodel"]                                         # étape 3 : S20-S22 (modèle de puce)
+BENCHES_HERITE = ["tb_gherabs", "tb_gherstat", "tb_gher720b", "tb_gher720a", "tb_gher480a", "tb_gher480b"]   # étape 8 : H01-H31 (du plus court au plus long)
+# étape 8 : les bancs d'image durent 5 à 10 min : chaque mutant n'essaie que le banc le plus court qui le voit (puis, s'il passe, le suivant)
+HER_LISTE = {"H01": ["tb_gher720a", "tb_gher480a"], "H02": ["tb_gher720b", "tb_gher480b"], "H03": ["tb_gher720a", "tb_gher480a"],
+             "H04": ["tb_gher720a", "tb_gher480a"], "H05": ["tb_gher720a", "tb_gher480a"], "H06": ["tb_gher720b", "tb_gher480b"],
+             "H07": ["tb_gher720b", "tb_gher480b"], "H08": ["tb_gher480a"], "H09": ["tb_gher720a"], "H10": ["tb_gher720b"],
+             "H11": ["tb_gher720a", "tb_gher480a"], "H12": ["tb_gher720b", "tb_gher480b"], "H13": ["tb_gherstat", "tb_gher480b"],
+             "H14": ["tb_gherstat"], "H15": ["tb_gherstat", "tb_gher480b"], "H16": ["tb_gher720a", "tb_gher480a"],
+             "H17": ["tb_gherstat", "tb_gher720b"], "H18": ["tb_gherstat", "tb_gher720b"], "H19": ["tb_gherstat", "tb_gher720b"],
+             "H20": ["tb_gherstat", "tb_gher720b"], "H21": ["tb_gherstat", "tb_gher720b"], "H22": ["tb_gherstat", "tb_gher720a"],
+             "H23": ["tb_gherstat", "tb_gher720b"], "H24": ["tb_gherstat"], "H25": ["tb_gherstat", "tb_gher720b"],
+             "H26": ["tb_gherstat", "tb_gher720b"], "H27": ["tb_gherstat"], "H28": ["tb_gherstat"],
+             "H29": ["tb_gherabs", "tb_gherstat"], "H30": ["tb_gherstat"], "H31": ["tb_gher480b"]}
 BENCHES_IMAGE = ["tb_gdbuf", "tb_gimg", "tb_gimg480", "tb_gimg720"]    # étape 4 : I01-I15 (du plus court au plus long : voir -k)
 BENCHES_MOTEUR = ["tb_g2dfifo", "tb_g2dswap", "tb_g2d", "tb_g2d720", "tb_g2d54"]   # étape 5 : D01-D25 (du plus court au plus long)
 BENCHES_TRI = ["tb_gtri_rej", "tb_gtri_z", "tb_gtri_maille", "tb_gtri", "tb_gtri720"]   # étape 6 : T01-Tnn (tb_gtri54 : -b)
@@ -430,6 +517,8 @@ BENCHES_GEO = ["tb_ggeo54", "tb_ggeo_ale", "tb_ggeo", "tb_ggeo_rst"]   # étape 
 def famille(name):
     if name.startswith("G"):
         return BENCHES_GEO
+    if name.startswith("H"):
+        return HER_LISTE.get(name, BENCHES_HERITE)
     if name.startswith("V"):
         return BENCHES_VIDEO
     if name.startswith("I"):
@@ -518,6 +607,9 @@ def bench_cmd(bench, cpu, gfx, extra, exe):
         files += ES_FILES + [gfx] + extra + [PRIMS]
     else:
         files += [gfx] + extra
+    if bench in HER_TAG:                                               # étape 8 : CPU réel + sa puce SDRAM (sdram/sdram_model.v) + carte
+        return ["iverilog", "-g2005", "-DIM1_SIM", '-DGHER_PROG="build/gher/prog_%s.hex"' % HER_TAG[bench], "-s", bench, "-o", exe,
+                "sdram/sdram_model.v"] + files
     return ["iverilog", "-g2005", "-DIM1_SIM", '-DGLINK_PROG="%s"' % PROG_HEX, "-s", bench, "-o", exe] + files
 
 
@@ -555,7 +647,7 @@ def main():
             stop_kill = True; i += 1; continue
         if a == "-b":
             only_b = args[i + 1].split(","); i += 2; continue
-        if re.fullmatch(r"[MVSIDTG]\d+", a):
+        if re.fullmatch(r"[MVSIDTGH]\d+", a):
             wanted.add(a)
         else:
             files.append(a)
@@ -566,7 +658,7 @@ def main():
     if only_b:
         benches = list(only_b)
     else:
-        benches = [b for b in BENCHES + BENCHES_VIDEO + BENCHES_SDRAM + BENCHES_MODELE + BENCHES_IMAGE + BENCHES_MOTEUR + BENCHES_TRI + BENCHES_GEO if any(b in mb(m[0]) for m in sel)]
+        benches = [b for b in BENCHES + BENCHES_VIDEO + BENCHES_SDRAM + BENCHES_MODELE + BENCHES_IMAGE + BENCHES_MOTEUR + BENCHES_TRI + BENCHES_GEO + BENCHES_HERITE if any(b in mb(m[0]) for m in sel)]
     role, others = {}, []
     for f in files:
         p = f if os.path.isabs(f) else os.path.join(ROOT, f)
@@ -621,6 +713,11 @@ def main():
                            capture_output=True, text=True, cwd=ROOT)
         if r.returncode != 0:
             print("ECHEC gfx/mutants.py : gfx/verif/gen_geo.py : " + (r.stdout + r.stderr)[-300:])
+            sys.exit(2)
+    if any(b in HER_TAG for b in benches):                             # programmes du CPU et images attendues des bancs de l'étape 8
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "gfx", "verif", "gen_her.py")], capture_output=True, text=True, cwd=ROOT)
+        if r.returncode != 0:
+            print("ECHEC gfx/mutants.py : gfx/verif/gen_her.py : " + (r.stdout + r.stderr)[-200:])
             sys.exit(2)
     print("carte : %s ; CPU : %s ; autres : %s ; bancs : %s" % (os.path.relpath(gfx0, ROOT), os.path.relpath(cpu0, ROOT),
           " ".join(os.path.relpath(p, ROOT) for p in extra0) or "-", " ".join(benches)), flush=True)
