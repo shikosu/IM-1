@@ -84,6 +84,14 @@ GFX_FREE et le moment des SWAP en dépendent.]
     comme une lecture en rafale ; 64 × 64 : ≈ 2 060 cycles soit ≈ 28 µs) ; TRI_TEX : comme un TRI_2D (3 + 19 mots, setup COST_TRI_SETUP, 2,2 par
     pixel de la boîte, 8 si rejeté) PLUS 30 cycles de setup pour les gradients de u et de v (COST_TEX_SETUP : 2 divisions de plus
     sur 8 diviseurs en parallèle, donc ≈ 30 cycles ; le tramage ne coûte rien : il est calculé à la volée).
+  9e (transparence 50 %, §15.3 ; GfxCard(etape=9) l'inclut : 9e fait partie de l'étape 9, l'étape 10 est la synthèse finale) :
+    gfx_model.Moteur(transp=True) : SET_STATE[5] pour les triangles, BLIT p[1] ; règles R43-R46. Avant l'étape 9 le bit 5 et p[1] sont sans effet.
+    Coût MESURÉ sur gfx/tri_gfx.v et gfx/moteur_gfx.v (banc gfx/verif/transp_misepoint/tb_perf.v, triangles rectangles de jambe 10, 30 et 100
+    pixels, 4 859 pixels au plus, et BLIT 99 × 60) : triangle transparent : +COST_TRANSP_TRAV = 7 cycles par travée et +COST_TRANSP_BOX = 0,6 par
+    pixel de la boîte (la lecture de la couleur de la cible est une rafale de plus par travée : 1 mot de 32 bits par cycle plus la latence) ; BLIT
+    p[1] : une rafale de plus par segment de ligne (lecture de la destination), COST_BLIT_TRANSP_BURST = 25 cycles par rafale de destination EN PLUS
+    de COST_BURST et des mots (R46). Les chiffres sont dans les commentaires des constantes. Écart connu, qui ne vient pas de la 9e : le BLIT p[1] = 0
+    du modèle reste sous les cycles mesurés (voir COST_BLIT_TRANSP_BURST).
 Le paramètre `etape` dit jusqu'où le RTL est arrivé : ce qui n'existe pas encore sur la vraie carte lit 0 (§6.2, §12.2). Défaut : 5
 (l'étape 6 est demandée par GfxCard(etape=6) : avant, les codes 3D sont sautés et GFX_REJ lit 0 ; l'étape 7 par GfxCard(etape=7)).
 
@@ -164,6 +172,20 @@ COST_TRI_REJ = 8                # triangle rejeté ou de boîte vide : seulement
 COST_TEX_LOAD = 8               # LOAD_TEX : mise en route de la lecture SDRAM (en plus de 3 + 3 mots) ; puis COST_TEX_TEXEL par texel copié
 COST_TEX_TEXEL = 0.55           # LOAD_TEX : mesuré sur le RTL (étape 9) : 64×64 en 2 227-2 397 cycles, 32×32 en 559 ≈ 0,55 par texel
 COST_TEX_SETUP = 8              # TRI_TEX : setup en plus de COST_TRI_SETUP, mesuré sur le RTL : 92 / 96 cycles (plat / Gouraud) contre 81 / 90 pour TRI_2D
+# 9e (transparence 50 %), MESURÉ sur le RTL (gfx/verif/transp_misepoint/tb_perf.v, cycles de clk_core, du début du triangle à la fin de la dernière
+# écriture) : triangle plat sans Z 11 026 → 15 562 (4 859 pixels, 86 travées), plat avec Z 20 141 → 25 572, Gouraud avec Z 19 184 → 26 349,
+# TRI_TEX Gouraud tramé avec Z 20 399 → 26 340 (jambes de 30 pixels : 1 585 → 2 601, 3 302 → 4 367, 3 391 → 3 149, 3 384 → 4 504 ; de 10 pixels :
+# 263 → 405, 653 → 635, 502 → 724, 759 → 980 : le bruit de mesure (rafraîchissement de la SDRAM, balayage) est de l'ordre de ± 250 cycles). Les
+# 12 différences (transparent - opaque) sont ajustées par moindres carrés sur (travées, pixels de la boîte) : 7,2 cycles par travée et 0,60 par pixel de la
+# boîte (résidus au plus 1 400 cycles sur 26 000, soit 5 %).
+COST_TRANSP_TRAV = 7            # 9e : triangle transparent : par travée (ligne de la boîte avec au moins un pixel dedans), la lecture de la couleur de la cible
+COST_TRANSP_BOX = 0.6           # 9e : triangle transparent : par pixel de la boîte (un mot de 32 bits lu par cycle, deux pixels, et le mot écrit est calculé après)
+# BLIT p[1] : 99 × 60 (sx, dx de parités variées, deux surfaces) : p = 0 / 1 : 11 205-12 600 cycles (moyenne 11 757), p = 2 / 3 : 17 536-18 515 (moyenne
+# 17 759) ; 100 × 60 dans la MÊME surface (décalage 3, 2) : p = 0 11 402, p = 2 18 304. Le modèle compte 105 rafales de destination en plus (R46) et déjà
+# COST_BURST + 0,5 par pixel pour chacune : 3 810 cycles de plus pour 99 × 60, 3 840 pour 100 × 60, alors que le RTL en ajoute 6 002 et 6 902 : il manque 2 192 et
+# 3 062 cycles, soit 21 et 29 par rafale de destination : on garde 25. [À VÉRIFIER : le BLIT p[1] = 0 du modèle (7 630 cycles pour 99 × 60) est lui-même sous
+# les 11 757 mesurés ; ce défaut vient de COST_BURST = 8 sur les rafales du BLIT (le RTL y perd ≈ 40 cycles par rafale) et n'est pas corrigé ici.]
+COST_BLIT_TRANSP_BURST = 25     # 9e : BLIT p[1] : par rafale de lecture de la destination, en plus de COST_BURST et des mots
 # coût de la géométrie (étape 7), en cycles de clk_core, MESURÉ sur le RTL (gfx/geo_gfx.v branchée dans gfx/moteur_gfx.v ; banc de mise
 # au point gfx/verif/geo_misepoint/tb_g7.v, 50 ou 100 commandes identiques d'affilée). Un mot d'une commande 3D coûte 3 cycles à l'interpréteur
 # du moteur (lecture de la FIFO, présentation à la géométrie : 2 + 3 par mot, soit COST_CMD + 3 par mot à 1 cycle près), puis la géométrie calcule :
@@ -305,7 +327,7 @@ class GfxCard:
         self.eng_t = float(cycles)      # cycle CPU où le moteur sera libre
         self.cur_end = float(cycles)    # fin de la commande en cours
         tex = self.etape >= 9                   # étape 9 : tramage et textures ; la mémoire de texture survit au reset du bus (§15.2)
-        self.model = (Moteur(SdramVue(self), tri_2d=self.etape >= 6, geo=self.etape >= 7, tex=tex,
+        self.model = (Moteur(SdramVue(self), tri_2d=self.etape >= 6, geo=self.etape >= 7, tex=tex, transp=self.etape >= 9,
                              tex_mem=self.model.tex_mem if tex and self.model is not None else None) if self.etape >= 5 else None)
         self.swap_log = []              # (base, attend, cycle du décodage, cycle où le moteur repart) de chaque SWAP (pour les tests)
         self.fifo_max = 0               # plus grand nombre de mots vus dans la FIFO de commandes (pour les tests)
@@ -749,6 +771,10 @@ class GfxCard:
         if da.get('tex'):                                         # LOAD_TEX (étape 9) : COST_CMD + 3 mots déjà comptés
             core += COST_TEX_LOAD + da['tex'] * COST_TEX_TEXEL
         core += da.get('tri_tex', 0) * COST_TEX_SETUP             # TRI_TEX dessiné (étape 9) : setup plus long
+        if da.get('trav'):                                        # triangle transparent (étape 9e) : lecture de la couleur de la cible
+            core += da['trav'] * COST_TRANSP_TRAV + da['boite'] * COST_TRANSP_BOX
+        if code == 0x05 and (p & 2) and self.etape >= 9:         # BLIT p[1] (étape 9e) : 1 rafale de destination sur 3 (source, destination, écriture)
+            core += da['rafales'] / 3 * COST_BLIT_TRANSP_BURST
         if da.get('tri') or da.get('tri_court'):                  # TRI_2D (étape 6) et TRI (étape 7)
             core += da['tri'] * COST_TRI_SETUP + da['boite'] * COST_TRI_PIXEL
             if cache_ok:                                          # un TRI rejeté par le cache ne passe pas par le triangle

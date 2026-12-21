@@ -166,10 +166,10 @@ def good_run_checks(tag, gfx, st, fmt):
     d = next((i for i, (a, b) in enumerate(zip(gfx.cmd_log, FLUX)) if a != b), None)
     check(f'{tag} : les {len(FLUX)} mots écrits dans GFX_CMD = ceux que prédit outils/mk_gfx_tex.py (flux : init, texture, scène, {NFR} images)', ok, f'{len(gfx.cmd_log)} mots, premier écart au mot {d}')
     mem = np.zeros(1 << 22, dtype=np.uint16)
-    m = gm.Moteur(mem, tri_2d=True, geo=True, tex=True)
+    m = gm.Moteur(mem, tri_2d=True, geo=True, tex=True, transp=True)
     m.execute(gfx.cmd_log)
     same = all((np.array(gfx.sdram_read(a, n), dtype=np.uint16) == mem[a:a + n]).all() for a, n in REGIONS)
-    check(f'{tag} : SDRAM de la carte = rejeu des {len(gfx.cmd_log)} mots de commandes par gfx_model.Moteur(tex=True) (2 tampons couleur, plan Z, texture : {sum(n for _, n in REGIONS)} mots)', same and not m.pendant)
+    check(f'{tag} : SDRAM de la carte = rejeu des {len(gfx.cmd_log)} mots de commandes par gfx_model.Moteur(tex=True, transp=True) (2 tampons couleur, plan Z, texture : {sum(n for _, n in REGIONS)} mots)', same and not m.pendant)
     check(f'{tag} : la texture dessinée par les FILL_RECT = le damier attendu, et la mémoire de texture de la carte (LOAD_TEX 32 × 32) la contient',
           [int(v) for v in gfx.sdram_read(mk.TEXB, 1024)] == TEXTE and [int(v) for v in gfx.model.tex_mem[:1024]] == TEXTE and (gfx.model.tex_w, gfx.model.tex_h) == (32, 32))
     check(f'{tag} : GFX_CERR du modèle = 0 ; aucun mot perdu, la FIFO s\'est remplie de plus de 50 mots sans dépasser 1 024',

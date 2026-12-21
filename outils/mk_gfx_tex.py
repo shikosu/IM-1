@@ -16,7 +16,9 @@ Ce que le programme dessine (surface de 640 × 360, SET_STATE = 0x17 : test Z, �
   une texture 32 × 32 (damier de cases 4 × 4 blanc / gris clair, avec trois marqueurs rouge, bleu et vert aux coins), dessinée DANS la SDRAM par
   des FILL_RECT (pas de table de 1 024 mots dans le programme), puis chargée par LOAD_TEX 32 × 32 ;
   un cube qui tourne dont chaque face (2 TRI_TEX) porte cette texture, modulée par la couleur de la face (Gouraud : de plus en plus
-  sombre d'un coin à l'autre) ; le tramage de Bayer 4 × 4 adoucit les bandes du dégradé.
+  sombre d'un coin à l'autre) ; le tramage de Bayer 4 × 4 adoucit les bandes du dégradé ;
+  (9e, §15.3) un petit carré jaune TRANSPARENT à 50 % (SET_STATE = 0x21 : test Z + SET_STATE[5], 2 TRI_2D plats de z = 65 535) posé par-dessus
+  le cube à chaque image : à travers lui on voit le cube moyenné avec le jaune ; SET_STATE revient à 0x17 ensuite.
 """
 import os
 import sys
@@ -45,6 +47,9 @@ TU = TV = 32                    # taille de la texture (texels)
 UMAX = TU * 256                 # u, v : 1/256 de texel : la texture entière (32 texels) = 8 192
 ETAT = 0x0017                   # test Z, écriture Z, Gouraud, tramage (pas d'élimination des faces arrière : on n'envoie que les faces avant)
 NCHK = 96
+CARRE = (300, 170, 364, 234)    # 9e : carré transparent (pixels : x0, y0, x1, y1), couleur CARRE_COUL, par-dessus le cube (z = 65 535 : devant tout)
+CARRE_COUL = 0xFFE0             # jaune
+ETAT_T = 0x0021                 # test Z + transparence 50 % (SET_STATE[5]) ; pas d'écriture de Z, pas de Gouraud : couleur plate
 FACE_COUL = ((255, 70, 70), (70, 255, 70), (80, 80, 255), (255, 255, 60), (255, 70, 255), (70, 255, 255))   # 6 faces (a, sg) = (0,-1), (0,+1), (1,-1) …
 LUMI = (1.00, 0.80, 0.60, 0.80)                 # luminosité des 4 coins d'une face (Gouraud)
 
@@ -97,6 +102,15 @@ def texture_attendue():
     return t
 
 
+def carre_cmds():
+    """Le carré transparent : SET_STATE 0x21, 2 TRI_2D plats (z = 65 535), SET_STATE 0x17 ; les mots sont ajoutés à la fin de chaque image."""
+    x0, y0, x1, y1 = (16 * v for v in CARRE)
+    c = CARRE_COUL
+    return (sstate(ETAT_T) + gm.tri_2d_mots((x0, y0, 65535, c), (x1, y0, 65535, c), (x0, y1, 65535, c))
+            + gm.tri_2d_mots((x1, y0, 65535, c), (x1, y1, 65535, c), (x0, y1, 65535, c)) + sstate(ETAT))
+
+
+T_CARRE = carre_cmds()
 T_INIT = st(0, B1, W, Hh) + st(1, ZP, W, Hh) + sstate(ETAT) + clear(BLK)
 T_TEX = texture_cmds() + gm.load_tex_mots(TU, TV, TEXB)
 T_CLR = clear(BG)
@@ -156,7 +170,7 @@ def image_tris(i):
         if D > 0:
             mots += gm.tri_tex_mots(*P)
             n += 1
-    return mots, n
+    return mots + T_CARRE, n
 
 
 FRAMES = [image_tris(i) for i in range(NA)]
@@ -165,7 +179,7 @@ for mots, n in FRAMES:
     T_FRM += [len(T_TRIS), len(mots), n]
     T_TRIS += mots
 assert all(2 <= n <= 6 for _, n in FRAMES)
-assert all(len(mots) <= 6 * 19 for mots, _ in FRAMES)
+assert all(len(mots) <= 6 * 19 + len(T_CARRE) for mots, _ in FRAMES)
 
 # ---- la scène de test : l'image IT, puis deux triangles rejetés EXPRÈS (D = 0 ; face arrière avec SET_STATE[3]) ----
 V0 = (100 * 16, 100 * 16, 30000, 0xFFFF, 0, 0)
@@ -192,7 +206,7 @@ def flux(nfr):
 # ---- ce que le modèle calcule : pixels, rejets, points de contrôle ----
 def rejouer():
     mem = np.zeros(1 << 22, dtype=np.uint16)
-    m = gm.Moteur(mem, tri_2d=True, geo=True, tex=True)
+    m = gm.Moteur(mem, tri_2d=True, geo=True, tex=True, transp=True)
     m.execute(T_INIT + T_TEX)
     p0 = m.compteurs['pix']
     m.execute(T_TEST)
@@ -233,7 +247,7 @@ NCOL = len({v for (_, _, v) in CHK})
 # ----------------------------------------------------------------------------------------------------------------------
 #  Mise en forme du gabarit
 # ----------------------------------------------------------------------------------------------------------------------
-NAMES = {0: 'NOP', 1: 'SET_TARGET', 2: 'CLEAR', 3: 'FILL_RECT', 7: 'SWAP', 9: 'SET_STATE', 0x15: 'LOAD_TEX', 0x16: 'TRI_TEX'}
+NAMES = {0: 'NOP', 1: 'SET_TARGET', 2: 'CLEAR', 3: 'FILL_RECT', 7: 'SWAP', 9: 'SET_STATE', 0x10: 'TRI_2D', 0x15: 'LOAD_TEX', 0x16: 'TRI_TEX'}
 
 
 def cmdlines(words):
@@ -283,7 +297,7 @@ def data_block():
     o.append(table('T_CLR', T_CLR))
     o.append('; ---- les images du cycle : par image 3 mots (decalage dans T_TRIS, nombre de mots, nombre de triangles), puis les TRI_TEX des faces avant ----')
     o.append(raw('T_FRM', T_FRM, 3, '%d images x 3 mots' % NA))
-    o.append('T_TRIS:   ; %d mots de TRI_TEX (19 mots chacun : x, y, z, couleur, u, v par sommet)' % len(T_TRIS))
+    o.append('T_TRIS:   ; %d mots : par image les TRI_TEX des faces avant (19 mots chacun : x, y, z, couleur, u, v par sommet) puis le carre transparent (SET_STATE 0x21, 2 TRI_2D, SET_STATE 0x17)' % len(T_TRIS))
     pos = 0
     for i, (mots, n) in enumerate(FRAMES):
         o.append('; image %d : %d triangles' % (i, n))

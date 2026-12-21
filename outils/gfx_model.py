@@ -61,6 +61,11 @@ diff_images (nombre de pixels différents et le premier).
   et 0x16 restent inconnus et le bit 4 n'a aucun effet (comportement de l'étape 8). Générateurs : load_tex_mots, tri_tex_mots, triangles_tex_aleatoires,
   liste_aleatoire(tex=…, avec_tex=…).
 
+Étape 9e (§15.3) : dans la classe Moteur(…, transp=True) : TRANSPARENCE 50 % : SET_STATE[5] pour les triangles (TRI_2D, TRI, TRI_TEX) et BLIT p[1] ;
+  moy(a, b) = ((a & 0xF7DE) >> 1) + ((b & 0xF7DE) >> 1) (fonction moy565). Règles choisies : R43-R46 de la docstring de Moteur. Avec transp=False
+  (défaut) le bit 5 de SET_STATE et p[1] de BLIT sont SANS EFFET : comportement strictement celui de l'étape 9a-9b. Générateurs : le paramètre
+  transp de liste_aleatoire et avec_transp de triangles_tex_aleatoires.
+
 Ligne de commande :
     python3 outils/gfx_model.py mire 720 sortie.ppm            (720 | 480 | petit)
     python3 outils/gfx_model.py compare a.ppm b.ppm            (aussi .hex : python3 … compare a.hex b.ppm 1280 720)
@@ -655,10 +660,34 @@ class Moteur:
           par un triangle : texture et cible ne se recouvrent pas (la copie LOAD_TEX est faite une fois pour toutes).
       R42 Le résultat d'un TRI_TEX ne dépend pas de la voie de calcul : `rapide` (numpy) et `_tri_lent` (pixel par pixel) donnent les mêmes
           mots (testé dans outils/test_gfx_tex_emu.py, avec et sans tramage).
+
+    ÉTAPE 9e (§15.3) : TRANSPARENCE 50 %, seulement si Moteur(…, transp=True) ; moy(a, b) = ((a & 0xF7DE) >> 1) + ((b & 0xF7DE) >> 1) (fonction
+    moy565 : la moyenne de chaque composante RGB565, le bit de poids faible perdu : moy(x, x) peut valoir x − 1 ; moy(0xFFFF, 0xFFFF) = 0xF7DE).
+    Avec transp=False (défaut) le bit 5 de SET_STATE (mot d'état de 6 bits utiles) et p[1] de BLIT sont SANS EFFET et `acces` n'a pas
+    la clé 'trav' : tout le comportement de l'étape 9a-9b est identique.
+      R43 Activation : triangles (TRI_2D, TRI, TRI_TEX) : SET_STATE[5] au moment du dessin du triangle (un SET_STATE ne change que les
+          triangles qui le suivent) ; BLIT : p[1] de l'en-tête de CE BLIT (p[7:2] ignorés ; p[0] = KEY comme avant). CLEAR, FILL_RECT et LINE
+          ne sont JAMAIS transparents (R4 : ils ignorent SET_STATE) ; le bit 5 ne change pas le parcours, le rejet, le test Z, le Z écrit, ni
+          GFX_PIX / GFX_REJ (un pixel transparent compte comme un pixel écrit : couleur + Z éventuel ; la LECTURE de la cible ne compte pas).
+      R44 Triangle : ordre dans un pixel = couleur calculée (plat c0 ou Gouraud ou texel modulé, avec ou sans tramage : le tramage est fait
+          AVANT la moyenne) → test Z (strict) → moy(couleur calculée, couleur présente dans la cible à ce pixel AVANT cette écriture) →
+          écriture de la couleur → écriture de Z (selon SET_STATE[1]). S'applique à TOUT triangle, y compris plat non texturé. La cible est
+          lue pixel par pixel dans l'ordre du parcours (une rafale de plus par travée dans le matériel) : un pixel n'est jamais lu après
+          avoir été écrit PAR LE MÊME triangle (chaque pixel est visité une fois), donc le résultat ne dépend pas de l'ordre des travées.
+          Plan Z et plan couleur qui se recouvrent : comme R17 (non défini ; voie lente : la lecture de la cible suit les écritures
+          précédentes du triangle, pixel par pixel).
+      R45 BLIT p[1] = 1 : les pixels copiés sont ceux de R7 (source et destination dans leurs surfaces, KEY p[0] testé sur la couleur de la
+          SOURCE, un pixel clé n'est pas écrit ni compté) ; chacun est écrit moy(source, destination) ; la source ET la destination sont lues
+          en entier avant la 1re écriture (même surface qui se recouvre dans n'importe quel sens : chaque pixel de destination est mélangé
+          avec sa valeur d'AVANT le BLIT, jamais avec un pixel déjà mélangé). p[1] = 0 : copie comme avant.
+      R46 `acces` gagne (transp=True) : 'trav' = travées de triangle transparent (lignes de la boîte avec au moins un pixel dedans, avant le test Z) ;
+          chaque BLIT p[1] = 1 compte en plus une rafale et n mots par ligne copiée (lecture de la destination) dans 'rafales' et 'mots'.
+          Seul outils/gfx_card.py s'en sert (estimation du temps : COST_TRANSP_TRAV par travée et COST_TRANSP_BOX par pixel de la boîte, COST_BLIT_TRANSP_BURST par rafale de destination d'un BLIT p[1]) ; l'image n'en dépend pas.
     """
 
-    def __init__(self, mem, tri_2d=False, geo=False, tex=False, tex_mem=None):
+    def __init__(self, mem, tri_2d=False, geo=False, tex=False, tex_mem=None, transp=False):
         self.mem = mem
+        self.transp = transp            # étape 9e (§15.3) : SET_STATE[5] et BLIT p[1] ; sinon sans effet (R43)
         self.geo = geo
         self.tex = tex
         self.tri_2d = tri_2d or geo or tex
@@ -694,6 +723,8 @@ class Moteur:
         if self.tex:                    # étape 9 : W = H = 8 au reset, la mémoire de texture est gardée (R33)
             self.tex_w = self.tex_h = 8
             self.acces.update({'tex': 0, 'tri_tex': 0})
+        if self.transp:                 # étape 9e : travées de triangle dont la couleur de la cible est lue (R46)
+            self.acces['trav'] = 0
         self.pendant = []
 
     # ---- accès à la mémoire (par suites de mots consécutifs, avec retour à 0 après 0x3FFFFF) ----
@@ -782,7 +813,10 @@ class Moteur:
         elif code == C_LINE:
             self._line(_s16(a[0]), _s16(a[1]), _s16(a[2]), _s16(a[3]), a[4])
         elif code == C_BLIT:
-            self._blit(p & 1, _s16(a[0]), _s16(a[1]), _s16(a[2]), _s16(a[3]), _s16(a[4]), _s16(a[5]))
+            if self.transp and p & 2:                       # 9e : p[1] (R43)
+                self._blit(p & 1, _s16(a[0]), _s16(a[1]), _s16(a[2]), _s16(a[3]), _s16(a[4]), _s16(a[5]), True)
+            else:
+                self._blit(p & 1, _s16(a[0]), _s16(a[1]), _s16(a[2]), _s16(a[3]), _s16(a[4]), _s16(a[5]))
         elif code == C_SET_KEY:
             self.key = a[0]
         elif code == C_SWAP:
@@ -852,7 +886,7 @@ class Moteur:
         self.acces['pas'] += pas
         self.compteurs['pix'] += ecrits
 
-    def _blit(self, transp, sx, sy, w, h, dx, dy):
+    def _blit(self, transp, sx, sy, w, h, dx, dy, moy=False):
         sbase, sW, sH = self.source
         tbase, tW, tH = self.cible
         if w <= 0 or h <= 0:
@@ -862,29 +896,37 @@ class Moteur:
         if i0 >= i1:
             return
         n = i1 - i0
-        lignes = []                     # 1) toute la source est lue AVANT la première écriture
+        lignes = []                     # 1) toute la source est lue AVANT la première écriture (et, si moy, toute la destination aussi : R45)
         for j in range(h):
             ys, yd = sy + j, dy + j
             if 0 <= ys < sH and 0 <= yd < tH:
                 a = sbase + ys * sW + sx + i0
-                lignes.append((tbase + yd * tW + dx + i0, self._lire(a, n)))
+                ad = tbase + yd * tW + dx + i0
+                lignes.append((ad, self._lire(a, n), self._lire(ad, n) if moy else None))
                 self._rafales(a, n)
+                if moy:
+                    self._rafales(ad, n)                          # la lecture de la destination : une rafale de plus par ligne
         ecrits = 0
-        for ad, vals in lignes:         # 2) puis les écritures, ligne par ligne
+        key = self.key
+        for ad, vals, dest in lignes:   # 2) puis les écritures, ligne par ligne
             self._rafales(ad, n)
+            if moy:                     # §15.3 : chaque pixel copié (après le test de KEY) est écrit moy(source, destination)
+                sortie = [moy565(v, d) for v, d in zip(vals, dest)]
+            else:
+                sortie = vals
             if not transp:
-                self._ecrire(ad, vals)
+                self._ecrire(ad, sortie)
                 ecrits += n
                 continue
             k = 0
-            while k < n:                # transparence : des suites de pixels différents de KEY
-                if vals[k] == self.key:
+            while k < n:                # transparence : des suites de pixels (de la SOURCE) différents de KEY
+                if vals[k] == key:
                     k += 1
                     continue
                 k2 = k
-                while k2 < n and vals[k2] != self.key:
+                while k2 < n and vals[k2] != key:
                     k2 += 1
-                self._ecrire(ad + k, vals[k:k2])
+                self._ecrire(ad + k, sortie[k:k2])
                 ecrits += k2 - k
                 k = k2
         self.compteurs['pix'] += ecrits
@@ -965,6 +1007,8 @@ class Moteur:
         mem = self.mem
         etat = self.etat
         tram = self.tex and bool(etat & 16)                           # R32 : le bit 4 n'a d'effet qu'avec tex=True
+        transp = self.transp and bool(etat & 32)                      # R43 : le bit 5 n'a d'effet qu'avec transp=True
+        trav = 0
         coul = gouraud or tex                                         # la couleur passe par R8, V8, B8 (sinon c0 telle quelle)
         flat = None if gouraud else st.v[0][3]                        # R14 : ombrage plat = c0 (après l'échange) ; texturé : c0 sur 8 bits (flat8)
         flat8 = rgb565_8(st.v[0][3]) if (tex and not gouraud) else None
@@ -973,10 +1017,14 @@ class Moteur:
         ecrits = 0
         for py in range(st.py_min, st.py_max + 1):
             sy = 16 * py + 8
+            trav_vue = False
             for px in range(st.px_min, st.px_max + 1):
                 sx = 16 * px + 8
                 if not st.dedans(sx, sy):
                     continue
+                if not trav_vue:                                      # R46 : une travée (ligne avec au moins un pixel dedans)
+                    trav_vue = True
+                    trav += transp
                 ix, iy = px - st.px_min, py - st.py_min
                 zp = min(max(w48(st.az[0] + iy * st.az[2] + ix * st.az[1]) >> 16, 0), 65535)
                 za = (z0 + py * W + px) & A16_MASK
@@ -995,12 +1043,17 @@ class Moteur:
                     col = rgb8_565(r, g, b, BAYER[py & 3][px & 3] if tram else None)
                 else:
                     col = flat
-                mem[(base + py * W + px) & A16_MASK] = col
+                ac = (base + py * W + px) & A16_MASK
+                if transp:                                            # §15.3 / R44 : moy(couleur calculée, couleur présente dans la cible)
+                    col = moy565(col, int(mem[ac]))
+                mem[ac] = col
                 ecrits += 1
                 if etat & 2:
                     mem[za] = zp
                     ecrits += 1
         self.compteurs['pix'] += ecrits
+        if transp:
+            self.acces['trav'] += trav
 
     def _tri_rapide(self, st, base, z0, W, gouraud, tex=False):
         """Même résultat que _tri_lent, ligne par ligne avec numpy (int64 : les débordements au-delà de 2^63 sont des multiples de 2^48
@@ -1008,6 +1061,8 @@ class Moteur:
         etat = self.etat
         tram = self.tex and bool(etat & 16)
         coul = gouraud or tex
+        transp = self.transp and bool(etat & 32)
+        trav = 0
         i64 = _np.int64
         xs = _np.arange(st.px_min, st.px_max + 1, dtype=i64)
         sxv = 16 * xs + 8
@@ -1035,6 +1090,7 @@ class Moteur:
             idx = _np.flatnonzero(ins)
             if idx.size == 0:
                 continue
+            trav += transp                                            # R46 : une travée de plus
             i0, i1 = int(idx[0]), int(idx[-1]) + 1                    # le dedans d'une ligne est une suite continue (convexe)
             iy = py - st.py_min
             zp = _np.clip(att(st.az, iy)[i0:i1] >> 16, 0, 65535)
@@ -1063,6 +1119,9 @@ class Moteur:
                 col = (r5 << 11) | (v6 << 5) | b5
             else:
                 col = _np.full(i1 - i0, flat, dtype=i64)
+            if transp:                                                # §15.3 : moy(couleur calculée, couleur de la cible), lue pour toute la travée
+                dst = _np.asarray(self._lire(a_col, i1 - i0), dtype=i64)
+                col = ((col & 0xF7DE) >> 1) + ((dst & 0xF7DE) >> 1)
             for r0, r1 in _suites(ok):                                # des suites de pixels écrits (toute la travée sans test Z)
                 self._ecrire(a_col + r0, col[r0:r1].astype(_np.uint16).tolist())
                 ecrits += r1 - r0
@@ -1070,6 +1129,8 @@ class Moteur:
                     self._ecrire(a_z + r0, zp[r0:r1].astype(_np.uint16).tolist())
                     ecrits += r1 - r0
         self.compteurs['pix'] += ecrits
+        if transp:
+            self.acces['trav'] += trav
 
 
 def _suites(ok):
@@ -1087,6 +1148,14 @@ def w48(v):
 def floor_div(n, d):
     """Division entière arrondie vers −∞, d > 0 (§11)."""
     return n // d
+
+
+def moy565(a, b):
+    """§15.3 : moyenne à 50 % de deux couleurs RGB565, composante par composante, le bit de poids faible de chacune est perdu :
+    ((a & 0xF7DE) >> 1) + ((b & 0xF7DE) >> 1). Le masque 0xF7DE retire le bit de poids faible de R5 (bit 11), de V6 (bit 5) et de B5 (bit 0) :
+    chaque composante c devient c >> 1, sans emprunter de bit au champ voisin ; chaque composante vaut (ca >> 1) + (cb >> 1), donc deux
+    composantes impaires perdent 1 par rapport à la vraie moyenne ; la somme ne déborde jamais (≤ 0xF7DE)."""
+    return ((a & 0xF7DE) >> 1) + ((b & 0xF7DE) >> 1)
 
 
 def rgb565_8(c):
@@ -1247,7 +1316,7 @@ def _set_target(sel, surf):
 
 
 def liste_aleatoire(rng, n, surfaces, avec_swap=True, avec_vbl=True, avec_3d=True, avec_inconnus=True, extremes=0.04,
-                    codes_3d=CODES_3D, tex=False, avec_tex=False):
+                    codes_3d=CODES_3D, tex=False, avec_tex=False, transp=False):
     """Liste aléatoire de commandes 2D (mots de 16 bits) pour comparer le RTL au modèle : n commandes COMPLÈTES (+ des SET_TARGET
     d'accompagnement), toutes les commandes 2D, des coordonnées en partie hors cible (jusqu'à ±32 768), des w et h négatifs ou nuls,
     des BLIT recouvrants (même surface en source et en cible), de la transparence, des codes inconnus et des codes 3D sautés.
@@ -1261,7 +1330,9 @@ def liste_aleatoire(rng, n, surfaces, avec_swap=True, avec_vbl=True, avec_3d=Tru
     (les LINE n'ont des extrêmes que 4 fois moins souvent).
     Étape 9 : tex = True : 0x15 et 0x16 ne sont plus tirés comme codes INCONNUS (ils sont connus) ; avec_tex = True (implique tex) : des
     LOAD_TEX (adresse = une surface de la liste, W et H quelconques) et des TRI_TEX (sommets près de la cible) sont tirés en plus, et les
-    SET_STATE ont 5 bits (tramage). Avec tex = avec_tex = False (défaut) la suite de nombres tirés est celle de l'étape 8."""
+    SET_STATE ont 5 bits (tramage). Avec tex = avec_tex = False (défaut) la suite de nombres tirés est celle de l'étape 8.
+    Étape 9e : transp = True : les SET_STATE ont 6 bits (bit 5 = transparence) et les BLIT ont p[1] au hasard (p ∈ 0-3) ; avec transp = False
+    (défaut) la suite de nombres tirés est celle de l'étape 9a-9b."""
     tex = tex or avec_tex
     words = []
     cible = source = None
@@ -1340,7 +1411,7 @@ def liste_aleatoire(rng, n, surfaces, avec_swap=True, avec_vbl=True, avec_3d=Tru
                 dxx, dyy = sx + rng.randrange(-6, 7), sy + rng.randrange(-6, 7)
             else:
                 dxx, dyy = coord(W), coord(H)
-            words.extend([_hdr(C_BLIT, rng.randrange(2)), sx & 0xFFFF, sy & 0xFFFF, w & 0xFFFF, h & 0xFFFF, dxx & 0xFFFF, dyy & 0xFFFF])
+            words.extend([_hdr(C_BLIT, rng.randrange(4 if transp else 2)), sx & 0xFFFF, sy & 0xFFFF, w & 0xFFFF, h & 0xFFFF, dxx & 0xFFFF, dyy & 0xFFFF])
         elif r < 0.80:
             words.extend([_hdr(0x06), couleur()])
         elif r < 0.83:
@@ -1351,7 +1422,7 @@ def liste_aleatoire(rng, n, surfaces, avec_swap=True, avec_vbl=True, avec_3d=Tru
             if avec_vbl:
                 words.append(_hdr(C_WAIT_VBL))
         elif r < 0.88:
-            words.extend([_hdr(C_SET_STATE), rng.randrange(32 if avec_tex else 16)])
+            words.extend([_hdr(C_SET_STATE), rng.randrange(64 if transp else 32 if avec_tex else 16)])
         elif r < 0.91:
             words.append(_hdr(C_NOP, rng.randrange(256)))
         elif r < 0.95:
@@ -1506,19 +1577,23 @@ def liste_triangles(rng, n, w, h, base=0, zbase=0x080200, z_init=0, **kw):
             + [_hdr(C_CLEAR, 3), 0, z_init & 0xFFFF] + triangles_aleatoires(rng, n, w, h, **kw))
 
 
-def triangles_tex_aleatoires(rng, n, w, h, tw=32, th=32, avec_tramage=True, **kw):
+def triangles_tex_aleatoires(rng, n, w, h, tw=32, th=32, avec_tramage=True, avec_transp=False, **kw):
     """Liste aléatoire de TRI_TEX (et de SET_STATE à 5 bits) pour comparer le RTL au modèle (étape 9b) : les MÊMES triangles que
     triangles_aleatoires (normal, minuscule, allongé, hors écran, voisins, extrême, rejets, dos : mêmes réglages **kw), chaque sommet
     recevant en plus (u, v) : 40 % du temps une texture « dans la texture » (u, v dans [0, tw·256) × [0, th·256), pentes douces),
     30 % du temps des valeurs au hasard sur 16 bits, 30 % aux extrêmes (0, 65 535, quelques unités des bornes). Les SET_STATE
-    gagnent un bit 4 au hasard (si avec_tramage). tw, th : taille de la texture chargée par le programme (ne sert qu'aux u, v tirés)."""
+    gagnent un bit 4 au hasard (si avec_tramage) et, si avec_transp (étape 9e), un bit 5 au hasard (tirage fait APRÈS celui du bit 4 : la suite
+    reste celle de 9b quand avec_transp = False). tw, th : taille de la texture chargée par le programme (ne sert qu'aux u, v tirés)."""
     mots = triangles_aleatoires(rng, n, w, h, **kw)
     out, i = [], 0
     while i < len(mots):
         code = mots[i] >> 8
         if code == C_SET_STATE:
             e = mots[i + 1]
-            out += [mots[i], (e | 16) if avec_tramage and rng.random() < 0.5 else (e & 15)]
+            e = (e | 16) if avec_tramage and rng.random() < 0.5 else (e & 15)
+            if avec_transp and rng.random() < 0.5:
+                e |= 32
+            out += [mots[i], e]
             i += 2
         else:                                                   # TRI_2D : 13 mots
             assert code == C_TRI_2D

@@ -950,7 +950,7 @@ module im1gfx_core #(
     im1gfx_tri #(.BURST_MAX(MOT_BURST)) u_tri (
         .clk(clk_core), .rst_n(rst_c_n),
         .tw_we(tw_we), .tw_i(tw_i), .tw_d(tw_d), .tx(tri_tx), .go(tri_go), .busy(tri_busy),
-        .st(mot_state[4:0]), .tb(o_tb), .zb(o_zb), .tW(o_tw), .tH(o_th),
+        .st(mot_state[5:0]), .tb(o_tb), .zb(o_zb), .tW(o_tw), .tH(o_th),
         .tx_wl(tx_wl), .tx_hl(tx_hl), .lt_start(lt_start), .lt_pd(lt_pd), .lt_v(lt_v),
         .rej(tri_rej), .pix_add(tri_pix),
         .req(tri_req), .we(tri_we), .addr(tri_addr), .len(tri_len), .ack(sd_ack[2]), .wreq_in(sd_wreq[2]),

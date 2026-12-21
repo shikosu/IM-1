@@ -852,6 +852,67 @@ moy(a, b) = ((a & 0xF7DE) >> 1) + ((b & 0xF7DE) >> 1)        (moyenne de chaque 
   toute écriture.
 - Bit 5 et p[1] à 0 : rien ne change.
 
+### 15.5 Résultats de 9e (21 décembre 2026)
+
+**Gardé** (triangles **et** `BLIT` p[1]). Fichiers : `gfx/tri_gfx.v` (mot d'état sur 6 bits, registre `tr` pris au
+départ du triangle, phase 3 « lecture de la couleur de la cible » entre la lecture du Z et l'écriture de la couleur,
+tampon `COLD` 128 × 32 = 1 BSRAM, écriture = moy des deux mots ; les sélecteurs de l'écriture sont décodés un cycle
+plus tôt dans des registres), `gfx/moteur_gfx.v` (état `S_BS7` : le segment de destination d'un `BLIT` p[1] est lu
+dans `dmem` 512 × 32 = 1 BSRAM avant d'être écrit), `gfx/gfx_ref.v` (`.st(mot_state[5:0])`). Modèle
+`Moteur(..., transp=True)` (règles R43-R46 de sa docstring), `GfxCard(etape=9)`, test `test_gfx_transp_emu.py`
+(26 mutants du modèle, tous vus), démo `gfx_tex.asm` (un carré jaune 64 × 64 à 50 % par-dessus le cube à chaque image ;
+5 des 96 points de contrôle tombent dedans).
+
+Règles fixées là où ce paragraphe était muet (les mêmes dans le RTL, le modèle et le calcul du vérificateur) : le tramage
+est fait **avant** la moyenne ; un triangle plat non texturé est transparent lui aussi ; la cible est lue avec sa valeur
+d'avant l'écriture du pixel ; dans un `BLIT` p = 3 la `KEY` est comparée à la **source** (un pixel clé n'est ni écrit ni
+compté) ; la lecture de la cible ne compte pas dans `GFX_PIX` ; CLEAR, FILL_RECT et LINE ne sont jamais transparents ;
+plan Z et plan couleur qui se recouvrent, ou deux surfaces de bases différentes qui se recouvrent : non défini (comme R17).
+
+| Carte graphique | Logique | BSRAM | DSP | Fmax `clk_core` | Marge setup / hold |
+|---|---|---|---|---|---|
+| 9a + 9b, 720p (rappel §15.3) | 12 994 (63 %) | 20 | 15 | 80,24 MHz | +1,006 / +0,211 ns |
+| + 9e seule (arbre de 9e), 720p | 12 991 (63 %) | 22 | 15 | 78,6 MHz | +0,745 / +0,313 ns |
+| + 9e seule, 480p | 13 227 (64 %) | 22 | 15 | 78,6 MHz | +0,747 / +0,313 ns |
+| 9e + étape 11 (lecture des attributs), 720p, routage par défaut | 13 145 (63 %) | 22 | 15 | 74,66 MHz | **+0,073** / — ns |
+| idem + `pxover` en registre, routage par défaut | 13 118 (63 %) | 22 | 15 | 75,44 MHz | **+0,213** / +0,208 ns |
+| **idem + `route_option 1` (retenu), 720p** | **13 118 (63,3 %)** | **22** | 15 | **79,17 MHz** | **+0,837 / +0,208 ns** |
+| **idem, 480p** | **13 110 (63,2 %)** | **22** | 15 | 85,61 MHz | **+1,787 / +0,208 ns** |
+
+Les deux versions retenues tiennent les plafonds : logique ≤ 13 478 (65 %), BSRAM ≤ 36, marge ≥ +0,5 ns. En réunissant 9e
+et l'étape 11, la marge est tombée à +0,073 ns : le pire chemin allait de `px` au comparateur `pxover` puis à l'additionneur
+de `ucur0` (6 ns de fil). `pxover` est donc devenu un registre `pxo`, calculé un cycle plus tôt (`gfx/tri_gfx.v` : à M_R0
+`pxo <= pxmin > pxmax`, à chaque pas `pxo <= px >= pxmax`). Ensuite le pire chemin est celui des opérandes du setup
+(`sp` → `cu0` → `na`, routage surtout). L'option `route_option 1` de gw_sh (routage orienté timing) le règle sans
+changer le RTL ; `place_option` 0 ou 2 au lieu de 1 donne +0,173 / +0,213 ns. Elle est maintenant dans
+`gfx/build_gfx.tcl` et `gfx/build_gfx480.tcl`. [À VÉRIFIER : nom de cette option dans l'IDE Gowin ; ± 0,5 ns selon le
+placement.]
+
+Le premier essai donnait +0,130 ns (720p) et +0,075 ns (480p), sous le seuil de +0,5 ns, sur des chemins du contrôleur
+SDRAM sans lien direct avec 9e (effet du placement) ; mettre les sélecteurs d'écriture dans des registres l'a fait
+remonter. **Le rapport prévoyait 200-400 LUT et 0 BSRAM : mesuré ≈ 0 à +240 cases et +2 BSRAM** (`COLD` et `dmem`).
+
+Débits mesurés (`gfx/verif/transp_misepoint/tb_perf.v`, `clk_core`, image 720p affichée pendant le dessin), triangle
+rectangle de 4 859 pixels (86 travées), cycles opaque → transparent : plat sans Z 11 026 → 15 562 ; plat avec Z
+20 141 → 25 572 ; Gouraud avec Z 19 184 → 26 349 ; `TRI_TEX` Gouraud + Z + tramage 20 399 → 26 340, soit **+27 à
++41 %** ; `BLIT` 99 × 60 : p = 0 ou 1 en 11 190 à 12 600 cycles, p = 2 ou 3 en 17 536 à 18 515 (**≈ +50 %**). Constantes
+de `gfx_card.py` recalées : `COST_TRANSP_TRAV` = 7 par travée, `COST_TRANSP_BOX` = 0,6 par pixel de la boîte,
+`COST_BLIT_TRANSP_BURST` = 25 par rafale de destination ; écart restant −3 à −6 % sur les triangles avec Z, +59 % sur le
+plat sans Z (le modèle opaque est déjà prudent), −21 % sur le `BLIT` p[1]. [À VÉRIFIER, écart ancien hors 9e : le modèle
+compte 7 630 cycles pour un `BLIT` opaque 99 × 60 contre 11 757 mesurés (−35 %) ; le RTL perd ≈ 40 cycles par rafale.]
+
+Vérificateur indépendant : `gfx/verif/gen_transp.py` (calcul « MiniT » indépendant, d'accord avec le modèle), bancs
+`tb_gtransp.v` : `tb_gtransp_tri` (57 cas, 174 s), `tb_gtransp_blit` (55 cas dont les 12 sens de recouvrement et des
+`BLIT` de 1 019 à 2 100 pixels, 64 s), `tb_gtransp_ale` (20 listes, 70 s), `tb_gtransp720` (1280 × 720, 309 s) ; relecture du
+RTL sans écart ; moyennes calculées à la main (moy(F800, 07E0) = 7BE0, moy(0821, 0821) = 0…) et 200 000 paires
+aléatoires : modèle = RTL. **Mutants Y01-Y33 : tous détectés, aucun équivalent, chaque banc en détecte au moins un**
+(tri 13, blit 14, ale 4, 720p 2). `run_gfx_tests.sh` complet dans l'arbre de 9e : 0 échec (8 507 s).
+En intégrant, trois motifs de mutants anciens ne se trouvaient plus : S10 depuis l'étape 8 (adresse de la fenêtre
+réécrite pour les banques hérités), T13 et X11 depuis 9e (phase 3, mot d'état sur 6 bits) ; corrigés, ils seront relancés
+avec la série complète de l'étape 10.
+
+Suite complète après intégration (étapes 9 + 9e + 11, avec `pxo`) : `python3 outils/run_tests_par.py -j 8`, **161 tests, tous passent, 2 313 s** (tb_gtransp_tri 240 s, tb_gtransp_blit 108 s, tb_gtransp_ale 118 s, tb_gtransp720 405 s, sous la charge de 8 simulations). Pas de nouveau contrôle croisé : 9e ne touche ni `im1_ref.v` ni les fichiers de l'étape 8 de la carte E/S (le contrôle de l'étape 11, §16.1, reste valable ; le contrôle final est fait à l'étape 10).
+
 ---
 
 ## 16. Étape 11 : alléger la carte CPU (`CPU_VIDEO = 0`)

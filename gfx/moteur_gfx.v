@@ -23,6 +23,11 @@
 //     rafales (comme la lecture d'un segment de BLIT, mais sans le tampon de BLIT) ; chaque mot lu est rangé par la mémoire de texture
 //     (im1gfx_texmem, tri_gfx.v : lt_start, lt_pd, lt_v). TRI_TEX (0x16, 18 mots, x y z c u v par sommet) : les mots vont à tri_gfx
 //     avec tri_tx = 1 (txmap : indice 0-11 = x y z c, 12-17 = u0 v0 u1 v1 u2 v2). tx_wl / tx_hl : taille de la texture (W = H = 8 au reset).
+//     Étape 9e (rapport 16 §15.3) : BLIT p[1] = transparence 50 % : chaque segment de destination est lu aussi (état S_BS7, exécuteur de rafales
+//     avec bx_dst = 1 : les mots lus vont dans dmem, 2e tampon de 512 mots = 1 BSRAM) AVANT l'écriture du segment, puis le mot écrit est
+//     moy(source alignée, destination) = ((a & 0xF7DE) >> 1) + ((b & 0xF7DE) >> 1) pour chaque moitié (bx_tr), le test de KEY étant fait sur la
+//     SOURCE ; ordre des lignes et des segments inchangé (R7) : un pixel de destination n'est écrit que par son propre pixel, donc il est lu
+//     avec sa valeur d'avant le BLIT. Le mot de destination j du tampon est lu en même temps que le mot j écrit (compteur dp). p[1] = 0 : inchangé.
 //     Tout autre code : en-tête seul sauté, cmd_unknown (GFX_CERR + 1).
 //
 //  3. RÈGLES CHOISIES (le rapport ne les écrit pas) :
@@ -164,8 +169,9 @@ module im1gfx_moteur #(
         S_BS0  = 42, S_BS1  = 43, S_BS2 = 44, S_BS3 = 45, S_BS4 = 46, S_BS5 = 47, S_BS6 = 48,
         S_T0   = 49, S_T1   = 50, S_T2  = 51,       // TRI_2D : départ, attente de busy, attente de la fin
         S_G1   = 52, S_G2   = 53,                   // 3D (étape 7) : envoi d'un mot à la géométrie, attente de la fin de la commande
-        S_LT0  = 54, S_LT1  = 55;                   // LOAD_TEX (étape 9b) : départ de la lecture, attente de la fin
-    localparam NS = 56;
+        S_LT0  = 54, S_LT1  = 55,                   // LOAD_TEX (étape 9b) : départ de la lecture, attente de la fin
+        S_BS7  = 56;                                // BLIT transparent (étape 9e) : lecture du segment de destination
+    localparam NS = 57;
 
 
     reg  [NS-1:0] sh;                             // état : un bit par état (one-hot : décodage nul, timing)
@@ -261,7 +267,7 @@ module im1gfx_moteur #(
 
     // ---- exécuteur de rafales (section 3) : configuration et départ ----
     reg         bx_go;                            // impulsion : lancer un transfert
-    reg         bx_we, bx_cm, bx_key, bx_sh, bx_pr, bx_pd, bx_eo;
+    reg         bx_we, bx_cm, bx_key, bx_sh, bx_pr, bx_pd, bx_eo, bx_tr, bx_dst;
     reg  [20:0] bx_wa;
     reg  [21:0] bx_nw;
     reg  [15:0] bx_c;
@@ -292,14 +298,14 @@ module im1gfx_moteur #(
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            sh <= (56'd1 << S_IDLE); gd <= 16'd0; oc <= 4'd0; g_tri <= 1'b0; mw_ret <= S_IDLE; ishdr <= 1'b1; hdr <= 16'd0; fidx <= 4'd0; fnum <= 4'd0;
+            sh <= (57'd1 << S_IDLE); gd <= 16'd0; oc <= 4'd0; g_tri <= 1'b0; mw_ret <= S_IDLE; ishdr <= 1'b1; hdr <= 16'd0; fidx <= 4'd0; fnum <= 4'd0;
             pr0 <= 16'd0; pr1 <= 16'd0; pr2 <= 16'd0; pr3 <= 16'd0; pr4 <= 16'd0; pr5 <= 16'd0; unk_r <= 1'b0;
             tb <= 22'd0; zb <= 22'd0; sb <= 22'd0; tW <= 16'd0; tH <= 16'd0; sW <= 16'd0; sH <= 16'd0;
             st_state <= 16'h0003; st_key <= 16'd0;
             swap_wr <= 1'b0; swap_h <= 6'd0; swap_l <= 16'd0; tw_we <= 1'b0; tw_i <= 5'd0; tw_d <= 16'd0; tri_tx <= 1'b0; tri_go <= 1'b0;
             tx_wl <= 2'd0; tx_hl <= 2'd0; lt_start <= 1'b0; lt_pd <= 1'b0; ldact <= 1'b0;
             mu_go <= 1'b0; mu_ai <= 32'd0; mu_bi <= 16'd0;
-            bx_go <= 1'b0; bx_we <= 1'b0; bx_cm <= 1'b0; bx_key <= 1'b0; bx_sh <= 1'b0; bx_pr <= 1'b0; bx_pd <= 1'b0; bx_eo <= 1'b0;
+            bx_go <= 1'b0; bx_we <= 1'b0; bx_cm <= 1'b0; bx_key <= 1'b0; bx_sh <= 1'b0; bx_pr <= 1'b0; bx_pd <= 1'b0; bx_eo <= 1'b0; bx_tr <= 1'b0; bx_dst <= 1'b0;
             bx_wa <= 21'd0; bx_nw <= 22'd1; bx_c <= 16'd0;
             cl_z <= 1'b0; cl_n <= 23'd0;
             xs <= 18'sd0; ys <= 18'sd0; fx0 <= 18'sd0; fx1 <= 18'sd0; fy0 <= 18'sd0; fy1 <= 18'sd0; fn <= 18'sd0; frows <= 18'sd0; rl <= 18'sd0;
@@ -528,11 +534,16 @@ module im1gfx_moteur #(
                 if (sh[S_BS2]) begin sa <= srow + {4'd0, sxs}; da <= drow + {4'd0, dxs}; `GO(S_BS2, S_BS3) end
                 if (sh[S_BS3]) begin sa <= sa + {4'd0, off}; da <= da + {4'd0, off}; `GO(S_BS3, S_BS4) end
                 if (sh[S_BS4]) if (bx_idle) begin
-                    bx_we <= 1'b0; bx_wa <= sa[21:1]; bx_nw <= {4'd0, bl_sum_r[17:1]};
-                    bx_go <= 1'b1; `GO(S_BS4, S_BS5)
+                    bx_we <= 1'b0; bx_dst <= 1'b0; bx_wa <= sa[21:1]; bx_nw <= {4'd0, bl_sum_r[17:1]};
+                    bx_go <= 1'b1; `GO(S_BS4, hdr[1] ? S_BS7 : S_BS5)
+                end
+                // BLIT transparent (p[1], rapport 16 §15.3) : le segment de DESTINATION est lu à son tour (tampon dmem), avant toute écriture du segment
+                if (sh[S_BS7]) if (bx_idle) begin
+                    bx_we <= 1'b0; bx_dst <= 1'b1; bx_wa <= da[21:1]; bx_nw <= {4'd0, bl_sum_w[17:1]};
+                    bx_go <= 1'b1; `GO(S_BS7, S_BS5)
                 end
                 if (sh[S_BS5]) if (bx_idle) begin
-                    bx_we <= 1'b1; bx_cm <= 1'b0; bx_key <= hdr[0];
+                    bx_we <= 1'b1; bx_cm <= 1'b0; bx_key <= hdr[0]; bx_tr <= hdr[1];
                     bx_sh <= sa[0] ^ da[0]; bx_pr <= sa[0] & ~da[0];
                     bx_pd <= da[0]; bx_eo <= da[0] ^ seglen[0];
                     bx_wa <= da[21:1]; bx_nw <= {4'd0, bl_sum_w[17:1]};
@@ -580,9 +591,20 @@ module im1gfx_moteur #(
     wire        adv_i = (pw == 2'd1) & bx_pr;      // avance interne de l'amorçage (lecture du 1er mot du tampon)
     wire        adv   = wreq | adv_i;
     wire [8:0]  bra   = adv ? bp + 9'd1 : bp;      // adresse de lecture du tampon : la tête avance quand un mot part
+    // tampon de la destination d'un BLIT transparent (p[1]) : 512 × 32 (1 BSRAM), lu dans l'ordre des mots écrits (dp = mots déjà écrits)
+    reg  [31:0] dmem [0:511];
+`ifdef IM1_SIM
+    integer kk;
+    initial for (kk = 0; kk < 512; kk = kk + 1) dmem[kk] = 32'd0;
+`endif
+    reg  [8:0]  dp;
+    reg  [31:0] qd;
+    wire [8:0]  dra = wreq ? dp + 9'd1 : dp;
     always @(posedge clk) begin
-        if (rvalid) bmem[bwp] <= rdata;
+        if (rvalid & ~bx_dst) bmem[bwp] <= rdata;
+        if (rvalid &  bx_dst) dmem[bwp] <= rdata;
         qb <= bmem[bra];
+        qd <= dmem[dra];
     end
 
     wire [8:0]  room = 9'd256 - {1'b0, bwa[7:0]};
@@ -590,7 +612,10 @@ module im1gfx_moteur #(
     wire [8:0]  lnew = (bwl < {13'd0, lcap}) ? bwl[8:0] : lcap;
 
     wire [31:0] o32   = bx_sh ? {qb[15:0], prv[31:16]} : qb;
-    wire [31:0] d32   = bx_cm ? {bx_c, bx_c} : o32;
+    // transparence 50 % : moy(a, b) = ((a & 0xF7DE) >> 1) + ((b & 0xF7DE) >> 1) (chaque composante RGB565 sans retenue vers sa voisine) ;
+    // la source o32 (alignée sur les mots de destination, KEY testée sur elle) est moyennée avec le mot de destination déjà lu (qd)
+    wire [31:0] t32   = {{1'b0, o32[31:17] & 15'h7BEF} + {1'b0, qd[31:17] & 15'h7BEF}, {1'b0, o32[15:1] & 15'h7BEF} + {1'b0, qd[15:1] & 15'h7BEF}};
+    wire [31:0] d32   = bx_cm ? {bx_c, bx_c} : bx_tr ? t32 : o32;
     wire        km0   = bx_key & ~bx_cm & (o32[15:0]  == st_key);
     wire        km1   = bx_key & ~bx_cm & (o32[31:16] == st_key);
     wire        lastw = (bdl == 22'd1);
@@ -603,7 +628,7 @@ module im1gfx_moteur #(
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             b_busy <= 1'b0; b_run <= 1'b0; b_we <= 1'b0; req <= 1'b0; we <= 1'b0; addr <= 21'd0; len <= 9'd1;
-            bwa <= 21'd0; bwl <= 22'd0; bdl <= 22'd0; bfirst <= 1'b0; bp <= 9'd0; bwp <= 9'd0; pw <= 2'd0;
+            bwa <= 21'd0; bwl <= 22'd0; bdl <= 22'd0; bfirst <= 1'b0; bp <= 9'd0; bwp <= 9'd0; dp <= 9'd0; pw <= 2'd0;
             prv <= 32'd0; wdata <= 32'd0; wmask <= 2'b11; wreq_d <= 1'b0; pix_lo <= 8'd0; pix_hi <= 16'd0;
         end else begin
             // ---- GFX_PIX ----
@@ -615,7 +640,7 @@ module im1gfx_moteur #(
             if (ack) req <= 1'b0;
             if (bx_go) begin
                 b_busy <= 1'b1; b_we <= bx_we; bwa <= bx_wa; bwl <= bx_nw; bdl <= bx_nw; bfirst <= 1'b1;
-                bp <= 9'd0; bwp <= 9'd0;
+                bp <= 9'd0; bwp <= 9'd0; dp <= 9'd0;
                 if (bx_we && !bx_cm) begin b_run <= 1'b0; pw <= 2'd2; end      // amorçage du tampon
                 else b_run <= 1'b1;
             end else begin
@@ -636,6 +661,7 @@ module im1gfx_moteur #(
             if (rvalid) begin bwp <= bwp + 9'd1; bdl <= bdl - 22'd1; end
             // ---- mot d'écriture demandé par le contrôleur : présenté au cycle suivant (rapport : en-tête de sdram_gfx.v) ----
             if (wreq) begin
+                dp <= dp + 9'd1;
                 wdata <= d32; wmask <= {mk1, mk0};
                 bfirst <= 1'b0; bdl <= bdl - 22'd1;
             end

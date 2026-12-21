@@ -27,7 +27,7 @@
 //     additions (16·A_i par pixel, 16·B_i par ligne, gx_u, gy_u) ; l'intérieur d'une ligne est un seul segment (triangle convexe) :
 //     le parcours s'arrête au premier pixel dehors qui suit. Les pixels du segment (couleur et Z) sont mis dans 2 tampons
 //     (« pairs » et « impairs » : parité de l'adresse A16 du pixel), par travées de 254 pixels au plus.
-//     Une travée est ensuite : lue en Z (si test Z), écrite en couleur, écrite en Z (si écriture Z), en rafales de ≤ BURST_MAX
+//     Une travée est ensuite : lue en Z (si test Z), lue en couleur (si transparence, 9e), écrite en couleur, écrite en Z (si écriture Z), en rafales de ≤ BURST_MAX
 //     mots de 32 bits dans une page. Le test z_pixel > Z_tampon (strict) est fait pendant l'écriture : un pixel qui ne passe pas
 //     est masqué (DQM), donc ni écrit ni compté dans GFX_PIX.
 //
@@ -36,8 +36,8 @@
 //     pour z (17 bits × 17 bits × 2), < 2^25 pour une couleur ; × 2^20 : 53 et 45 bits ; reste du diviseur < D : 33 bits ;
 //     gradients 48 bits ; attributs 48 bits (wrap48 naturel de l'addition) ; valeur du pixel = u >> 16 saturée à [0, 65 535] ou [0, 255].
 //
-//  3. MÉMOIRES : tampons ME, MO (128 mots × 32 : {Z du pixel, couleur}, pixels d'adresse paire / impaire) et ZOLD (128 × 32 :
-//     le mot de SDRAM lu), 3 blocs BSRAM. Travée : pixel k → case p + k (p = parité de l'adresse du 1er pixel) ; mot m = cases 2m, 2m+1,
+//  3. MÉMOIRES : tampons ME, MO (128 mots × 32 : {Z du pixel, couleur}, pixels d'adresse paire / impaire), ZOLD (128 × 32 :
+//     le mot de SDRAM lu au plan Z) et COLD (idem pour la couleur de la cible, transparence 9e), 4 blocs BSRAM. Travée : pixel k → case p + k (p = parité de l'adresse du 1er pixel) ; mot m = cases 2m, 2m+1,
 //     comme les mots de 32 bits de la SDRAM (bits 15-0 = adresse A16 paire).
 //
 //  4. COÛT (mesuré au banc, cycles de clk_core, triangle rectangle de jambe L pixels ; boîte ≈ 2 × pixels) :
@@ -62,6 +62,13 @@
 //        range les mots lus dans la mémoire de texture (lt_start / lt_pd / lt_v) ; W = 8 << tx_wl, H = 8 << tx_hl.
 //        Le setup coûte 92 cycles (plat) ou 96 (Gouraud) au lieu de 81 / 90 : 4 numérateurs et 4 origines de plus, 4 diviseurs de plus
 //        qui tournent en parallèle ; le parcours coûte le même nombre de cycles par pixel qu'un TRI_2D.
+//
+//     9e TRANSPARENCE 50 % (SET_STATE[5], latché au départ dans tr ; rapport 16 §15.3) : moy(a, b) = ((a & 0xF7DE) >> 1) + ((b & 0xF7DE) >> 1).
+//        Pour chaque pixel qui passe le test Z, la couleur écrite est moy(couleur calculée, couleur présente dans la cible). Le matériel lit donc
+//        toute la travée de la cible (phase fph = 3, une rafale de plus par travée, dans COLD) avant l'écriture de la couleur ; la moyenne est faite
+//        au moment de la sortie du mot (wdata, phase 1) : {moy(qO, qC haut), moy(qE, qC bas)} ; le masque (test Z, bords de la travée) ne change pas : un
+//        pixel qui échoue au test Z n'est pas écrit (la lecture, elle, porte sur toute la travée : un mot de SDRAM = 2 pixels). Ordre des phases : 0 lecture Z, 3 lecture couleur,
+//        1 écriture couleur, 2 écriture Z. Bit 5 à 0 : tr = 0, les phases et les mots sont ceux de 9b. Coût : une rafale de plus par travée (voir §15.3 du rapport).
 // =============================================================================
 `timescale 1ns/1ps
 
@@ -129,7 +136,7 @@ module im1gfx_tri #(
     input  wire         go,                  // impulsion : dessiner
     output wire         busy,                // 1 de go + 1 cycle jusqu'à la fin de toutes les rafales
     // ---- contexte du moteur ----
-    input  wire [4:0]   st,                  // SET_STATE : [0] test Z, [1] écriture Z, [2] Gouraud, [3] faces arrière, [4] tramage (§15.1)
+    input  wire [5:0]   st,                  // SET_STATE : [0] test Z, [1] écriture Z, [2] Gouraud, [3] faces arrière, [4] tramage (§15.1), [5] transparence 50 % (§15.3)
     input  wire [21:0]  tb,                  // base de la cible couleur (A16)
     input  wire [21:0]  zb,                  // base du plan Z
     input  wire [15:0]  tW,                  // largeur et hauteur de la cible couleur
@@ -248,7 +255,7 @@ module im1gfx_tri #(
         M_IDLE = 4'd0,  M_AB  = 4'd1,  M_D    = 4'd2,  M_DW  = 4'd3,  M_REJ = 4'd4,  M_BOX = 4'd5,  M_BOX2 = 4'd6,
         M_SET  = 4'd7,  M_R0  = 4'd8,  M_WALK = 4'd9,  M_FL  = 4'd10, M_RE  = 4'd11, M_FIN = 4'd12;
     reg  [3:0]  m;
-    reg         gour, cull, ztest, zwr, sw2, dith, tex, usec;      // usec : la couleur passe par R8, V8, B8 (Gouraud ou texture)
+    reg         gour, cull, ztest, zwr, sw2, dith, tex, usec, tr;      // usec : la couleur passe par R8, V8, B8 (Gouraud ou texture)
     reg  [1:0]  wc;
     reg  signed [35:0] Dreg;
     reg         dz, dn;
@@ -324,7 +331,8 @@ module im1gfx_tri #(
     wire in1 = (ec1 > 38'sd0) | ((ec1 == 38'sd0) & tl1);
     wire in2 = (ec2 > 38'sd0) | ((ec2 == 38'sd0) & tl2);
     wire inside = in0 & in1 & in2;
-    wire pxover = (px > pxmax);
+    reg  pxo;                                 // = (px > pxmax), calculé un cycle plus tôt (sort le comparateur du chemin critique px -> ucur)
+    wire pxover = pxo;
     wire        par   = crow[0] ^ px[0];
     wire [7:0]  wslot = cstart ? slot : {7'd0, par};
     // ---- couleur du pixel : pipeline de 4 étages (un pixel par cycle) ----
@@ -429,23 +437,27 @@ module im1gfx_tri #(
     // =========================================================================
     // Tampons de travée
     // =========================================================================
+    reg  [1:0]  fph;                          // 0 : lecture Z, 3 : lecture de la couleur de la cible (transparence), 1 : écriture couleur, 2 : écriture Z
     reg  [31:0] ME [0:127];
     reg  [31:0] MO [0:127];
     reg  [31:0] ZOLD [0:127];
+    reg  [31:0] COLD [0:127];               // couleurs présentes dans la cible (transparence, §15.3) : mot de SDRAM lu
 `ifdef IM1_SIM
     integer ii;
-    initial for (ii = 0; ii < 128; ii = ii + 1) begin ME[ii] = 32'd0; MO[ii] = 32'd0; ZOLD[ii] = 32'd0; end
+    initial for (ii = 0; ii < 128; ii = ii + 1) begin ME[ii] = 32'd0; MO[ii] = 32'd0; ZOLD[ii] = 32'd0; COLD[ii] = 32'd0; end
 `endif
     reg  [7:0]  ridx, wptr;
-    reg  [31:0] qE, qO, qZ;
+    reg  [31:0] qE, qO, qZ, qC;
     wire [7:0]  ra = wreq ? (wptr + 8'd1) : wptr;
     always @(posedge clk) begin
         if (p3_we & ~p3_slot[0]) ME[p3_slot[7:1]] <= {p3_z, cpix};
         if (p3_we &  p3_slot[0]) MO[p3_slot[7:1]] <= {p3_z, cpix};
-        if (rvalid) ZOLD[ridx[6:0]] <= rdata;
+        if (rvalid & ~fph[1]) ZOLD[ridx[6:0]] <= rdata;       // phase 0 (lecture Z)
+        if (rvalid &  fph[1]) COLD[ridx[6:0]] <= rdata;       // phase 3 (lecture de la couleur de la cible) : aucune lecture en phase 2
         qE <= ME[ra[6:0]];
         qO <= MO[ra[6:0]];
         qZ <= ZOLD[ra[6:0]];
+        qC <= COLD[ra[6:0]];
     end
 
     // =========================================================================
@@ -453,22 +465,29 @@ module im1gfx_tri #(
     // =========================================================================
     reg  [8:0]  nw;                           // mots de 32 bits de la travée (jusqu'à 128 : 9 bits, car pp + cn + 1 vaut 256 pour cn = 254, pp = 1)
     reg         eo;                           // la dernière case du dernier mot n'est pas un pixel
-    reg  [1:0]  fph;                          // 0 : lecture Z, 1 : écriture couleur, 2 : écriture Z
     wire        inE = ~((wptr == 8'd0) & pp);
     wire        inO = ~(({1'b0, wptr} == nw - 9'd1) & eo);
     wire        pE  = ~ztest | (qE[31:16] > qZ[15:0]);
     wire        pO  = ~ztest | (qO[31:16] > qZ[31:16]);
+    // transparence 50 % (§15.3) : moy(a, b) = ((a & 0xF7DE) >> 1) + ((b & 0xF7DE) >> 1), chaque composante RGB565 sans retenue vers sa voisine
+    function [15:0] moy;
+        input [15:0] a;
+        input [15:0] b;
+        moy = {1'b0, a[15:1] & 15'h7BEF} + {1'b0, b[15:1] & 15'h7BEF};
+    endfunction
     wire        wE  = inE & pE;
     wire        wO  = inO & pO;
 
     // ---- sorties des rafales ----
     reg  [3:0]  fs;
+    reg         wsz, wsb;                     // phase d'écriture du Z / de la couleur transparente : décodés d'avance (fph change bien avant le 1er wreq)
+    always @(posedge clk) begin wsz <= (fph == 2'd2); wsb <= (fph == 2'd1) & tr; end
     reg  [20:0] waddr;
     reg  [8:0]  rem, lreg, xc;
     wire [8:0]  room = 9'd256 - {1'b0, waddr[7:0]};
     wire [8:0]  lcap = (room < BURST_MAX) ? room : BURST_MAX;
     wire [8:0]  lenr = (rem < lcap) ? rem : lcap;
-    wire [21:0] fa   = ((fph == 2'd1) ? crow : zrow) + {10'd0, xs};            // adresse A16 du 1er pixel de la travée
+    wire [21:0] fa   = (fph[0] ? crow : zrow) + {10'd0, xs};            // adresse A16 du 1er pixel de la travée
     localparam [3:0] F_ADDR = 4'd0, F_INIT = 4'd1, F_PRE = 4'd2, F_REQ = 4'd3, F_ACK = 4'd4, F_XF = 4'd5, F_NEXT = 4'd6, F_END = 4'd7;
 
     // ---- opérandes des multiplieurs : chargés à CHAQUE cycle (aucune condition) d'après l'étape du setup ----
@@ -539,7 +558,7 @@ module im1gfx_tri #(
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            act <= 1'b0; m <= M_IDLE; gour <= 1'b0; cull <= 1'b0; dith <= 1'b0; tex <= 1'b0; usec <= 1'b0; ztest <= 1'b0; zwr <= 1'b0; sw2 <= 1'b0; wc <= 2'd0;
+            act <= 1'b0; m <= M_IDLE; gour <= 1'b0; cull <= 1'b0; dith <= 1'b0; tr <= 1'b0; tex <= 1'b0; usec <= 1'b0; ztest <= 1'b0; zwr <= 1'b0; sw2 <= 1'b0; wc <= 2'd0;
             Dreg <= 36'sd0; dz <= 1'b0; dn <= 1'b0;
             Ar0 <= 18'sd0; Br0 <= 18'sd0; Ar1 <= 18'sd0; Br1 <= 18'sd0; Ar2 <= 18'sd0; Br2 <= 18'sd0;
             bxmin <= 16'sd0; bxmax <= 16'sd0; bymin <= 16'sd0; bymax <= 16'sd0;
@@ -549,7 +568,7 @@ module im1gfx_tri #(
             urow0 <= 48'd0; urow1 <= 48'd0; urow2 <= 48'd0; urow3 <= 48'd0; urow4 <= 48'd0; urow5 <= 48'd0;
             ucur0 <= 48'd0; ucur1 <= 48'd0; ucur2 <= 48'd0; ucur3 <= 48'd0; ucur4 <= 48'd0; ucur5 <= 48'd0;
             er0 <= 38'sd0; er1 <= 38'sd0; er2 <= 38'sd0; ec0 <= 38'sd0; ec1 <= 38'sd0; ec2 <= 38'sd0;
-            crow <= 22'd0; zrow <= 22'd0; py <= 13'sd0; px <= 13'sd0; seen <= 1'b0; cstart <= 1'b0; more <= 1'b0;
+            crow <= 22'd0; zrow <= 22'd0; py <= 13'sd0; px <= 13'sd0; pxo <= 1'b0; seen <= 1'b0; cstart <= 1'b0; more <= 1'b0;
             cn <= 9'd0; slot <= 8'd0; xs <= 12'd0; pp <= 1'b0; dstart <= 12'd0; dnum <= 33'd0; dneg <= 1'b0;
             tg0 <= 8'd0; tg1 <= 8'd0; tg2 <= 8'd0; sb0 <= 1'b0; sb1 <= 1'b0; rej <= 1'b0; pix_add <= 2'd0;
             nw <= 8'd0; eo <= 1'b0; fph <= 2'd0; fs <= F_ADDR; waddr <= 21'd0; rem <= 9'd0; lreg <= 9'd0; xc <= 9'd0;
@@ -597,7 +616,7 @@ module im1gfx_tri #(
 
             // ---- sortie de rafale : une impulsion wreq = un mot présenté au cycle suivant ----
             if (wreq) begin
-                wdata <= (fph == 2'd2) ? {qO[31:16], qE[31:16]} : {qO[15:0], qE[15:0]};
+                wdata <= wsz ? {qO[31:16], qE[31:16]} : wsb ? {moy(qO[15:0], qC[31:16]), moy(qE[15:0], qC[15:0])} : {qO[15:0], qE[15:0]};
                 wmask <= {~wO, ~wE};
                 pix_add <= {wE & wO, wE ^ wO};
                 wptr <= wptr + 8'd1;
@@ -607,7 +626,7 @@ module im1gfx_tri #(
 
             case (m)
                 M_IDLE: if (go) begin
-                    gour <= st[2]; cull <= st[3]; dith <= st[4]; tex <= tx; usec <= st[2] | tx; ztest <= st[0]; zwr <= st[1]; sw2 <= 1'b0; act <= 1'b1; m <= M_AB;
+                    gour <= st[2]; cull <= st[3]; dith <= st[4]; tr <= st[5]; tex <= tx; usec <= st[2] | tx; ztest <= st[0]; zwr <= st[1]; sw2 <= 1'b0; act <= 1'b1; m <= M_AB;
                 end
                 // ---- A_i, B_i, boîte (min et max des sommets) ----
                 M_AB: begin
@@ -670,7 +689,7 @@ module im1gfx_tri #(
                 M_R0: begin
                     ec0 <= er0; ec1 <= er1; ec2 <= er2;
                     ucur0 <= urow0; ucur1 <= urow1; ucur2 <= urow2; ucur3 <= urow3; ucur4 <= urow4; ucur5 <= urow5;
-                    px <= pxmin; seen <= 1'b0; cstart <= 1'b0; cn <= 9'd0; more <= 1'b0; m <= M_WALK;
+                    px <= pxmin; pxo <= (pxmin > pxmax); seen <= 1'b0; cstart <= 1'b0; cn <= 9'd0; more <= 1'b0; m <= M_WALK;
                 end
                 // ---- une ligne : parcours de la boîte jusqu'à la fin du segment ----
                 M_WALK: begin
@@ -681,7 +700,7 @@ module im1gfx_tri #(
                         ec0 <= ec0 + sa0; ec1 <= ec1 + sa1; ec2 <= ec2 + sa2;
                         ucur0 <= ucur0 + gx0; ucur1 <= ucur1 + gx1; ucur2 <= ucur2 + gx2; ucur3 <= ucur3 + gx3;
                         ucur4 <= ucur4 + gx4; ucur5 <= ucur5 + gx5;
-                        px <= px + 13'sd1;
+                        px <= px + 13'sd1; pxo <= (px >= pxmax);
                         if (inside) begin
                             seen <= 1'b1; cn <= cn + 9'd1; slot <= wslot + 8'd1;
                             if (!cstart) begin cstart <= 1'b1; xs <= px[11:0]; pp <= par; end
@@ -697,7 +716,7 @@ module im1gfx_tri #(
                     F_ADDR: begin
                         nw <= ({8'd0, pp} + cn + 9'd1) >> 1;    // somme sur 9 bits (défaut trouvé par le vérificateur : sur 8 bits, 256 → 0, moteur bloqué)
                         eo <= pp ^ cn[0];
-                        fph <= ztest ? 2'd0 : 2'd1;
+                        fph <= ztest ? 2'd0 : tr ? 2'd3 : 2'd1;
                         fs <= F_INIT;
                     end
                     F_INIT: begin
@@ -706,7 +725,7 @@ module im1gfx_tri #(
                     end
                     F_PRE: fs <= F_REQ;
                     F_REQ: begin
-                        req <= 1'b1; we <= (fph != 2'd0); addr <= waddr; len <= lenr; lreg <= lenr; xc <= lenr; fs <= F_ACK;
+                        req <= 1'b1; we <= (fph == 2'd1) | (fph == 2'd2); addr <= waddr; len <= lenr; lreg <= lenr; xc <= lenr; fs <= F_ACK;
                     end
                     F_ACK: if (ack) begin req <= 1'b0; fs <= F_XF; end
                     F_XF: if (xc == 9'd0) fs <= F_NEXT;
@@ -715,7 +734,8 @@ module im1gfx_tri #(
                         fs <= (rem == lreg) ? F_END : F_REQ;
                     end
                     default: begin                                        // F_END : phase finie
-                        if (fph == 2'd0) begin fph <= 2'd1; fs <= F_INIT; end
+                        if (fph == 2'd0) begin fph <= tr ? 2'd3 : 2'd1; fs <= F_INIT; end
+                        else if (fph == 2'd3) begin fph <= 2'd1; fs <= F_INIT; end
                         else if (fph == 2'd1 && zwr) begin fph <= 2'd2; fs <= F_INIT; end
                         else begin
                             cn <= 9'd0; cstart <= 1'b0; fs <= F_ADDR;

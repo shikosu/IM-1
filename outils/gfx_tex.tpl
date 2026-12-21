@@ -10,9 +10,12 @@
 ;                           proche (la texture se repete), le MULTIPLIE par la couleur Gouraud du pixel, puis arrondit en RGB565
 ;                           avec le TRAMAGE de Bayer 4 x 4 (SET_STATE[4] = 1 : moins de bandes dans les degrades) ;
 ;    SET_STATE (0x17)     : test Z + ecriture Z + Gouraud + tramage.
+;    TRI_2D    (13 mots)  : (etape 9e, §15.3) un petit carre jaune TRANSPARENT a 50 % pose par-dessus le cube a chaque image : SET_STATE 0x21
+;                           (test Z + SET_STATE[5] = transparence), 2 TRI_2D plats (z = 65 535), puis SET_STATE 0x17. Chaque pixel du carre
+;                           vaut la moyenne par composantes de sa couleur et de ce qu'il y avait dans l'image : ((a & 0xF7DE) >> 1) + ((b & 0xF7DE) >> 1).
 ;  La geometrie (VERTEX, TRI) ne sait pas texturer (§15.2) : les sommets des 48 images du cycle (7,5 degres de rotation de base par
 ;  image) sont PROJETES HORS LIGNE par outils/mk_gfx_tex.py avec le modele gfx_model.py ; on n'envoie que les faces tournees vers la
-;  camera (de 2 a 6 triangles par image), le CPU recopie une ligne de la table T_FRM par image.
+;  camera (de 2 a 6 triangles par image, plus le carre transparent), le CPU recopie une ligne de la table T_FRM par image.
 ;  Surfaces (A16 = adresse de mot de 16 bits ; DISP_BASE_H = A16 >> 16) :
 ;    tampon 0 : A16 0x000000 (DISP_BASE_H 0) ; tampon 1 : 0x040000 (4) : 640 x 360 pixels RGB565, montres en x2 (1280 x 720) ;
 ;    plan Z : 0x080200 ; texture : 0x0C0000 (32 x 32 mots, 32 par ligne).
@@ -31,8 +34,10 @@
 ;       (la carte redevient un ecran de texte), ecran efface, retour au moniteur.
 ;
 ;  Ce que Teo voit sur l'ecran de la carte graphique (720p) : un message par phase (ligne 28), la scene de test (un cube vu avec
-;  2 ou 3 faces texturees en damier, colorees et sombres vers un coin) pendant 2 s, puis 5 s de demo : fond bleu sombre, un cube
-;  qui tourne sur ses trois axes. Les cases de la texture sont deformees par l'AFFINITE (pas de correction de perspective : etape 9c).
+;  2 ou 3 faces texturees en damier, colorees et sombres vers un coin, et un petit carre jaune transparent par-dessus) pendant 2 s, puis 5 s
+;  de demo : fond bleu sombre, un cube qui tourne sur ses trois axes avec le carre transparent fixe devant (a travers lui, le fond devient
+;  gris-vert sombre et le cube se voit a moitie jaune). Les cases de la texture sont deformees par l'AFFINITE (pas de correction de perspective : etape 9c).
+;  Sur une carte SANS la transparence (RTL de 9a et 9b seulement) le carre serait opaque et les points de controle du carre (ligne 3) echoueraient.
 ;
 ;  Carte graphique absente (LINK_STAT[2] = 0) : message, fin (rien ne se bloque). Carte de l'etape 8 (sans textures) : GFX_CERR != 0, ECHEC.
 ;  Lancer : python3 outils/im1send.py exemples/gfx_tex.asm --follow     (ou « run gfx_tex.imx »)

@@ -150,6 +150,18 @@ grun tb_cpuvid0_prog "" tb_cpuvid0.v sdram/sdram_model.v im1_ref.v
 grun tb_cpuvid0_mon "" tb_cpuvid0.v sdram/sdram_model.v im1_ref.v
 grun tb_cpuvid0_card "" tb_cpuvid0.v sdram/sdram_model.v gfx/verif/sdram_rafale_model.v im1_ref.v $GFX
 
+# --- Étape 9e : transparence 50 % (SET_STATE[5] des triangles, BLIT p[1]) (rapport 16 §15.4) ---
+# gen_transp.py : listes, mémoire initiale et mémoire attendue (calcul indépendant « MiniT », comparé au modèle Moteur(transp=True)) dans build/verif/gtr_* ; numpy requis
+# tb_gtransp_ale (listes aléatoires) / tb_gtransp_blit (BLIT p[1]) / tb_gtransp_tri (triangles) ≈ 1 à 3 min chacun ; tb_gtransp720 (720p réel, CPU qui martèle la fenêtre) ≈ 5 min
+python3 gfx/verif/gen_transp.py > build/gen_transp.log 2>&1 || { echo "gen_transp ECHEC (voir build/gen_transp.log)"; status=1; }
+for tb in tb_gtransp_ale tb_gtransp_blit tb_gtransp_tri tb_gtransp720; do
+    grun $tb "" tb_gtransp.v tb_gvid.v gfx/verif/sdram_rafale_model.v im1_ref.v $GFX
+done
+# émulateur : transparence (modèle, carte émulée, coûts mesurés sur le RTL, 26 défauts injectés)
+printf '%-21s ' test_gfx_transp_emu
+out=$(python3 outils/test_gfx_transp_emu.py 2>&1 | tail -1); echo "$out"
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+
 # émulateur : gfx_link_test.asm (carte présente, absente, muette, fils collés, paquets mal formés)
 printf '%-21s ' test_gfx_link_emu
 out=$(python3 outils/test_gfx_link_emu.py 2>&1 | tail -1); echo "$out"

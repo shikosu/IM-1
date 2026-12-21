@@ -21,5 +21,8 @@ set_option -output_base_name gfx_480
 # Étape 6 : placement piloté par le temps (le moteur de triangles a rempli 51 % de la puce : sans cette option le placement par défaut
 # donne +0,3 à +1,0 ns de marge selon les essais, avec elle +2 ns). Option du placeur de gw_sh (-place_option) ; [À VÉRIFIER] son nom dans l'IDE.
 set_option -place_option 1
+# route_option 1 (routage orienté timing) : à l'étape 10, avec 9e + étape 11, la marge de clk_core en 720p passe de +0,213 ns
+# (route_option 0) à +0,837 ns ; place_option 0 / 2 ne changent rien d'utile (rapport 16 §28)
+set_option -route_option 1
 set_option -gen_text_timing_rpt 1
 run all
