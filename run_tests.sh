@@ -26,6 +26,34 @@ printf '%-21s ' test_sdram_prog_emu
 out=$(python3 outils/test_sdram_prog_emu.py 2>&1 | tail -1); echo "$out"   # sdram_test.asm : OK sur SDRAM juste, ECHEC sur 4 pannes (bit colle, banque repliee, mot 0x1FFF, registres 10 bits)
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 run tb_cpu_ref    tb_cpu_ref.v
+# Nouveau cœur (Irchystem, rapport 03) : tb_cpu_rapide.v + tb_cpu_rapide_gen.vh. Cœur seul, ISA v1.2 comprise :
+for tbm in dir alea attente iready mixte isa12 alea12 attente12 mixte12; do
+    printf '%-21s ' "tb_cpu_rapide_$tbm"
+    if ! iverilog -g2005 -DIM1_SIM -s "tb_cpu_rapide_$tbm" -o "build/tb_cpu_rapide_$tbm" tb_cpu_rapide.v im1_ref.v 2> "build/tb_cpu_rapide_$tbm.log"; then
+        echo "ECHEC de compilation (voir build/tb_cpu_rapide_$tbm.log)"; status=1; continue
+    fi
+    out=$(vvp -n "build/tb_cpu_rapide_$tbm" | tee -a "build/tb_cpu_rapide_$tbm.log" | grep -E '^(OK|ECHEC)' | tail -1); echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+done
+# Nouveau cœur dans im1r_core avec la puce SDRAM : deux écritures de suite, code et données en SDRAM, cache de données
+for tbm in sw2 sw2_es sdram_hit sdram_conf sdram_noconf sdram_bank sdram_ecr sdram_refresh sdram_alea1 sdram_alea2 sdram_alea3 dcache_hit dcache_hit_x dcache_coh dcache_coh_x dcache_bank dcache_code dcache_code_x dcache_alea1 dcache_alea2 dcache_alea_x; do
+    printf '%-21s ' "tb_cpu_rapide_$tbm"
+    if ! iverilog -g2005 -DIM1_SIM -s "tb_cpu_rapide_$tbm" -o "build/tb_cpu_rapide_$tbm" tb_cpu_rapide.v im1_ref.v sdram/sdram_model.v es/es_ref.v es/usb_host_es.v es/audio_es.v 2> "build/tb_cpu_rapide_$tbm.log"; then
+        echo "ECHEC de compilation (voir build/tb_cpu_rapide_$tbm.log)"; status=1; continue
+    fi
+    out=$(vvp -n "build/tb_cpu_rapide_$tbm" | tee -a "build/tb_cpu_rapide_$tbm.log" | grep -E '^(OK|ECHEC)' | tail -1); echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+done
+# Les mêmes bancs sur l'ANCIEN cœur : durées d'avant, codes de l'ISA v1.2 = HALT, deux écritures de suite
+for tbm in dir alea attente isa12 alea12 attente12 sw2 sw2_es; do
+    printf '%-21s ' "tb_cpu_rapide_${tbm}_old"
+    case $tbm in sw2*) d=-DSYS_ANCIEN; f="sdram/sdram_model.v es/es_ref.v es/usb_host_es.v es/audio_es.v" ;; *) d=-DCPU_OLD; f="" ;; esac
+    if ! iverilog -g2005 -DIM1_SIM $d -s "tb_cpu_rapide_$tbm" -o "build/tb_cpu_rapide_${tbm}_old" tb_cpu_rapide.v im1_ref.v $f 2> "build/tb_cpu_rapide_${tbm}_old.log"; then
+        echo "ECHEC de compilation (voir build/tb_cpu_rapide_${tbm}_old.log)"; status=1; continue
+    fi
+    out=$(vvp -n "build/tb_cpu_rapide_${tbm}_old" | tee -a "build/tb_cpu_rapide_${tbm}_old.log" | grep -E '^(OK|ECHEC)' | tail -1); echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+done
 run tb_gfx_ref    tb_av_ref.v          # mode graphique 256x192 : image decodee pixel par pixel, VID_FRAME (rapport 09)
 run tb_gfx_fb4_ref tb_av_ref.v         # image 4 bits par pixel 256x144 lue en SDRAM (recuperateur de lignes, controleur factice occupe 25 %), 3 images, bascule FB_SHOW (rapport 12)
 run tb_gfx_attr_ref tb_av_ref.v        # mode graphique avec couleur par case 8x8 : image decodee pixel par pixel (rapport 11)
