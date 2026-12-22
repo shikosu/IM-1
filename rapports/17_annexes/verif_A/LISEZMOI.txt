@@ -1,0 +1,8 @@
+Verifications de la fiche A (aucun fichier de la carte n'est modifie). Depuis ce dossier :
+  python3 rdiv_model.py                 modele bit a bit du diviseur partage + preuve exhaustive (3 M cas, ~25 s)
+  python3 geo_check.py                  §11.1 : pre-test 16 pas et diviseur partage (1 M sommets)
+  python3 gen_vec.py && iverilog -g2005 -o tb tb_rdiv.v rdiv.v && vvp tb      RTL prototype du diviseur
+  python3 make_variants.py              fabrique tri_etroit.v et tri_partage.v
+  lockstep (module renomme « dut ») :
+    awk/sed : renommer "module im1gfx_tri" en "module dut" et ne garder que ce module dans dut.v
+    iverilog -g2005 -DIM1_SIM -o eq tb_eq.v ../../im1gfx/gfx/tri_gfx.v dut.v && vvp eq +NT=1500
