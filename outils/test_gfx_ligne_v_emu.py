@@ -31,7 +31,8 @@ sys.path.insert(0, HERE)
 import numpy as np
 import gfx_model as gm
 import gfx_card
-from gfx_card import (GfxCard, CORE_PER_CPU, COST_CMD, COST_LINE_STEP, COST_LINE_WRITE, COST_LV_LINE, COST_LV_REJ, R_REJ, R_PIX, R_CERR, R_STAT)
+from gfx_card import (GfxCard, CORE_PER_CPU, COST_CMD, COST_LINE_STEP, COST_LINE_WRITE, COST_LV_CMD, COST_LV_LINE, COST_LV_REJ, COST_LV_REJ1, R_REJ, R_PIX,
+                      R_CERR, R_STAT)
 
 fails = 0
 QUIET = False
@@ -423,7 +424,8 @@ def test_carte():
             check('(d) GfxCard(etape=9) : 0x1F est un code inconnu : même résultat que le modèle de l\'étape 9, GFX_CERR > 0, aucune clé « lv »',
                   same and cerr > 0 and rej == mo.compteurs['rej'] and 'lv' not in mo.acces, f'rej {rej} cerr {cerr}')
 
-    # estimation du temps : une LINE_V = COST_CMD + 2 mots + trait de LINE + COST_LV_LINE par ligne (ou COST_LV_REJ par ligne rejetée)
+    # temps (mesuré sur le RTL, rapport 16 §29.2) : une LINE_V = COST_CMD + 2 mots + COST_LV_CMD + trait de LINE + COST_LV_LINE par ligne tracée
+    # (COST_LV_REJ par ligne rejetée) + COST_LV_REJ1 si la ligne 1 est rejetée et qu'une ligne 2 suit
     def duree(words, etape=10):
         gg = GfxCard(etape=etape)
         tt = push(gg, st(0, 0, 640, 360) + SV(16 * 320, 16 * 180, 256, 256, 1) + SM(ID, [0, 0, 256]) + VX(0, -200, -100, 0, ROUGE) + VX(1, 200, -100, 0, VERT)
@@ -434,14 +436,20 @@ def test_carte():
         return gg.settle() - t0
     d1 = duree(LV(0, 1, 1))
     pas1 = len(trait(*px_(-200, -100), *px_(200, -100)))              # 401 pas, 401 pixels
-    exp1 = (COST_CMD + 2 + pas1 * COST_LINE_STEP + pas1 * COST_LINE_WRITE + COST_LV_LINE) / CORE_PER_CPU
-    check(f'(d) coût d\'une LINE_V d\'une ligne de 401 pixels : {exp1:.1f} cycles CPU (COST_CMD + 2 mots + 401 × (pas + écriture) + COST_LV_LINE), mesuré {d1:.1f}', abs(d1 - exp1) < 1e-6)
+    exp1 = (COST_CMD + 2 + COST_LV_CMD + pas1 * COST_LINE_STEP + pas1 * COST_LINE_WRITE + COST_LV_LINE) / CORE_PER_CPU
+    check(f'(d) coût d\'une LINE_V d\'une ligne de 401 pixels : {exp1:.1f} cycles CPU (COST_CMD + 2 mots + COST_LV_CMD + 401 × (pas + écriture) + COST_LV_LINE), mesuré {d1:.1f}', abs(d1 - exp1) < 1e-6)
     d2 = duree(LV(0, 1, 0))
-    exp2 = (COST_CMD + 2 + 2 * pas1 * (COST_LINE_STEP + COST_LINE_WRITE) + 2 * COST_LV_LINE) / CORE_PER_CPU
+    exp2 = (COST_CMD + 2 + COST_LV_CMD + 2 * pas1 * (COST_LINE_STEP + COST_LINE_WRITE) + 2 * COST_LV_LINE) / CORE_PER_CPU
     check(f'(d) deux lignes : {exp2:.1f} cycles CPU, mesuré {d2:.1f}', abs(d2 - exp2) < 1e-6)
     d3 = duree(LV(0, 2, 2))
-    exp3 = (COST_CMD + 2 + COST_LV_REJ) / CORE_PER_CPU
+    exp3 = (COST_CMD + 2 + COST_LV_CMD + COST_LV_REJ) / CORE_PER_CPU
     check(f'(d) une ligne rejetée : {exp3:.1f} cycles CPU (aucun pas de tracé), mesuré {d3:.1f}', abs(d3 - exp3) < 1e-6)
+    d4 = duree(LV(2, 0, 1))                                           # 2 → 0 rejetée (sommet 2 derrière la caméra), puis 0 → 1 tracée
+    exp4 = (COST_CMD + 2 + COST_LV_CMD + COST_LV_REJ + COST_LV_REJ1 + pas1 * (COST_LINE_STEP + COST_LINE_WRITE) + COST_LV_LINE) / CORE_PER_CPU
+    check(f'(d) ligne 1 rejetée puis ligne 2 tracée : {exp4:.1f} cycles CPU (+ COST_LV_REJ1), mesuré {d4:.1f}', abs(d4 - exp4) < 1e-6)
+    d5 = duree(LV(0, 1, 2))                                           # 0 → 1 tracée, puis 1 → 2 rejetée : pas de COST_LV_REJ1
+    exp5 = (COST_CMD + 2 + COST_LV_CMD + COST_LV_REJ + pas1 * (COST_LINE_STEP + COST_LINE_WRITE) + COST_LV_LINE) / CORE_PER_CPU
+    check(f'(d) ligne 1 tracée puis ligne 2 rejetée : {exp5:.1f} cycles CPU (rejet caché par le trait), mesuré {d5:.1f}', abs(d5 - exp5) < 1e-6)
 
     # reset du bus : le cache redevient invalide
     g = GfxCard(etape=10)
