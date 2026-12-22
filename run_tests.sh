@@ -54,6 +54,17 @@ for tbm in dir alea attente isa12 alea12 attente12 sw2 sw2_es; do
     out=$(vvp -n "build/tb_cpu_rapide_${tbm}_old" | tee -a "build/tb_cpu_rapide_${tbm}_old.log" | grep -E '^(OK|ECHEC)' | tail -1); echo "$out"
     case "$out" in OK*) ;; *) status=1 ;; esac
 done
+# Nouveau cœur + cache de données, vidéo 4 bits en service (CPU_VIDEO = 1) : écritures en SDRAM en file pendant la lecture d'une ligne
+# vidéo, relues tout de suite puis à la fin, puce relue par le banc (exemples/dcache_sim.asm ; _x = réglage de lecture de la carte)
+python3 outils/im1asm.py exemples/dcache_sim.asm build/dcache_prog.hex > /dev/null
+for tbm in tb_dc_video tb_dc_video_x; do
+    printf '%-21s ' "$tbm"
+    if ! iverilog -g2005 -DIM1_SIM -s "$tbm" -o "build/$tbm" tb_dc_video.v sdram/sdram_model.v im1_ref.v 2> "build/$tbm.log"; then
+        echo "ECHEC de compilation (voir build/$tbm.log)"; status=1; continue
+    fi
+    out=$(vvp -n "build/$tbm" | tee -a "build/$tbm.log" | grep -E '^(OK|ECHEC)' | tail -1); echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+done
 run tb_gfx_ref    tb_av_ref.v          # mode graphique 256x192 : image decodee pixel par pixel, VID_FRAME (rapport 09)
 run tb_gfx_fb4_ref tb_av_ref.v         # image 4 bits par pixel 256x144 lue en SDRAM (recuperateur de lignes, controleur factice occupe 25 %), 3 images, bascule FB_SHOW (rapport 12)
 run tb_gfx_attr_ref tb_av_ref.v        # mode graphique avec couleur par case 8x8 : image decodee pixel par pixel (rapport 11)

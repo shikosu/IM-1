@@ -126,14 +126,18 @@ bwait:  LW   R1, 2(R4)
         LI   R2, 0x07FF
         AND  R1, R1, R2
         BNE  bwait              ; FIFO pas encore vide
-        LI   R7, 1500           ; laisse jouer le dernier échantillon (≈ 6 périodes d'échantillon)
-bdl:    ADDI R7, R7, -1
+        LI   R7, 350            ; laisse jouer le dernier échantillon : 350 tours de 26 cycles (ancien cœur, ≈ 6 périodes
+bdl:    DIVU R1, R7, R7         ; d'échantillon) ou de 20 (nouveau cœur, ≈ 4 périodes) ; la division dure presque autant
+        ADDI R7, R7, -1         ; sur les deux cœurs
         BNE  bdl
         LLI  R1, 0x82
         SW   R1, 0(R4)          ; lecture arrêtée : silence numérique
-        LI   R7, 60000          ; courte pause (≈ 15 ms)
-bpause: ADDI R7, R7, -1
-        BNE  bpause
+        LI   R2, 0xF020         ; courte pause : 15 ms (TIMER_MS)
+        LW   R7, 0(R2)          ; R7 = heure du début
+bpause: LW   R1, 0(R2)
+        SUB  R1, R1, R7
+        ADDI R1, R1, -15
+        BLT  bpause
         LI   R2, 0xF000
         LW   R1, 0(R2)          ; KBD_STATUS
         ADDI R2, R0, 1

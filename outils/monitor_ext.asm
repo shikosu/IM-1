@@ -69,6 +69,13 @@
 .equ X_SV0,    0x7E92
 .equ X_SV1,    0x7E93
 
+; ---- 0x97FD EXT_BOOT : démarrage automatique (x_boot, plus bas), appelé par init du moniteur. Adresse fixe : la table de
+;      0x9000 est pleine (0x9005 = EXT_TAB). Pas en 0x9FFD : avec 3 mots tout en haut, Gowin ne range plus la ROM dans ses
+;      4 BSRAM (7 BSRAM + 1 056 LUT, et CPU_VIDEO = 1 ne tient plus) ; le code doit donc finir avant 0x97FD ----
+.org 0x97FD
+        LI   R5, x_boot
+        JALR R0, R5, 0
+
 .org 0x9000
 ; ---- table d'entrée (adresses fixes, utilisées par le moniteur : EXT_API, EXT_BK, EXT_MT) ----
         J    x_api              ; 0x9000
@@ -976,3 +983,66 @@ x_ls_t:  .string "/usb"
 x_usb_n: .string " usb.imx"
 x_usb_m: .string "il faut USB.IMX sur la carte SD\r"
 
+; =============================================================================
+;  Démarrage automatique (contrat 06 d'Irchystem §7). init du moniteur saute ici (EXT_BOOT) une fois le message d'accueil écrit.
+;  On écrit l'invite tout de suite (un banc ou im1send qui attend « > » peut taper), puis on attend 1 s (TIMER_MS) :
+;    - un octet arrive sur l'UART : on le LAISSE dans la FIFO, readline le lira (im1send marche comme avant) ;
+;    - une touche est appuyée (Échap ou une autre) : l'événement reste lui aussi dans la FIFO du clavier, readline le lira
+;      (Échap seule y est ignorée ; une commande tapée au clavier juste après l'invite n'est pas perdue, cf. tb_top_sansusb) ;
+;    - Échap est tenue (TOUCHES, mot 2 bit 9 ; enfoncée dès le reset par exemple) ;
+;  dans ces trois cas le moniteur garde la main : readline (m_rl), l'invite est déjà là. Au bout de 1 s : IRCHYS.IMX sur la
+;  carte → « RUN IRCHYS.IMX » écrit dans BUF et à l'écran, puis cmd_run comme si on l'avait tapé ; pas de carte, pas de FAT32
+;  ou pas de fichier → readline, sans message.
+; =============================================================================
+.equ X_TMS,    0xF020         ; TIMER_MS
+.equ X_TOUCH2, 0xF00A         ; TOUCHES, mot 2 : codes HID 0x20-0x2F (Échap = 0x29 → bit 9)
+x_boot: LI   R1, M_msg_prompt
+        CALL x_puts
+        LI   R2, X_TMS
+        LW   R5, 0(R2)          ; R5 = heure du début (x_puts est passé avant : il détruit R5)
+x_bt_l: ADDI R3, R0, 1
+        LI   R2, UART_STATUS
+        LW   R1, 0(R2)
+        AND  R1, R1, R3
+        BNE  x_bt_m             ; un octet attend sur l'UART : le moniteur garde la main (l'octet reste pour readline)
+        LI   R2, KBD_STATUS
+        LW   R1, 0(R2)
+        AND  R1, R1, R3
+        BNE  x_bt_m             ; une touche (Échap ou autre) : le moniteur garde la main, l'événement reste pour readline
+        LI   R2, X_TOUCH2
+        LW   R1, 0(R2)
+        LI   R3, 0x0200
+        AND  R1, R1, R3
+        BNE  x_bt_m             ; Échap tenue
+        LI   R2, X_TMS
+        LW   R1, 0(R2)
+        SUB  R1, R1, R5         ; millisecondes écoulées
+        LI   R3, 1000
+        CMP  R1, R3
+        BLTU x_bt_l
+        LI   R1, x_bt_r+3       ; « IRCHYS.IMX » est-il sur la carte ? (rien n'est écrit à l'écran)
+        CALL fs_pname
+        CALL fs_ens
+        TST  R1
+        BNE  x_bt_m
+        CALL fs_find
+        TST  R1
+        BNE  x_bt_m
+        LI   R2, x_bt_r         ; « RUN IRCHYS.IMX » dans BUF, comme une ligne tapée
+        LI   R3, BUF
+x_bt_c: LW   R1, 0(R2)
+        SW   R1, 0(R3)
+        ADDI R2, R2, 1
+        ADDI R3, R3, 1
+        TST  R1
+        BNE  x_bt_c
+        LI   R1, x_bt_r
+        CALL x_puts             ; et à l'écran (et sur l'UART), à la suite de l'invite
+        LLI  R1, 13
+        CALL x_putc
+        LI   R4, BUF+3          ; reste de la ligne après « RUN », comme main le passe à cmd_run
+        LI   R3, M_cmd_run
+        JALR R0, R3, 0
+x_bt_m: LI   R3, M_m_rl
+        JALR R0, R3, 0
+x_bt_r: .string "RUN IRCHYS.IMX"

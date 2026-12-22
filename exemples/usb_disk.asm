@@ -21,14 +21,19 @@
         LI   R2, 0x0F80           ; zone des resultats (avance)
         LI   R3, 0xF080           ; USB_PORTS ; +1 DSK_STAT, +2 DSK_CMD, +3/+4 DSK_LBA, +5 DSK_DATA, +6 DSK_PTR, +7/+8 DSK_SIZE, +9 DSK_ERR, +10 DSK_DBG
 
-; ---- 1. attendre que la cle soit prete ----
-        LI   R6, 30000
+; ---- 1. attendre que la cle soit prete (35 ms au plus : TIMER_MS, meme duree sur les deux coeurs) ----
         LLI  R7, 1
+        LI   R6, 0xF020
+        LW   R6, 0(R6)            ; R6 = TIMER_MS au depart (l'ancien coeur faisait 30000 essais = 33 ms)
 w_rdy:  LW   R1, 1(R3)
         AND  R1, R1, R7
         BNE  w_ok
-        DEC  R6
-        BNE  w_rdy
+        LI   R1, 0xF020
+        LW   R1, 0(R1)
+        SUB  R1, R1, R6           ; ms ecoulees
+        ADDI R1, R1, -30
+        ADDI R1, R1, -5
+        BLT  w_rdy
 w_ok:
 
 ; ---- 2. releves de depart ----

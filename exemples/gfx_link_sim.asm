@@ -34,16 +34,21 @@
         LI   R5, 0xF090           ; registres de test de la carte E/S
         LI   R2, 0x0F80           ; zone des resultats
 
-; ---- attendre LINK_STAT & 5 = 5 (carte E/S et carte graphique pretes), 2000 essais au plus ----
-        LI   R6, 2000
+; ---- attendre LINK_STAT & 5 = 5 (carte E/S et carte graphique pretes), 2 ms au plus (TIMER_MS : meme duree sur les deux coeurs ;
+;      entre 1 et 2 ms selon la phase du compteur, ici 2 : on part juste apres le reset) ----
         LI   R3, 0xF0F0
         LLI  R7, 5
+        LI   R6, 0xF020
+        LW   R6, 0(R6)            ; R6 = TIMER_MS au depart (l'ancien coeur faisait 2000 essais = 1,6 ms)
 w_rdy:  LW   R1, 0(R3)
         AND  R1, R1, R7
         CMP  R1, R7
         BEQ  w_ok
-        DEC  R6
-        BNE  w_rdy
+        LI   R1, 0xF020
+        LW   R1, 0(R1)
+        SUB  R1, R1, R6           ; ms ecoulees
+        ADDI R1, R1, -2
+        BLT  w_rdy
 w_ok:   LW   R1, 0(R3)            ; relu : remet aussi a 0 les bits de delai depasse [1] et [3]
         SW   R1, 0(R2)            ; 0x0F80 : LINK_STAT
 
@@ -127,13 +132,18 @@ e_ok:   LI   R1, 0x9E37
         SW   R1, 12(R2)           ; 0x0F8C : LINK_ERR
 
 ; ---- fenetre 0xE000-0xEFFF : NWIN mots dans les pages 0x001 et 0x2AA, puis relecture des deux ----
-        LI   R6, 500              ; attendre GFX_STAT[8] (auto-test de la SDRAM fini), 500 essais au plus
+        LI   R6, 0xF020           ; attendre GFX_STAT[8] (auto-test de la SDRAM fini), jusqu'au prochain changement
+        LW   R6, 0(R6)            ; de milliseconde (TIMER_MS, 0 a 1 ms ; l'ancien coeur faisait 500 essais = 0,6 ms ; carte absente :
+                                  ; 1 ms juste, car w_rdy finit sur un changement ; tb_glink_sys_absent veut le tout en moins de 4 ms)
         LI   R3, 0x0100
 w_st:   LW   R1, 1(R4)
         AND  R1, R1, R3
         BNE  w_sto
-        DEC  R6
-        BNE  w_st
+        LI   R1, 0xF020
+        LW   R1, 0(R1)
+        SUB  R1, R1, R6           ; ms ecoulees
+        ADDI R1, R1, -1
+        BLT  w_st
 w_sto:  LLI  R3, 1                ; page 0x001 : mot n = 0x4001 + n
         SW   R3, 8(R4)
         LI   R3, 0x4001

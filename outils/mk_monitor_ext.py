@@ -87,4 +87,6 @@ open('monitor_ext.hex', 'w').write('\n'.join(f'{w:04X}' for w in words) + '\n')
 open('monitor_ext.lst', 'w', encoding='utf-8').write(a.hexfile('monitor_ext : extension du moniteur 0x9000'))
 open('monitor_ext.sym', 'w', encoding='utf-8').write(
     '\n'.join(f'{v:04X} {k}' for k, v in sorted(a.labels.items(), key=lambda kv: kv[1]) if k in set(re.findall(r'^([A-Za-z_]\w*):', full, flags=re.M))) + '\n')
-print(f'monitor_ext.hex genere : {hi - BASE + 1} mots utilises sur {WORDS} (0x{BASE:04X}-0x{hi:04X}), {len(used)} relais')
+hi = max(x for x in a.mem if x < 0x97FD)          # 0x97FD-0x97FF : entrée EXT_BOOT (démarrage automatique), à part
+assert max(a.mem) == 0x97FF and hi < 0x97FD, 'le code de l\'extension déborde sur EXT_BOOT (0x97FD) ou va au-delà'
+print(f'monitor_ext.hex genere : {hi - BASE + 1} mots utilises sur {WORDS} (0x{BASE:04X}-0x{hi:04X}, + EXT_BOOT 0x97FD), {len(used)} relais')

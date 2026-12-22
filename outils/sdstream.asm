@@ -14,6 +14,7 @@
 ;  sur la carte (Bad Apple, 5 décembre 2026). play.asm n'est pas modifié : il garde sa propre copie.
 ; =============================================================================
 ; ============================================================ lecture du fichier en flux
+.equ SS_TMS, 0xF020               ; TIMER_MS : les attentes de la carte se comptent en millisecondes (même durée sur les deux cœurs du CPU)
 ; getw : mot suivant du fichier → R1. Détruit R2 seulement (R3 est préservé).
 ; En fin de fichier ou après une erreur : R1 = 0xC000 (marque de fin), à chaque appel.
 getw:   LW   R1, WLEFT(R4)
@@ -177,13 +178,18 @@ stop12: PUSH R7
         MOV  R2, R0
         MOV  R3, R0
         CALL sdcmd
-        ADDI R3, R0, -1
+        LI   R2, SS_TMS
+        LW   R3, 0(R2)            ; R3 = heure du début : 226 ms au plus (65 535 essais de l'ancien cœur)
 s12_lp: CALL rdb
         LLI  R2, 0xFF
         CMP  R1, R2
         BEQ  s12_ok
-        ADDI R3, R3, -1
-        BNE  s12_lp
+        LI   R2, SS_TMS
+        LW   R2, 0(R2)
+        SUB  R2, R2, R3           ; millisecondes écoulées (juste aussi quand TIMER_MS repasse par 0)
+        LLI  R1, 227
+        CMP  R2, R1
+        BLTU s12_lp
 s12_ok: SW   R0, ACTIVE(R4)
         POP  R7
         RET
@@ -192,13 +198,18 @@ s12_ok: SW   R0, ACTIVE(R4)
 waittok:
         PUSH R7
         PUSH R3
-        ADDI R3, R0, -1           ; 65 535 essais ≈ 130 ms
+        LI   R2, SS_TMS
+        LW   R3, 0(R2)            ; R3 = heure du début : 226 ms au plus (65 535 essais de l'ancien cœur)
 wt_lp:  CALL rdb
         LLI  R2, 0xFF
         CMP  R1, R2
         BNE  wt_got
-        ADDI R3, R3, -1
-        BNE  wt_lp
+        LI   R2, SS_TMS
+        LW   R2, 0(R2)
+        SUB  R2, R2, R3           ; millisecondes écoulées
+        LLI  R1, 227
+        CMP  R2, R1
+        BLTU wt_lp
         J    wt_bad
 wt_got: LLI  R2, 0xFE
         CMP  R1, R2

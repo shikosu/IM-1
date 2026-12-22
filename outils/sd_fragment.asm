@@ -23,6 +23,7 @@
 .equ SD_CNT,   0x0F07         ; secteurs restants
 .equ SD_RW,    0x0F08         ; 0 = lecture (L), 1 = écriture (S)
 .equ SD_HI,    0x0F09         ; poids fort du n° de secteur (cartes > 32 Go de secteurs : FAT32)
+.equ SD_TMS,   0xF020         ; TIMER_MS (voir sd_dt)
 
 ; sd_xfer : envoie l'octet R1, renvoie R1 = octet reçu. Détruit R2 seulement.
 sd_xfer:
@@ -34,6 +35,17 @@ sx_w:   LI   R2, SD_STAT
         BNE  sx_w               ; échange en cours
         LI   R2, SD_DATA
         LW   R1, 0(R2)
+        RET
+
+; sd_dt : R2 = TIMER_MS - R5 (millisecondes écoulées depuis R5, juste aussi quand TIMER_MS repasse par 0),
+; puis CMP R2, R3 : au retour, BLTU = « moins de R3 ms ». Détruit R2 seulement.
+; Les attentes de la carte se comptent en millisecondes, pas en tours de boucle : elles durent autant sur
+; l'ancien cœur du CPU que sur le nouveau (rapport 03 d'Irchystem). Début d'une attente : CALL sd_dt puis
+; ADD R5, R5, R2 (R5 + TIMER_MS - R5 = TIMER_MS).
+sd_dt:  LI   R2, SD_TMS
+        LW   R2, 0(R2)
+        SUB  R2, R2, R5
+        CMP  R2, R3
         RET
 
 ; sd_ctl : SD_CTRL ← R1 (bit 0 = CS, bit 1 = rapide). Détruit R2.
@@ -153,7 +165,8 @@ si_r7:  LLI  R1, 0xFF
         BEQ  si_ac0
 si_e2:  ADDI R5, R0, 2
         J    si_fail
-si_ac0: LI   R4, 8000           ; au plus 8000 essais d'ACMD41 (≈ 3 s ; la carte a normalement jusqu'à 1 s)
+si_ac0: CALL sd_dt
+        ADD  R5, R5, R2         ; R5 = heure du début : ACMD41 répétée pendant 3,2 s (la carte a normalement jusqu'à 1 s)
 si_ac:  LLI  R1, 55             ; CMD55 : « la commande suivante est applicative »
         MOV  R2, R0
         MOV  R3, R0
@@ -164,8 +177,9 @@ si_ac:  LLI  R1, 55             ; CMD55 : « la commande suivante est applicativ
         CALL sd_cmd
         TST  R1
         BEQ  si_58              ; 0x00 : carte prête
-        ADDI R4, R4, -1
-        BNE  si_ac
+        LI   R3, 3200
+        CALL sd_dt
+        BLTU si_ac
         ADDI R5, R0, 3
         J    si_fail
 si_58:  LLI  R1, 58             ; CMD58 : READ_OCR → le bit 30 (CCS) dit « adressage par secteur »
@@ -233,14 +247,16 @@ sd_rdx: PUSH R7
         BEQ  rd_tok
         ADDI R1, R0, 5
         J    sd_end
-rd_tok: LI   R5, 40000          ; attend le jeton 0xFE (≈ 120 ms au plus)
+rd_tok: CALL sd_dt
+        ADD  R5, R5, R2         ; R5 = heure du début : attend le jeton 0xFE pendant 150 ms au moins
 rd_wt:  LLI  R1, 0xFF
         CALL sd_xfer
         LLI  R2, 0xFE
         CMP  R1, R2
         BEQ  rd_dat
-        ADDI R5, R5, -1
-        BNE  rd_wt
+        LLI  R3, 151            ; TIMER_MS avance de 1 par ms : moins de 151 → au moins 150 ms d'attente
+        CALL sd_dt
+        BLTU rd_wt
         ADDI R1, R0, 6
         J    sd_end
 rd_dat: LI   R5, 256            ; 256 mots
@@ -313,18 +329,16 @@ wr_lp:  LW   R3, 0(R4)
         BEQ  wr_bz0
         ADDI R1, R0, 8
         J    sd_end
-wr_bz0: LI   R4, 0xFFFF
-        ADDI R5, R0, 4          ; 4 tours de ≈ 230 ms : la carte tient MISO à 0 pendant l'écriture
+wr_bz0: CALL sd_dt
+        ADD  R5, R5, R2         ; R5 = heure du début : la carte tient MISO à 0 pendant l'écriture, 1 s au plus
 wr_bz:  LLI  R1, 0xFF
         CALL sd_xfer
         LLI  R2, 0xFF
         CMP  R1, R2
         BEQ  wr_ok
-        ADDI R4, R4, -1
-        BNE  wr_bz
-        LI   R4, 0xFFFF
-        ADDI R5, R5, -1
-        BNE  wr_bz
+        LI   R3, 1000
+        CALL sd_dt
+        BLTU wr_bz
         ADDI R1, R0, 9
         J    sd_end
 wr_ok:  MOV  R1, R0

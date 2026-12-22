@@ -17,15 +17,19 @@
         LI   R4, 0xF090           ; registres de test de la carte E/S (distants)
         LI   R2, 0x0F80           ; zone des resultats
 
-; ---- attendre que la carte E/S soit prete (LINK_STAT bit 0), 2000 essais au plus ----
-        LI   R6, 2000
+; ---- attendre que la carte E/S soit prete (LINK_STAT bit 0), 3 ms au plus (TIMER_MS : meme duree sur les deux coeurs) ----
         LI   R3, 0xF0F0
         LLI  R7, 1
+        LI   R6, 0xF020
+        LW   R6, 0(R6)            ; R6 = TIMER_MS au depart : garde-fou de 3 ms (l'ancien coeur faisait 2000 essais = 1,4 ms)
 w_rdy:  LW   R1, 0(R3)
         AND  R1, R1, R7
         BNE  w_ok
-        DEC  R6
-        BNE  w_rdy
+        LI   R1, 0xF020
+        LW   R1, 0(R1)
+        SUB  R1, R1, R6           ; ms ecoulees
+        ADDI R1, R1, -3
+        BLT  w_rdy
 w_ok:   LW   R1, 0(R3)
         SW   R1, 0(R2)            ; 0x0F80 : LINK_STAT
 

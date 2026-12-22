@@ -18,7 +18,8 @@
 ;    0x0F89 OU des AUD_STAT lus pendant ~800 lectures apres la FIFO vide, bits [15:14]   8000 / 0000   (sous-debit, pas de debordement)
 ;    0x0F8A AUD_STAT lu deux fois apres « vider » (la 2e lecture)                        0000 / 0000
 ;  C. flux continu (comme play.asm) : 1 400 mots 0, 1, 2 ... (echantillons : octet haut puis octet bas du compteur),
-;     650 mots avant PLAY, puis 3 salves de 250 mots des que la FIFO descend sous 300 mots :
+;     650 mots avant PLAY (puis 2 echantillons d'attente et une lecture qui efface le faux « sous-debit » du depart, comme film.asm),
+;     puis 3 salves de 250 mots des que la FIFO descend sous 300 mots ; a la fin, son eteint une trame au moins avant HALT :
 ;    0x0F8D nombre de lectures de AUD_STAT avec le bit « sous-debit »                    0000 / 0000
 ;    0x0F8E nombre de lectures avec le bit « debordement »                               0000 / 0000
 ;    0x0F8C = 0xD0E6 (le programme est alle au bout)
@@ -32,14 +33,18 @@
         LI   R3, 0xF0F0           ; LINK_STAT
         LI   R4, 0xF070           ; AUD_CTRL ; +1 = AUD_DATA, +2 = AUD_STAT (distants)
 
-; ---- attendre que la carte E/S soit prete (LINK_STAT bit 0), 2000 essais au plus ----
-        LI   R6, 2000
+; ---- attendre que la carte E/S soit prete (LINK_STAT bit 0), 3 ms au plus (TIMER_MS : meme duree sur les deux coeurs) ----
         LLI  R7, 1
+        LI   R6, 0xF020
+        LW   R6, 0(R6)            ; R6 = TIMER_MS au depart : garde-fou de 3 ms (l'ancien coeur faisait 2000 essais = 1,4 ms)
 w_rdy:  LW   R1, 0(R3)
         AND  R1, R1, R7
         BNE  w_ok
-        DEC  R6
-        BNE  w_rdy
+        LI   R1, 0xF020
+        LW   R1, 0(R1)
+        SUB  R1, R1, R6           ; ms ecoulees
+        ADDI R1, R1, -3
+        BLT  w_rdy
 w_ok:   LW   R1, 0(R3)
         SW   R1, 0(R2)            ; 0x0F80 : LINK_STAT
 
@@ -122,6 +127,11 @@ c_f:    SW   R5, 1(R4)
         BNE  c_f
         LLI  R1, 0x03
         SW   R1, 0(R4)            ; PLAY + AMP : le son part
+        LI   R6, 180              ; le drapeau « sous-debit » ment au depart : le circuit le leve si PLAY arrive entre les 2 temps
+c_z:    DIVU R7, R6, R6           ; d'un echantillon (1 cas sur 4, voir film.asm). On attend plus de 2 echantillons (3 200 cycles :
+        ADDI R6, R6, -1           ; 180 tours de 26 cycles sur l'ancien coeur, de 20 sur le nouveau ; la division dure presque autant
+        BNE  c_z                  ; sur les deux), puis une lecture l'efface. La FIFO a 650 mots : aucun vrai sous-debit possible ici.
+        LW   R1, 2(R4)
         LLI  R3, 3                ; 3 salves a envoyer
 c_lp:   LW   R1, 2(R4)            ; AUD_STAT
         TST  R1
@@ -157,6 +167,10 @@ c_w:    LW   R1, 2(R4)
         BNE  c_w
         LLI  R1, 0x80
         SW   R1, 0(R4)            ; son eteint
+        LI   R6, 100              ; au moins une trame I2S (1 600 cycles) avec pa_en = 0 avant HALT (le banc regarde la derniere) :
+c_e:    DIVU R7, R6, R6           ; 100 tours de 26 cycles (ancien coeur) ou de 20 (nouveau)
+        ADDI R6, R6, -1
+        BNE  c_e
 
         LI   R1, 0xD0E6
         SW   R1, 12(R2)           ; 0x0F8C : fini
