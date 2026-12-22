@@ -162,6 +162,15 @@ printf '%-21s ' test_gfx_transp_emu
 out=$(python3 outils/test_gfx_transp_emu.py 2>&1 | tail -1); echo "$out"
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 
+# --- Étape 10 : LINE_V (0x1F), deux lignes entre sommets déjà projetés, annoncée par GFX_STAT[12] (rapport 16 §29 ; Irchystem, rapport 04) ---
+# gen_glignev.py : listes et résultats attendus par gfx_model.py (C_LINE_V = 0x1F) ; bancs écrits d'après le contrat seul :
+# tb_glignev (cas à la main), tb_glignev_ale (listes aléatoires), tb_glignev_rst (reset du bus), tb_glignev54 (clk_core 54 MHz),
+# tb_glignev_stat (GFX_STAT[12] et le reste de GFX_STAT)
+python3 gfx/verif/gen_glignev.py > build/gen_glignev.log 2>&1 || { echo "gen_glignev ECHEC (voir build/gen_glignev.log)"; status=1; }
+for tb in tb_glignev tb_glignev_ale tb_glignev_rst tb_glignev54 tb_glignev_stat; do
+    grun $tb "" tb_glignev.v tb_gvid.v gfx/verif/sdram_rafale_model.v im1_ref.v $GFX
+done
+
 # émulateur : gfx_diag.asm (tri des anomalies de GFX_CNT : remise à zéro, lecture fausse, saut ; §28.6)
 printf '%-21s ' test_gfx_diag_emu
 out=$(python3 outils/test_gfx_diag_emu.py 2>&1 | tail -1); echo "$out"

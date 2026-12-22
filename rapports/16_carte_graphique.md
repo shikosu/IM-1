@@ -283,7 +283,7 @@ Valeurs au reset du bus identiques à la carte CPU.
 | Adresse | Nom | L/É | Bits |
 |---|---|---|---|
 | 0xF0A0 | `GFX_ID` | L | 0x6F01 (« 6F » ≈ GF, version 01) |
-| 0xF0A1 | `GFX_STAT` | L | [0] carte prête (toujours 1 ; une lecture ratée rend 0), [1] moteur occupé (commande en cours ou FIFO non vide), [2] FIFO de commandes vide, [3] `SWAP` en attente, [4] SDRAM prête (auto-test réussi), [5] 1 = 720p, [6] balayage dans le blanking vertical, [7] image 4 bits : image affichée = image demandée (étape 8), [8] auto-test fini, [9] erreur d'auto-test, [10] au moins un mot de commande perdu (FIFO pleine, §10.1 ; remis à 0 par la lecture de `GFX_LOST`) |
+| 0xF0A1 | `GFX_STAT` | L | [0] carte prête (toujours 1 ; une lecture ratée rend 0), [1] moteur occupé (commande en cours ou FIFO non vide), [2] FIFO de commandes vide, [3] `SWAP` en attente, [4] SDRAM prête (auto-test réussi), [5] 1 = 720p, [6] balayage dans le blanking vertical, [7] image 4 bits : image affichée = image demandée (étape 8), [8] auto-test fini, [9] erreur d'auto-test, [10] au moins un mot de commande perdu (FIFO pleine, §10.1 ; remis à 0 par la lecture de `GFX_LOST`), [11] une ligne d'image est arrivée en retard (§23), [12] = 1 constant : la carte connaît `LINE_V` (0x1F, §29) ; [15:13] lisent 0 |
 | 0xF0A2 | `GFX_FREE` | L | places libres dans la FIFO de commandes (0 … 1 024) |
 | 0xF0A3 | `GFX_CMD` | É | mot poussé dans la FIFO de commandes (§10) |
 | 0xF0A4 | `GFX_VFRAME` | L | +1 au début de chaque blanking vertical de la carte graphique |
@@ -503,8 +503,9 @@ Coordonnées entières des commandes 2D : 16 bits signés, en pixels. Couleurs :
 | 0x12 | `SET_VIEW` | 6 | cx, cy (S12.4), f (bits [9:0] : focale en pixels, 0-1 023), K (16 bits non signé), NEAR (bits [14:0], 0-32 767 ; ze ≤ NEAR est rejeté, donc ze ≥ 1 dans toute division) |
 | 0x13 | `VERTEX` | 5 | p = n° (0-255) ; x, y, z (16 bits signés, repère de l'objet), couleur |
 | 0x14 | `TRI` | 2 | p = i0 ; mot = {i1[15:8], i2[7:0]} : triangle des sommets i0, i1, i2 du cache |
+| 0x1F | `LINE_V` | 2 | p = i0 ; mot = {i1[15:8], i2[7:0]} : trait i0 → i1 (couleur de i0), puis, si i2 ≠ i1, trait i1 → i2 (couleur de i1) ; annoncée par `GFX_STAT[12]` (§29) |
 
-Règles exactes : §11.
+Règles exactes : §11 (et §29 pour `LINE_V`).
 
 ---
 
@@ -2105,3 +2106,65 @@ Restent à essayer sur les vraies cartes : `play.imx`, `gif.imx`, `vi` et `arcen
 **Photo depuis la carte SD** : une photo convertie par `outils/mkgfximg.py` (640×360, `PHOTO.F16`) et affichée par `run gfx_img.imx photo.f16` :
 bien affichée sur l'écran de la carte graphique. Le texte du test restait par-dessus ; `gfx_img.asm` montre maintenant l'image chargée seule
 (`GFX_DISP[3]` = 0), et les messages restent sur l'UART et sur l'écran de la carte CPU.
+
+---
+
+## 29. `LINE_V` (0x1F) : traits entre sommets du cache (Irchystem, rapport 04 §2)
+
+Code 0x1F et non 0x17 : le rapport 17 §5 (refonte de la carte, IM-1-gfx) donne 0x0A-0x0C et 0x17-0x1E à d'autres commandes ; 0x1F est le
+premier code libre. 0x17 reste donc un code inconnu (en-tête seul sauté, `GFX_CERR` + 1). Le code est la constante `C_LINE_V` de
+`moteur_gfx.v` et de `geo_gfx.v`.
+
+### 29.1 Les fichiers
+
+| Fichier | Ce qui change |
+|---|---|
+| `gfx/geo_gfx.v` | 0x1F décodé comme `TRI` (même état S_TRI1, registre `lv`) ; S_CHK lit les drapeaux de 2 sommets au lieu de 3 ; S_EMIT envoie 6 mots : 0x1000, xA>>4, yA>>4, cA, xB>>4, yB>>4 (décalage arithmétique de S12.4 ; le mot 2, zs, n'est pas lu). La ligne 2 reprend le même chemin après un décalage des indices (i0 ← i1, i1 ← i2, registre `lvp`) : ses drapeaux sont lus pendant le trait de la ligne 1. Le chemin d'adresse du cache de `TRI` n'est pas modifié |
+| `gfx/moteur_gfx.v` | 0x1F : commande 3D de 2 mots (S_FG → S_G1) ; en S_G2, les 5 mots du flux vont dans pr0, pr1, pr4, pr2, pr3 (les paramètres d'un `LINE`), puis S_LN0 : c'est **le trait de `LINE`**, découpage compris. Nouvel état S_LVW (fin du trait, comme S_WD) qui revient en S_G2 : ligne 2, ou fin quand la géométrie n'est plus occupée. `GFX_REJ` est compté par la géométrie, comme pour `TRI` |
+| `gfx/gfx_ref.v` | `GFX_STAT[12]` = 1 (constant) ; le bit 11 reste `late_flag` |
+| `gfx/verif/gen_2d.py` | cas H14 : le code inconnu 0x1F devient 0x21 (même règle qu'à l'étape 9 pour 0x15 et 0x16) ; sinon `tb_g2d` attend `GFX_CERR` = 14 et lit 12 |
+| `gfx/verif/lv_misepoint/` | `tb_lvcyc.v` : moteur + géométrie + triangles + SDRAM ; il note le cycle de chaque en-tête et compare la zone, `GFX_PIX`, `GFX_REJ` et `GFX_CERR` au modèle. `lvcyc.py` : pilote (mesure des cycles, ou listes aléatoires `--ale`, scènes `--scene`, contre `gfx_model.Moteur(ligne_v=True)` ; `--sans-lv` : même liste sur l'ancien RTL). `gen_lv_gtr.py` : cas pour `tb_gtransp_ale` (bus du CPU, carte complète). **Pas dans `run_gfx_tests.sh`** |
+
+### 29.2 Coût en cycles de `clk_core` (mesuré sur le RTL, de l'en-tête lu à l'en-tête suivant)
+
+- `LINE_V` à une ligne (i2 = i1) = **`LINE` du même trait + 4** (mesuré : 251 → 255, 47 → 51, 41 → 45, trait découpé 481 → 485).
+- La ligne 2 dans la même commande coûte **son `LINE` − 7** (0,1,2 : 469 = 255 + 221 − 7).
+- Une ligne rejetée seule (sommet absent, derrière, hors format) : **11 cycles** pour la commande ; deux rejets : 14 ; rejet de la ligne 2
+  après un trait : 0 de plus (caché par le trait) ; rejet de la ligne 1 puis trait : + 3.
+- Règle exacte : coût = 11 + Σ (T + 2) sur les lignes tracées + 3 × [ligne 1 rejetée et ligne 2 présente], T = coût du même `LINE` − 9.
+  À comparer à `outils/gfx_card.py` (`COST_LV_LINE` = 6, `COST_LV_REJ` = 4, non modifiés) : dans son cadre (3 + 2 mots), le RTL
+  donne + 6 par commande, + 2 par ligne tracée, 0 par ligne rejetée (+ 3 dans le cas ci-dessus).
+- Le rafraîchissement de la SDRAM ajoute jusqu'à 6 cycles à une mesure.
+
+### 29.3 Synthèse (même outil, même script que §28.1 ; bitstreams dans `build/gw_lignev/lv720_final` et `lv480_final`)
+
+| Carte | Logique | Registres | BSRAM | `clk_core` | `clk_pix` | `bus_clk` | hold / recovery / removal |
+|---|---|---|---|---|---|---|---|
+| 720p avant (HEAD) | 13 035 (62,86 %) | 7 644 | 22/46 | 90,47 MHz, +2,414 ns | 99,90 MHz, +3,458 ns | 107,7 MHz, +30,40 ns | 0,208 / 11,06 / 0,925 |
+| 720p avec `LINE_V` | **13 343 (64,35 %)** | 7 648 | 22/46 | 88,23 MHz, **+2,134 ns** | 103,51 MHz, +3,807 ns | 106,6 MHz, +30,30 ns | 0,208 / 10,39 / 0,914 |
+| 480p avant (HEAD) | 13 118 (63,26 %) | 7 598 | 22/46 | 88,07 MHz, +2,113 ns | 96,41 MHz, +29,31 ns | 135,5 MHz, +32,30 ns | 0,217 / 11,16 / 0,925 |
+| 480p avec `LINE_V` | **13 225 (63,78 %)** | 7 601 | 22/46 | 88,95 MHz, +2,226 ns | 103,22 MHz, +30,00 ns | 137,0 MHz, +32,38 ns | 0,213 / 10,93 / 0,937 |
+
+Aucune violation. Par module (720p) : moteur + 128 LUT + 2 registres, géométrie + 37 LUT + 11 ALU + 2 registres ; le reste de l'écart
+vient du placement dans des modules non touchés.
+
+**Le placement décide de la marge.** Le pire chemin de `clk_core` est dans `u_tri` (registre `sp` → entrée A d'un DSP), que `LINE_V` ne touche
+pas ; sa marge varie d'un placement à l'autre. 21 écritures équivalentes du même RTL (mêmes fonctions, synthèse déterministe) ont donné en 720p
+une marge de **−0,363 à +2,961 ns** (une fois 10 chemins en violation), et en 480p de +0,33 à +2,72 ns. Aucune ne tenait à la fois
+toutes les marges (HEAD − 10 %) en 720p et en 480p. La version gardée tient tout en 480p, et tout en 720p sauf `clk_core` :
+**+2,134 ns, soit 11,6 % sous HEAD au lieu de 10 % au plus** (il manque 0,04 ns). Une version en 0x17 avait donné +2,629 / +2,501 ns.
+Resynthétiser après toute modification de `gfx/`.
+
+### 29.4 Ce que les bancs vérifient
+
+- Toutes les autres commandes : **mêmes pixels et mêmes cycles** qu'avant. Le cycle de chaque en-tête est identique au RTL de HEAD
+  sur 3 listes aléatoires de 300 commandes (toutes les commandes, `BLIT` p[1], `LOAD_TEX`, `TRI_TEX`, `SWAP`, codes inconnus dont 0x17)
+  et 2 scènes 3D.
+- `LINE_V` contre le modèle (`tb_lvcyc`) : liste de mesure, 6 listes aléatoires de 300 commandes, 6 scènes avec 150 `LINE_V`
+  (traits, rejets, couleurs, `GFX_PIX`, `GFX_REJ`, `GFX_CERR`) : tout identique.
+- `tb_gtransp_ale` (pont du CPU `im1r_gbridge`, liaison, carte complète, puce SDRAM) sur 12 cas `LINE_V` de `gen_lv_gtr.py`
+  (8 listes aléatoires, 4 scènes + 120 `LINE_V`) : OK.
+- Mutants faits à la main (sur la version 0x17 : décalage logique au lieu d'arithmétique, pas de ligne 2, couleur prise sur le mauvais
+  sommet, mauvais dernier drapeau) : tous détectés.
+- Suite complète `gfx/run_gfx_tests.sh` (`outils/run_tests_par.py -j 2`, HEAD 7158eec + ces fichiers) : **67 tests, tous passent** (4 762 s).
+- Pas vérifié : la carte réelle ; `clk_ser` (Gowin ne l'analyse pas, §28.1).

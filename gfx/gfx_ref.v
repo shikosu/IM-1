@@ -26,7 +26,8 @@
 //                                [6] balayage dans le blanking vertical, [8] auto-test fini, [9] erreur d'auto-test,
 //                                [10] mot de commande perdu (0 jusqu'à l'étape 5),
 //                                [11] AJOUT (étape 4) : une ligne d'image est arrivée en retard (collant, remis à 0 par une
-//                                écriture de GFX_DISP) ; les autres bits : étapes 5 à 8 (lus 0)
+//                                écriture de GFX_DISP) ; les autres bits : étapes 5 à 8 (lus 0),
+//                                [12] = 1 constant : la carte connaît LINE_V (0x1F, Irchystem rapport 04 §2) ; [15:13] lisent 0
 //        0xF0A4  GFX_VFRAME L    + 1 au début de chaque blanking vertical de la carte graphique
 //        0xF0A8  GWIN_BANK  L/É  [9:0]
 //        0xF0A9  GFX_DISP   L/É  [3:0] : [1:0] couche (0 hérité, 1 image F16, 2 mire), [2] ×2, [3] texte par-dessus
@@ -675,7 +676,7 @@ module im1gfx_core #(
 
     // GFX_STAT : [0] carte prête, [3] échange de DISP_BASE en attente (étape 4), [4] SDRAM prête, [5] 720p, [6] blanking
     // vertical, [7] image 4 bits affichée = demandée (étape 8), [8] auto-test fini, [9] erreur d'auto-test, [10] mot de
-    // commande perdu, [11] ligne d'image en retard (étape 4, AJOUT au rapport : voir 5.6)
+    // commande perdu, [11] ligne d'image en retard (étape 4, AJOUT au rapport : voir 5.6), [12] = 1 : LINE_V connue (Irchystem, rapport 04)
     wire        st_fini, st_err;          // auto-test (5.7, reset LOCAL)
     wire        st_ok = st_fini & ~st_err;
     wire        swap_wr;                  // moteur : SWAP, écriture atomique de DISP_BASE_H/L
@@ -687,7 +688,8 @@ module im1gfx_core #(
     wire [10:0] mot_free;                 // GFX_FREE
     wire [15:0] mot_pix;                  // GFX_PIX
     wire        fb_shown;                 // image 4 bits : image affichée (photo de FB_SHOW au dernier blanking, 5.6b)
-    wire [15:0] gfx_stat = {4'd0, late_flag, lost_flag, st_err, st_fini, (fb_shown == fb_show), vbl_s[1], V720, st_ok, swap_pend, mot_empty, mot_busy, 1'b1};
+    // [12] = 1 : la carte connaît LINE_V (0x1F ; Irchystem, rapport 04 §2) : constant ; [15:13] lisent 0
+    wire [15:0] gfx_stat = {3'd0, 1'b1, late_flag, lost_flag, st_err, st_fini, (fb_shown == fb_show), vbl_s[1], V720, st_ok, swap_pend, mot_empty, mot_busy, 1'b1};
 
     // ---- lecture (combinatoire, prise dans c_resp_data au front suivant) ----
     reg  [15:0] c_rdata;
