@@ -479,6 +479,12 @@ C_TRI_2D = 0x10
 C_LOAD_TEX, C_TRI_TEX = 0x15, 0x16                    # étape 9b (§15.2) : seulement avec Moteur(tex=True)
 CODES_TEX = (C_LOAD_TEX, C_TRI_TEX)
 LONGUEURS_TEX = {**LONGUEURS, C_LOAD_TEX: 3, C_TRI_TEX: 19}   # LONGUEURS de l'étape 9 (0x15 et 0x16 cessent d'être inconnus)
+C_SET_TEXT, C_GLYPH, C_CALL, C_VERTEX_TEX, C_TRI3_TEX, C_SET_TEX = 0x0A, 0x0B, 0x17, 0x18, 0x19, 0x1C      # rapport 18 : seulement avec Moteur(v2=True)
+LONGUEURS_V2 = {**LONGUEURS_TEX, C_SET_TEXT: 5, C_GLYPH: 1, C_CALL: 4, C_VERTEX_TEX: 7, C_TRI3_TEX: 2, C_SET_TEX: 2}
+CODES_GEO_V2 = CODES_GEO + (C_VERTEX_TEX, C_TRI3_TEX)
+# bits de SET_STATE du rapport 18 (sans effet avec v2=False)
+ST_PERSP, ST_FILTRE, ST_ETIQ = 1 << 6, 1 << 9, 1 << 10      # perspective ; filtrage par tramage ; étiquette dans Z[15:14] (valeur : bits 12:11)
+TEX_MOTS_V2 = 8192                                    # mémoire de texture de la version 2 : 16 blocs de 512 texels (SET_TEX)
 TEX_MOTS = 4096                                       # mémoire de texture : 4 096 texels RGB565 (4 BSRAM, §15.2)
 # matrice de Bayer 4 × 4 du tramage (§15.1) : BAYER[py & 3][px & 3]
 BAYER = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
@@ -685,14 +691,16 @@ class Moteur:
           Seul outils/gfx_card.py s'en sert (estimation du temps : COST_TRANSP_TRAV par travée et COST_TRANSP_BOX par pixel de la boîte, COST_BLIT_TRANSP_BURST par rafale de destination d'un BLIT p[1]) ; l'image n'en dépend pas.
     """
 
-    def __init__(self, mem, tri_2d=False, geo=False, tex=False, tex_mem=None, transp=False):
+    def __init__(self, mem, tri_2d=False, geo=False, tex=False, tex_mem=None, transp=False, v2=None, uv_mem=None):
         self.mem = mem
         self.transp = transp            # étape 9e (§15.3) : SET_STATE[5] et BLIT p[1] ; sinon sans effet (R43)
         self.geo = geo
         self.tex = tex
+        self.v2 = v2 = bool(transp and tex and geo) if v2 is None else v2       # rapport 18 : la carte complète est la version 2 (v2=False : comme avant)
         self.tri_2d = tri_2d or geo or tex
-        self.longueurs = LONGUEURS_TEX if tex else LONGUEURS
-        self.tex_mem = tex_mem if tex_mem is not None else [0] * TEX_MOTS          # R33 : mémoire de texture, vidée seulement à la construction
+        self.longueurs = LONGUEURS_V2 if v2 else LONGUEURS_TEX if tex else LONGUEURS
+        self.uv = uv_mem if uv_mem is not None else [(0, 0)] * 256              # u, v de chaque sommet du cache (VERTEX_TEX) : le reset ne les efface pas
+        self.tex_mem = tex_mem if tex_mem is not None else [0] * (TEX_MOTS_V2 if v2 else TEX_MOTS)          # R33 : mémoire de texture, vidée seulement à la construction
         self._tex_tab = None            # tables R8, V8, B8 des 4 096 texels (numpy), refaites après un LOAD_TEX
         self.rapide = _np is not None
         self.reset()
@@ -722,9 +730,13 @@ class Moteur:
             self.acces.update({'vtx': 0, 'vtx_court': 0})
         if self.tex:                    # étape 9 : W = H = 8 au reset, la mémoire de texture est gardée (R33)
             self.tex_w = self.tex_h = 8
+            self.tex_bloc = 0           # SET_TEX (v2) : 1er bloc de 512 texels de la texture
             self.acces.update({'tex': 0, 'tri_tex': 0})
         if self.transp:                 # étape 9e : travées de triangle dont la couleur de la cible est lue (R46)
             self.acces['trav'] = 0
+        if self.v2:                     # rapport 18 : pour l'estimation du temps : lignes avec au moins un pixel dedans, pixels dedans, accès par pixel
+            self.acces.update({'liste': 0, 'glyph': 0, 'v2_lignes': 0, 'v2_pixels': 0, 'v2_acces': 0})
+        self.texte = [0, 0, 0xFFFF, 0, 0]      # SET_TEXT (v2) : x, y, couleur, couleur du fond, fond transparent
         self.pendant = []
 
     # ---- accès à la mémoire (par suites de mots consécutifs, avec retour à 0 après 0x3FFFFF) ----
@@ -771,6 +783,7 @@ class Moteur:
         buf = self.pendant
         buf.extend(int(w) & 0xFFFF for w in words)
         i = 0
+        fin_liste = 0                           # CALL (v2) : les mots buf[i : fin_liste] viennent d'une liste en SDRAM
         while i < len(buf):
             h = buf[i]
             code, p = h >> 8, h & 0xFF
@@ -781,6 +794,19 @@ class Moteur:
                 continue
             if i + n > len(buf):                # commande incomplète : on attend la suite
                 break
+            if code == C_CALL and self.v2:      # R50 : les mots de la liste sont exécutés à la place du CALL ; un CALL dans une liste est ignoré
+                a = buf[i + 1:i + n]
+                i += n
+                # le CALL vient d'une liste si son en-tête en venait (R51) et qu'il reste ou non des mots de cette liste
+                if i - n < fin_liste and i <= fin_liste:
+                    continue
+                if a[2]:
+                    base = ((a[0] & 0x3F) << 16) | a[1]
+                    liste = [int(v) for v in self._lire(base, a[2])]
+                    buf[i:i] = liste
+                    fin_liste = i + a[2]
+                    self.acces['liste'] += a[2]
+                continue
             if code not in CODES_3D or (self.tri_2d and code == C_TRI_2D) or (self.geo and code in CODES_GEO):
                 self._cmd(code, p, buf[i + 1:i + n])
             i += n
@@ -841,6 +867,18 @@ class Moteur:
             self._load_tex(p, ((a[0] & 0x3F) << 16) | a[1])
         elif code == C_TRI_TEX:
             self._tri_tex(a)
+        elif code == C_SET_TEXT:        # v2 : position du caractère suivant et couleurs
+            self.texte = [a[0], a[1], a[2], a[3], p & 1]
+        elif code == C_GLYPH:           # v2 : caractère p, puis x := x + 8
+            self._glyph(p)
+        elif code == C_SET_TEX:         # v2 : texture utilisée = bloc p[3:0], taille a[0][3:0] (comme LOAD_TEX)
+            self.tex_bloc = p & 15
+            self.tex_w, self.tex_h = 8 << (a[0] & 3), 8 << ((a[0] >> 2) & 3)
+        elif code == C_VERTEX_TEX:      # v2 : VERTEX, et u, v rangés avec le sommet
+            self._vertex(p, _s16(a[0]), _s16(a[1]), _s16(a[2]), a[3] & 0xFFFF)
+            self.uv[p] = (a[4] & 0xFFFF, a[5] & 0xFFFF)
+        elif code == C_TRI3_TEX:        # v2 : TRI, mais le triangle est texturé
+            self._tri_cache(p, (a[0] >> 8) & 0xFF, a[0] & 0xFF, True)
         # C_NOP : rien
 
     def _fill_rect(self, x, y, w, h, c):
@@ -857,6 +895,33 @@ class Moteur:
             self._remplir(a, n, c)
             self._rafales(a, n)
         self.compteurs['pix'] += n * (y1 - y0)
+
+    _police = None
+
+    def _glyph(self, car):
+        """GLYPH (R52) : caractère 8 × 16 de la police du mode texte, coin en haut à gauche (x, y). Dessiné seulement s'il est ENTIER dans la cible ;
+        x avance de 8 dans tous les cas. Un pixel à 0 prend la couleur du fond, ou n'est pas écrit si le fond est transparent."""
+        if Moteur._police is None:
+            Moteur._police = load_font()
+        x, y, fg, bg, transp = self.texte
+        self.texte[0] = (x + 8) & 0xFFFF
+        self.acces['glyph'] += 1
+        x, y = _s16(x), _s16(y)
+        base, W, H = self.cible
+        if x < 0 or y < 0 or x + 8 > W or y + 16 > H:
+            return
+        for j in range(16):
+            bits = int(Moteur._police[16 * car + j])
+            a = base + (y + j) * W + x
+            self._rafales(a, 8)
+            for k in range(8):
+                if (bits >> (7 - k)) & 1:
+                    self.mem[(a + k) & A16_MASK] = fg
+                elif not transp:
+                    self.mem[(a + k) & A16_MASK] = bg
+                else:
+                    continue
+                self.compteurs['pix'] += 1
 
     def _line(self, x0, y0, x1, y1, c):
         """Bresenham EXACT de outils/test_cube_emu_model.py:7-21 : dx = |x1 - x0|, dy = -|y1 - y0|, err = dx + dy, e2 = 2 × err ;
@@ -941,7 +1006,12 @@ class Moteur:
         """LOAD_TEX (R34) : W = 8 << p[1:0], H = 8 << p[3:2] ; copie W × H mots de la SDRAM (à partir de `base`, modulo 2^22) dans tex_mem."""
         self.tex_w, self.tex_h = 8 << (p & 3), 8 << ((p >> 2) & 3)
         n = self.tex_w * self.tex_h
-        self.tex_mem[0:n] = [int(v) & 0xFFFF for v in self._lire(base, n)]
+        vals = [int(v) & 0xFFFF for v in self._lire(base, n)]
+        if self.v2 and self.tex_bloc:           # adresse = (512 × bloc) OU (indice) : le bloc doit être un multiple de la taille de la texture
+            for k, v in enumerate(vals):
+                self.tex_mem[(self.tex_bloc << 9) | k] = v
+        else:
+            self.tex_mem[0:n] = vals
         self._tex_tab = None
         self.acces['tex'] += n
 
@@ -966,20 +1036,22 @@ class Moteur:
         self.cache[n] = (xs, ys, zs, c, flag)
         self.acces['vtx_court' if flag == FLAG_DERRIERE else 'vtx'] += 1
 
-    def _tri_cache(self, i0, i1, i2):
+    def _tri_cache(self, i0, i1, i2, tex=False):
         """TRI : trois entrées du cache ; rejet si l'une est invalide, derrière ou hors format (R22, R26), sinon TRI_2D (R27)."""
         e = [self.cache[i0], self.cache[i1], self.cache[i2]]
         if any(en[4] != FLAG_OK for en in e):
             self.compteurs['rej'] += 1
             self.acces['tri_court'] += 1
             return
-        self._tri_v([(en[0], en[1], en[2], en[3]) for en in e])
+        self._tri_v([(en[0], en[1], en[2], en[3]) + (self.uv[k] if tex else ()) for en, k in zip(e, (i0, i1, i2))], tex=tex)
 
     def _tri_v(self, v, tex=False):
         """Un triangle de trois sommets (x, y S12.4 ; z 16 bits ; c RGB565 ; si tex : u, v 16 bits) : rejets D = 0 et face arrière (§11.2),
         setup (§11.3), dessin."""
         base, W, H = self.cible
         gouraud = bool(self.etat & 4)
+        if tex and self.v2 and self.etat & ST_PERSP:                  # R47 : perspective : on interpole u·z et v·z (z est proportionnel à 1/profondeur)
+            v = [(x, y, z, c, (u * z) >> 16, (t * z) >> 16) for (x, y, z, c, u, t) in v]
         st = tri_preparer(v, bool(self.etat & 8), W, H, gouraud, tex)      # §11.2 et §11.3
         if isinstance(st, str):                                       # rejeté : 'D0' (D = 0) ou 'dos' (face arrière)
             self.compteurs['rej'] += 1
@@ -1014,7 +1086,7 @@ class Moteur:
         flat8 = rgb565_8(st.v[0][3]) if (tex and not gouraud) else None
         if tex:
             tw, th, tm = self.tex_w, self.tex_h, self.tex_mem
-        ecrits = 0
+        ecrits = dedans = lignes = 0
         for py in range(st.py_min, st.py_max + 1):
             sy = 16 * py + 8
             trav_vue = False
@@ -1025,8 +1097,12 @@ class Moteur:
                 if not trav_vue:                                      # R46 : une travée (ligne avec au moins un pixel dedans)
                     trav_vue = True
                     trav += transp
+                    lignes += 1
+                dedans += 1
                 ix, iy = px - st.px_min, py - st.py_min
                 zp = min(max(w48(st.az[0] + iy * st.az[2] + ix * st.az[1]) >> 16, 0), 65535)
+                if self.v2 and etat & ST_ETIQ:                        # R49 : étiquette (2 bits) devant Z[15:2]
+                    zp = (((etat >> 11) & 3) << 14) | (zp >> 2)
                 za = (z0 + py * W + px) & A16_MASK
                 if etat & 1:                                          # §11.4 : z_pixel > Z_tampon, strict
                     if not zp > int(mem[za]):
@@ -1037,15 +1113,21 @@ class Moteur:
                     else:
                         r, g, b = flat8
                     if tex:
-                        up, vp = (min(max(w48(c[0] + iy * c[2] + ix * c[1]) >> 16, 0), 65535) for c in (st.au, st.av))
-                        t8 = rgb565_8(int(tm[((vp >> 8) & (th - 1)) * tw + ((up >> 8) & (tw - 1))]))           # R36
+                        if self.v2 and etat & ST_PERSP:
+                            up, vp = perspective(*(w48(c[0] + iy * c[2] + ix * c[1]) for c in (st.az, st.au, st.av)))
+                        else:
+                            up, vp = (min(max(w48(c[0] + iy * c[2] + ix * c[1]) >> 16, 0), 65535) for c in (st.au, st.av))
+                        if self.v2 and etat & ST_FILTRE:              # R48 : décalage de −96, −32, +32 ou +96 / 256 de texel selon le pixel
+                            up += 64 * (2 * ((px ^ py) & 1) + (py & 1)) - 96
+                            vp += 64 * (((px ^ py) & 2) + ((py >> 1) & 1)) - 96
+                        t8 = rgb565_8(int(tm[(self.tex_bloc << 9 if self.v2 else 0) | (((vp >> 8) & (th - 1)) * tw + ((up >> 8) & (tw - 1)))]))           # R36
                         r, g, b = (t8[0] * (r + 1)) >> 8, (t8[1] * (g + 1)) >> 8, (t8[2] * (b + 1)) >> 8      # R37
                     col = rgb8_565(r, g, b, BAYER[py & 3][px & 3] if tram else None)
                 else:
                     col = flat
                 ac = (base + py * W + px) & A16_MASK
                 if transp:                                            # §15.3 / R44 : moy(couleur calculée, couleur présente dans la cible)
-                    col = moy565(col, int(mem[ac]))
+                    col = melange565(col, int(mem[ac]), (etat >> 7) & 3 if self.v2 else 0)
                 mem[ac] = col
                 ecrits += 1
                 if etat & 2:
@@ -1054,6 +1136,15 @@ class Moteur:
         self.compteurs['pix'] += ecrits
         if transp:
             self.acces['trav'] += trav
+        if self.v2:
+            self._noter_v2(lignes, dedans, transp)
+
+    def _noter_v2(self, lignes, dedans, transp):
+        """Compteurs pour l'estimation du temps d'un triangle de la version 2 (chaque ligne : une rafale par accès)."""
+        k = (self.etat & 1) + ((self.etat >> 1) & 1) + 1 + bool(transp)
+        self.acces['v2_lignes'] += lignes
+        self.acces['v2_pixels'] += dedans
+        self.acces['v2_acces'] += k * (6.5 * lignes + 0.5 * dedans) if k > 1 else dedans + 3 * lignes
 
     def _tri_rapide(self, st, base, z0, W, gouraud, tex=False):
         """Même résultat que _tri_lent, ligne par ligne avec numpy (int64 : les débordements au-delà de 2^63 sont des multiples de 2^48
@@ -1074,7 +1165,7 @@ class Moteur:
             tw, th = self.tex_w, self.tex_h
         bay = _np.asarray(BAYER, dtype=i64)
         M48, H47 = (1 << 48) - 1, 1 << 47
-        ecrits = 0
+        ecrits = dedans = lignes = 0
 
         def att(c, iy):
             u = (i64(w48(c[0] + iy * c[2])) + ix * i64(c[1]))
@@ -1091,9 +1182,13 @@ class Moteur:
             if idx.size == 0:
                 continue
             trav += transp                                            # R46 : une travée de plus
+            lignes += 1
+            dedans += int(idx.size)
             i0, i1 = int(idx[0]), int(idx[-1]) + 1                    # le dedans d'une ligne est une suite continue (convexe)
             iy = py - st.py_min
             zp = _np.clip(att(st.az, iy)[i0:i1] >> 16, 0, 65535)
+            if self.v2 and etat & ST_ETIQ:                            # R49
+                zp = (((etat >> 11) & 3) << 14) | (zp >> 2)
             ok = ins[i0:i1]
             a_col = base + py * W + st.px_min + i0
             a_z = z0 + py * W + st.px_min + i0
@@ -1108,8 +1203,17 @@ class Moteur:
                 else:
                     r, g, b = (_np.full(i1 - i0, c8, dtype=i64) for c8 in flat8)
                 if tex:
-                    up, vp = (_np.clip(att(c, iy)[i0:i1] >> 16, 0, 65535) for c in (st.au, st.av))
+                    if self.v2 and etat & ST_PERSP:                   # R47
+                        up, vp = _perspective_np(*(att(c, iy)[i0:i1] for c in (st.az, st.au, st.av)))
+                    else:
+                        up, vp = (_np.clip(att(c, iy)[i0:i1] >> 16, 0, 65535) for c in (st.au, st.av))
+                    if self.v2 and etat & ST_FILTRE:                  # R48
+                        pxx = xs[i0:i1]
+                        up = up + 64 * (2 * ((pxx ^ py) & 1) + (py & 1)) - 96
+                        vp = vp + 64 * (((pxx ^ py) & 2) + ((py >> 1) & 1)) - 96
                     ti = ((vp >> 8) & (th - 1)) * tw + ((up >> 8) & (tw - 1))                  # R36
+                    if self.v2:
+                        ti = ti | (self.tex_bloc << 9)
                     r, g, b = (ttr[ti] * (r + 1)) >> 8, (ttg[ti] * (g + 1)) >> 8, (ttb[ti] * (b + 1)) >> 8      # R37
                 if tram:
                     d = bay[py & 3][(xs[i0:i1] & 3)]
@@ -1121,7 +1225,7 @@ class Moteur:
                 col = _np.full(i1 - i0, flat, dtype=i64)
             if transp:                                                # §15.3 : moy(couleur calculée, couleur de la cible), lue pour toute la travée
                 dst = _np.asarray(self._lire(a_col, i1 - i0), dtype=i64)
-                col = ((col & 0xF7DE) >> 1) + ((dst & 0xF7DE) >> 1)
+                col = _melange_np(col, dst, (etat >> 7) & 3 if self.v2 else 0)
             for r0, r1 in _suites(ok):                                # des suites de pixels écrits (toute la travée sans test Z)
                 self._ecrire(a_col + r0, col[r0:r1].astype(_np.uint16).tolist())
                 ecrits += r1 - r0
@@ -1131,6 +1235,8 @@ class Moteur:
         self.compteurs['pix'] += ecrits
         if transp:
             self.acces['trav'] += trav
+        if self.v2:
+            self._noter_v2(lignes, dedans, transp)
 
 
 def _suites(ok):
@@ -1156,6 +1262,48 @@ def moy565(a, b):
     chaque composante c devient c >> 1, sans emprunter de bit au champ voisin ; chaque composante vaut (ca >> 1) + (cb >> 1), donc deux
     composantes impaires perdent 1 par rapport à la vraie moyenne ; la somme ne déborde jamais (≤ 0xF7DE)."""
     return ((a & 0xF7DE) >> 1) + ((b & 0xF7DE) >> 1)
+
+
+def melange565(s, d, mode):
+    """Mélange (SET_STATE[5] = 1) de la couleur calculée s et de la couleur de la cible d ; mode = SET_STATE[8:7] :
+    0 : moy(s, d) (50 %, comme avant) ; 1 : moy(moy(s, d), d) (25 % de s) ; 2 : moy(moy(s, d), s) (75 % de s) ;
+    3 : additif, chaque composante min(max, s + d)."""
+    if mode == 3:
+        r5, v6, b5 = (s >> 11) + (d >> 11), ((s >> 5) & 63) + ((d >> 5) & 63), (s & 31) + (d & 31)
+        return (min(31, r5) << 11) | (min(63, v6) << 5) | min(31, b5)
+    e = moy565(s, d)
+    return e if mode == 0 else moy565(e, d if mode == 1 else s)
+
+
+def _melange_np(s, d, mode):
+    """melange565 sur des tableaux numpy."""
+    if mode == 3:
+        return ((_np.minimum(31, (s >> 11) + (d >> 11)) << 11) | (_np.minimum(63, ((s >> 5) & 63) + ((d >> 5) & 63)) << 5)
+                | _np.minimum(31, (s & 31) + (d & 31)))
+    e = moy565(s, d)
+    return e if mode == 0 else moy565(e, d if mode == 1 else s)
+
+
+INV_PERSP = [(1 << 28) // (2049 + 2 * m) for m in range(1024)]      # 1/x au milieu de chaque intervalle
+
+
+def perspective(Z, U, V):
+    """Correction de perspective d'un pixel (R47). Z, U, V : attributs interpolés (16.16) de z, u·z / 65 536 et v·z / 65 536.
+    u = U / Z, calculé par une table : Z est décalé de s bits pour que son bit 31 vaille 1, m = ses 10 bits suivants, puis
+    u = (min(2^17 - 1, (U << s) >> 15) · INV_PERSP[m]) >> 17. Z < 65 536 est remplacé par 65 536 ; U, V < 0 par 0.
+    Rend (u, v) en 1/256 de texel (17 bits : seuls les 14 bits de poids faible servent ensuite, la texture se répète)."""
+    Z = Z if Z >= 65536 else 65536
+    s = 32 - Z.bit_length()
+    k = INV_PERSP[((Z << s) >> 21) & 1023]
+    return tuple((min((1 << 17) - 1, (max(A, 0) << s) >> 15) * k) >> 17 for A in (U, V))
+
+
+def _perspective_np(Z, U, V):
+    """perspective() sur des tableaux numpy int64 (Z < 2^32, U et V < 2^32 : pas de débordement)."""
+    Z = _np.maximum(Z, 65536)
+    s = 31 - _np.floor(_np.log2(Z.astype(_np.float64))).astype(_np.int64)        # exact : 2^32 < 2^53
+    k = _np.asarray(INV_PERSP, dtype=_np.int64)[((Z << s) >> 21) & 1023]
+    return tuple((_np.minimum((1 << 17) - 1, (_np.maximum(A, 0) << s) >> 15) * k) >> 17 for A in (U, V))
 
 
 def rgb565_8(c):
@@ -1428,6 +1576,8 @@ def liste_aleatoire(rng, n, surfaces, avec_swap=True, avec_vbl=True, avec_3d=Tru
         elif r < 0.95:
             if avec_inconnus:
                 code = rng.choice([c for c in range(0x0A, 0x10)] + [c for c in range(0x17 if tex else 0x15, 0x100)])
+                if tex and code in (C_SET_TEXT, C_GLYPH, C_CALL, C_VERTEX_TEX, C_TRI3_TEX, C_SET_TEX):
+                    code += 0x20                            # codes connus de la version 2 (rapport 18)
                 words.append(_hdr(code, rng.randrange(256)))
         else:
             if avec_tex and rng.random() < 0.5:                # étape 9b : LOAD_TEX ou TRI_TEX
@@ -1615,6 +1765,33 @@ def triangles_tex_aleatoires(rng, n, w, h, tw=32, th=32, avec_tramage=True, avec
 
 
 # ---- les commandes de l'étape 7 (mots) et le cube de la démo ----
+def texte_mots(x, y, texte, couleur=0xFFFF, fond=0, transparent=False):
+    """SET_TEXT (5 mots) puis un GLYPH (1 mot) par caractère (rapport 18). `texte` : str (codes < 256) ou bytes."""
+    t = texte if isinstance(texte, (bytes, bytearray)) else texte.encode('cp437', 'replace')
+    return [_hdr(C_SET_TEXT, int(transparent)), x & 0xFFFF, y & 0xFFFF, couleur, fond] + [_hdr(C_GLYPH, c) for c in t]
+
+
+def call_mots(base, n):
+    """CALL (4 mots, rapport 18) : exécute les n mots de commandes rangés à partir de l'adresse A16 `base` (n = 0 : rien)."""
+    return [_hdr(C_CALL), (base >> 16) & 0x3F, base & 0xFFFF, n & 0xFFFF]
+
+
+def set_tex_mots(bloc, w, h):
+    """SET_TEX (2 mots, rapport 18) : la texture utilisée commence au bloc `bloc` (0-15, 512 texels par bloc) et mesure w × h."""
+    t = {8: 0, 16: 1, 32: 2, 64: 3}
+    return [_hdr(C_SET_TEX, bloc & 15), (t[h] << 2) | t[w]]
+
+
+def vertex_tex_mots(n, x, y, z, c, u, v):
+    """VERTEX_TEX (7 mots, rapport 18) : comme VERTEX, avec u, v (1/256 de texel)."""
+    return [_hdr(C_VERTEX_TEX, n), x & 0xFFFF, y & 0xFFFF, z & 0xFFFF, c & 0xFFFF, u & 0xFFFF, v & 0xFFFF]
+
+
+def tri3_tex_mots(i0, i1, i2):
+    """TRI3_TEX (2 mots, rapport 18) : comme TRI, mais le triangle est texturé (sommets donnés par VERTEX_TEX)."""
+    return [_hdr(C_TRI3_TEX, i0), ((i1 & 0xFF) << 8) | (i2 & 0xFF)]
+
+
 def set_matrix_mots(m, t):
     """SET_MATRIX (13 mots) : m = 9 entiers Q2.14 (ligne par ligne), t = (tx, ty, tz)."""
     return [_hdr(C_SET_MATRIX)] + [v & 0xFFFF for v in m] + [v & 0xFFFF for v in t]

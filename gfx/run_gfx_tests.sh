@@ -158,6 +158,18 @@ for tb in tb_gtransp_ale tb_gtransp_blit tb_gtransp_tri tb_gtransp720; do
     grun $tb "" tb_gtransp.v tb_gvid.v gfx/verif/sdram_rafale_model.v im1_ref.v $GFX
 done
 # émulateur : transparence (modèle, carte émulée, coûts mesurés sur le RTL, 26 défauts injectés)
+# --- Version 2 du moteur (rapport 18) : perspective, filtrage, mélanges, étiquettes de Z, SET_TEX, VERTEX_TEX, TRI3_TEX, CALL, texte ---
+python3 gfx/verif/gen_v2.py > build/gen_v2.log 2>&1 || { echo "gen_v2 ECHEC (voir build/gen_v2.log)"; status=1; }
+for tb in tb_gv2 tb_gv2_ale tb_gv2_54; do
+    grun $tb "" tb_gtransp.v tb_gvid.v gfx/verif/sdram_rafale_model.v im1_ref.v $GFX
+done
+printf '%-21s ' mk_gfx_v2
+out=$(python3 outils/mk_gfx_v2.py --check 2>&1 | tail -1); echo "$out"
+case "$out" in OK*) ;; *) status=1 ;; esac
+printf '%-21s ' test_gfx_v2_emu
+out=$(python3 outils/test_gfx_v2_emu.py 2>&1 | tail -1); echo "$out"
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+
 printf '%-21s ' test_gfx_transp_emu
 out=$(python3 outils/test_gfx_transp_emu.py 2>&1 | tail -1); echo "$out"
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac

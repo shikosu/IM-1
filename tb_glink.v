@@ -297,7 +297,7 @@ module glink_harness #(
             rdchk(A_H,    H_RST,    16'hFFFF & M_CORE, "DISP_H au reset");
             rdchk(A_SDCAL, 16'h0004, 16'h0007 & M_CORE, "GFX_SDCAL au reset (SDCAL_INIT)");
             rdchk(A_ERR,  16'h0000, 16'hFFFF, "GFX_ERR au reset");
-            for (q = 16'hF0B0; q <= 16'hF0BF; q = q + 1) rdchk(q[15:0], 16'h0000, 16'hFFFF, "GFX_REJ/PIX/CERR ou reserve");
+            for (q = 16'hF0B0; q <= 16'hF0BF; q = q + 1) rdchk(q[15:0], (q == 16'hF0B4) ? 16'h0002 : 16'h0000, 16'hFFFF, "GFX_REJ/PIX/CERR ou reserve");
             rdchk(16'hF0C0, 16'h0000, 16'hFFFF, "adresse vide 0xF0C0");
             rdchk(16'h0000, 16'h0000, 16'hFFFF, "adresse vide 0x0000");
             acc(0, A_TEST, 0, rd); if (first) test_rst = rd; else check(rd, test_rst, 16'hFFFF, "GFX_TEST revenu a sa valeur de reset");

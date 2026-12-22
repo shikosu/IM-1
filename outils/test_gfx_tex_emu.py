@@ -608,10 +608,10 @@ g8.now = g8.eng_t + 10
 check('étape 8 : 0x15 et 0x16 restent des codes inconnus (GFX_CERR = 2), leur en-tête seul est sauté, FILL_RECT suivant exécuté ; le bit 4 de SET_STATE ne fait rien',
       g8.sdram_get(0) == 7 and g8.reg_read(R_CERR) == 2 and g8.model.tex is False and 'tex' not in g8.model.acces)
 g9 = GfxCard(etape=9)
-push(g9, st(0, 0, 64, 48) + [H(0x17)] + [H(0x1F, 3)] + rect(0, 0, 2, 1, 7), 1000)
+push(g9, st(0, 0, 64, 48) + [H(0x27)] + [H(0x1F, 3)] + rect(0, 0, 2, 1, 7), 1000)
 g9.settle()
 g9.now = g9.eng_t + 10
-check('étape 9 : 0x17 et 0x1F restent inconnus (GFX_CERR = 2), 0x15 et 0x16 ne comptent plus', g9.sdram_get(0) == 7 and g9.reg_read(R_CERR) == 2)
+check('étape 9 : 0x27 et 0x1F restent inconnus (GFX_CERR = 2), 0x15 et 0x16 ne comptent plus', g9.sdram_get(0) == 7 and g9.reg_read(R_CERR) == 2)
 check('l\'étape par défaut reste 5', GfxCard().etape == 5)
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -640,17 +640,17 @@ MUTANTS = [
     ('texel : masque de v avec W au lieu de H', '((vp >> 8) & (th - 1)) * tw', '((vp >> 8) & (tw - 1)) * tw', False),
     ('texel : pas de ligne H au lieu de W (voie rapide)', 'ti = ((vp >> 8) & (th - 1)) * tw', 'ti = ((vp >> 8) & (th - 1)) * th', True),
     ('texel : u >> 7 au lieu de >> 8 (voie rapide)', '((up >> 8) & (tw - 1))                  # R36', '((up >> 7) & (tw - 1))                  # R36', True),
-    ('texel : texture non répétée (saturation au lieu du masque, voie lente)', '((up >> 8) & (tw - 1))]))', 'min(up >> 8, tw - 1)]))', False),
-    ('u et v échangés (voie lente)', 'for c in (st.au, st.av))\n                        t8', 'for c in (st.av, st.au))\n                        t8', False),
+    ('texel : texture non répétée (saturation au lieu du masque, voie lente)', '((up >> 8) & (tw - 1)))]))', 'min(up >> 8, tw - 1))]))', False),
+    ('u et v échangés (voie lente)', '0), 65535) for c in (st.au, st.av))\n                        if self.v2 and etat & ST_FILTRE:              # R48', '0), 65535) for c in (st.av, st.au))\n                        if self.v2 and etat & ST_FILTRE:              # R48', False),
     ('u interpolé avec les z', 'st.au = attribut(v[0][4], v[1][4], v[2][4])', 'st.au = attribut(v[0][2], v[1][2], v[2][2])', True),
     ('v interpolé avec les couleurs (R)', 'st.av = attribut(v[0][5], v[1][5], v[2][5])', 'st.av = attribut(v[0][4], v[1][4], v[2][4])', True),
     ('échange des sommets 1 et 2 sans u ni v', 'v = [v[0], v[2], v[1]]', 'v = [v[0], v[2][:4] + v[1][4:], v[1][:4] + v[2][4:]]', True),
     ('LOAD_TEX : W et H échangés', 'self.tex_w, self.tex_h = 8 << (p & 3), 8 << ((p >> 2) & 3)', 'self.tex_w, self.tex_h = 8 << ((p >> 2) & 3), 8 << (p & 3)', True),
     ('LOAD_TEX : p[7:4] non ignorés', '8 << (p & 3), 8 << ((p >> 2) & 3)', '8 << ((p & 3) + (p >> 6)), 8 << ((p >> 2) & 3)', True),
     ('LOAD_TEX : bit 0 de l\'adresse forcé à 0', 'self._load_tex(p, ((a[0] & 0x3F) << 16) | a[1])', 'self._load_tex(p, (((a[0] & 0x3F) << 16) | a[1]) & ~1)', True),
-    ('LOAD_TEX : 1 texel de moins copié', 'self.tex_mem[0:n] = [int(v) & 0xFFFF for v in self._lire(base, n)]', 'self.tex_mem[0:n - 1] = [int(v) & 0xFFFF for v in self._lire(base, n - 1)]', True),
-    ('LOAD_TEX : adresses sans retour à 0 (pas de modulo)', 'self.tex_mem[0:n] = [int(v) & 0xFFFF for v in self._lire(base, n)]',
-     'self.tex_mem[0:n] = [int(self.mem[min(base + i, A16_MASK)]) & 0xFFFF for i in range(n)]', True),
+    ('LOAD_TEX : 1 texel de moins copié', '            self.tex_mem[0:n] = vals\n', '            self.tex_mem[0:n - 1] = vals[:-1]\n', True),
+    ('LOAD_TEX : adresses sans retour à 0 (pas de modulo)', 'vals = [int(v) & 0xFFFF for v in self._lire(base, n)]',
+     'vals = [int(self.mem[min(base + i, A16_MASK)]) & 0xFFFF for i in range(n)]', True),
     ('LOAD_TEX : texture rapide non rafraîchie (tables numpy gardées)', 'self._tex_tab = None\n        self.acces[\'tex\']', 'self.acces[\'tex\']', True),
     ('LOAD_TEX : compte les pixels', "self.acces['tex'] += n", "self.acces['tex'] += n\n        self.compteurs['pix'] += 1", True),
     ('reset : W et H non remis à 8', 'self.tex_w = self.tex_h = 8\n', 'self.tex_w = getattr(self, "tex_w", 8); self.tex_h = getattr(self, "tex_h", 8)\n', True),

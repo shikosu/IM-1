@@ -134,6 +134,7 @@ Utilisation :
     cpu.gfx = GfxCard(etape=6)              # + TRI_2D (3D en coordonnées d'écran) et GFX_REJ
     cpu.gfx = GfxCard(etape=7)              # + SET_MATRIX, SET_VIEW, VERTEX, TRI (géométrie : transformation, projection, cache de 256 sommets)
     cpu.gfx = GfxCard(etape=8)              # + modes graphiques hérités, miroir complet (attributs, BANK0/1, fenêtres 504-507), GFX_STAT[7]
+    cpu.gfx = GfxCard(etape=12)             # LA CARTE ACTUELLE (rapport 18) : perspective, SET_TEX, VERTEX_TEX, TRI3_TEX, CALL, texte ; GFX_CAPS = 2
     cpu.gfx = GfxCard(etape=2)              # comme avant l'étape 3 (pas de SDRAM, pas d'images, pas de commandes)
     cpu.gfx.settle()                        # (tests) finit toutes les commandes en attente avant de relire la SDRAM
     img = cpu.gfx.screen(cpu.cycles)        # image active de la carte (liste de lignes de pixels RVB 24 bits)
@@ -145,7 +146,8 @@ from collections import deque
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfx_model
-from gfx_model import CGA12, FRAME_CYCLES, LONGUEURS, LONGUEURS_TEX, Moteur
+from gfx_model import (C_CALL, C_TRI3_TEX, C_VERTEX_TEX, CGA12, FRAME_CYCLES, LONGUEURS, LONGUEURS_TEX, LONGUEURS_V2,
+                       Moteur)
 
 MASK = 0xFFFF
 GFX_ID = 0x6F01                 # « 6F » ≈ GF, version 01 (§6.2)
@@ -194,6 +196,9 @@ COST_VTX = 94                   # VERTEX projeté, calcul après le dernier mot 
 #                                 (78 si K ≥ ze : pas de division de zs, R28 ; le modèle ne distingue pas ce cas : on garde le pire)
 COST_VTX_NEAR = 14              # VERTEX derrière le plan proche : transformation seulement, pas de division
 COST_TRI_CACHE = 4              # TRI rejeté par le cache : lecture du mot 3 des 3 entrées
+# étape 12 (rapport 18), mesuré sur le RTL : 990 pixels avec Z : 2 454 cycles ; 98 pixels : 488 ; 10 pixels : 205 ; 990 pixels sans Z : 1 327
+COST_V2_SETUP = 80              # triangle dessiné : mots, setup et fin (le setup du triangle suivant recouvre en partie le dessin : non compté)
+COST_GLYPH = 60                 # GLYPH : multiplication de l'adresse et 16 départs de ligne, en plus des rafales
 COST_TRI_EMIT = 17              # TRI accepté : lecture du cache + émission des 13 mots du TRI_2D (avant le setup du triangle)
 
 
@@ -208,6 +213,7 @@ def motif16(a22, inv=0):
 R_ID, R_STAT, R_FREE, R_CMD, R_VFRAME, R_TEST, R_CNT, R_ERR = range(8)
 R_GWIN, R_DISP, R_BASE_H, R_BASE_L, R_W, R_H, R_SDCAL, R_LEDS = range(8, 16)
 R_REJ, R_PIX, R_CERR, R_LOST = 16, 17, 18, 19
+R_CAPS = 20                     # 0xF0B4 GFX_CAPS (rapport 18) : 2 = moteur version 2 ; 0 sur l'ancienne carte
 
 # Registres vidéo hérités reçus par le miroir (§6.1) : 0xF010 + n, masque des bits gardés
 VREG_MASK = [0x0FFF, 0x0003, 0x000F, 0x00FF, 0x0000, 0x0001, 0x000F, 0x0FFF]   # 0xF014 (VID_FRAME) : lecture seule
@@ -323,11 +329,13 @@ class GfxCard:
         self.rej = self.pix = self.cerr = self.lost = 0
         self.lost_flag = 0              # GFX_STAT[10] : collant jusqu'à la lecture de GFX_LOST
         self.cmds = deque()             # FIFO de commandes (§10.1) : (cycle d'arrivée, mot)
+        self.liste = deque()            # mots qui restent de la liste d'un CALL (étape 12)
         self._pixfrac = 0               # pixels écrits pas encore comptés dans GFX_PIX (÷ 256)
         self.eng_t = float(cycles)      # cycle CPU où le moteur sera libre
         self.cur_end = float(cycles)    # fin de la commande en cours
         tex = self.etape >= 9                   # étape 9 : tramage et textures ; la mémoire de texture survit au reset du bus (§15.2)
-        self.model = (Moteur(SdramVue(self), tri_2d=self.etape >= 6, geo=self.etape >= 7, tex=tex, transp=self.etape >= 9,
+        self.model = (Moteur(SdramVue(self), tri_2d=self.etape >= 6, geo=self.etape >= 7, tex=tex, transp=self.etape >= 9, v2=self.etape >= 12,
+                             uv_mem=self.model.uv if self.etape >= 12 and self.model is not None else None,
                              tex_mem=self.model.tex_mem if tex and self.model is not None else None) if self.etape >= 5 else None)
         self.swap_log = []              # (base, attend, cycle du décodage, cycle où le moteur repart) de chaque SWAP (pour les tests)
         self.fifo_max = 0               # plus grand nombre de mots vus dans la FIFO de commandes (pour les tests)
@@ -663,7 +671,9 @@ class GfxCard:
             if r == R_LOST:
                 self.lost_flag = 0                                # GFX_STAT[10] retombe à la lecture de GFX_LOST
             return v & MASK
-        return 0                                                  # GFX_CMD (écriture seule), réservés 0xF0B4-0xF0BF
+        if r == R_CAPS:
+            return 2 if self.etape >= 12 else 0
+        return 0                                                  # GFX_CMD (écriture seule), réservés 0xF0B5-0xF0BF
 
     def reg_write(self, r, v):
         if r == R_CMD:
@@ -726,22 +736,31 @@ class GfxCard:
 
     def busy(self):
         """GFX_STAT[1] : une commande est en cours (ou des mots attendent dans la FIFO)."""
-        return bool(self.cmds) or self.cur_end > self.now
+        return bool(self.cmds) or bool(self.liste) or self.cur_end > self.now
 
     def _engine(self, now):
         """Fait avancer le moteur jusqu'au cycle CPU `now` : lance, dans l'ordre, chaque commande dont tous les mots sont arrivés
         et qui peut démarrer (moteur libre) avant `now`."""
         if self.etape < 5 or not self.moteur_actif:
             return
-        q = self.cmds
-        while q:
-            n = (LONGUEURS_TEX if self.etape >= 9 else LONGUEURS).get(q[0][1] >> 8, 1)    # code inconnu : en-tête seul (§10.1)
-            if len(q) < n:
+        q, li = self.cmds, self.liste
+        longueurs = LONGUEURS_V2 if self.etape >= 12 else LONGUEURS_TEX if self.etape >= 9 else LONGUEURS
+        while q or li:
+            n = longueurs.get((li[0] if li else q[0][1]) >> 8, 1)     # code inconnu : en-tête seul (§10.1)
+            nl = min(n, len(li))                                  # mots pris dans la liste d'un CALL, le reste dans la FIFO
+            if len(q) < n - nl:
                 break                                             # les mots suivants ne sont pas arrivés
-            start = max(self.eng_t, q[n - 1][0])
+            start = max(self.eng_t, q[n - nl - 1][0]) if n > nl else self.eng_t
             if start > now:
                 break
-            self._run(start, [q.popleft()[1] for _ in range(n)])
+            mots = [li.popleft() for _ in range(nl)] + [q.popleft()[1] for _ in range(n - nl)]
+            if mots[0] >> 8 == C_CALL and self.etape >= 12:
+                if nl < n:                                        # un CALL dans une liste est ignoré ; sinon la liste passe avant la FIFO
+                    base = ((mots[1] & 0x3F) << 16) | mots[2]
+                    li.extend(int(v) for v in self.model._lire(base, mots[3]))
+                    self.eng_t = start + (12 + len(li) * 0.55) / CORE_PER_CPU
+                continue
+            self._run(start, mots)
 
     def _run(self, start, words):
         """Exécute UNE commande complète qui démarre au cycle CPU `start` (ses mots quittent la FIFO à cet instant)."""
@@ -750,7 +769,7 @@ class GfxCard:
         c0, x0, r0 = m.compteurs['cerr'], m.compteurs['pix'], m.compteurs.get('rej', 0)
         a0 = dict(m.acces)
         cache_ok = True
-        if code == 0x14 and self.etape >= 7 and len(words) >= 2:  # TRI : les 3 entrées du cache sont-elles utilisables ? (avant l'exécution)
+        if (code == 0x14 or (code == C_TRI3_TEX and self.etape >= 12)) and self.etape >= 7 and len(words) >= 2:  # TRI : les 3 entrées du cache sont-elles utilisables ? (avant l'exécution)
             cache_ok = all(m.cache[i][4] == 0 for i in (p, words[1] >> 8, words[1] & 0xFF))
         m.execute(words)
         self.cerr = (self.cerr + m.compteurs['cerr'] - c0) & MASK
@@ -763,20 +782,24 @@ class GfxCard:
         if da['pas']:
             core += da['pas'] * COST_LINE_STEP + (m.compteurs['pix'] - x0) * COST_LINE_WRITE
         if self.etape >= 7:                                       # géométrie (étape 7)
-            if 0x11 <= code <= 0x14:
+            if 0x11 <= code <= 0x14 or code in (C_VERTEX_TEX, C_TRI3_TEX):
                 core += (COST_GEO_WORD - 1) * len(words)          # les mots passent un par un par l'interpréteur
             core += da.get('vtx', 0) * COST_VTX + da.get('vtx_court', 0) * COST_VTX_NEAR
-            if code == 0x14:
+            if code == 0x14 or code == C_TRI3_TEX:
                 core += COST_TRI_EMIT if cache_ok else COST_TRI_CACHE
         if da.get('tex'):                                         # LOAD_TEX (étape 9) : COST_CMD + 3 mots déjà comptés
             core += COST_TEX_LOAD + da['tex'] * COST_TEX_TEXEL
+        core += da.get('glyph', 0) * COST_GLYPH
         core += da.get('tri_tex', 0) * COST_TEX_SETUP             # TRI_TEX dessiné (étape 9) : setup plus long
-        if da.get('trav'):                                        # triangle transparent (étape 9e) : lecture de la couleur de la cible
+        if da.get('trav') and self.etape < 12:                                        # triangle transparent (étape 9e) : lecture de la couleur de la cible
             core += da['trav'] * COST_TRANSP_TRAV + da['boite'] * COST_TRANSP_BOX
         if code == 0x05 and (p & 2) and self.etape >= 9:         # BLIT p[1] (étape 9e) : 1 rafale de destination sur 3 (source, destination, écriture)
             core += da['rafales'] / 3 * COST_BLIT_TRANSP_BURST
         if da.get('tri') or da.get('tri_court'):                  # TRI_2D (étape 6) et TRI (étape 7)
-            core += da['tri'] * COST_TRI_SETUP + da['boite'] * COST_TRI_PIXEL
+            if self.etape >= 12:                                  # parcours en serpentin, rafales enchaînées (rapport 18)
+                core += da['tri'] * COST_V2_SETUP + da['v2_acces']
+            else:
+                core += da['tri'] * COST_TRI_SETUP + da['boite'] * COST_TRI_PIXEL
             if cache_ok:                                          # un TRI rejeté par le cache ne passe pas par le triangle
                 core += da['tri_court'] * COST_TRI_REJ
         end = start + core / CORE_PER_CPU

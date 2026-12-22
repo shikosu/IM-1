@@ -849,8 +849,8 @@ MUTANTS = [
     ('reset : matrice avec m11 = 0', 'self.m = [16384, 0, 0, 0, 16384, 0, 0, 0, 16384]', 'self.m = [16384, 0, 0, 0, 0, 0, 0, 0, 16384]'),
     ('sommet hors format : le TRI n\'est pas rejeté (drapeau remplacé par OK)', 'flag = FLAG_HORS if not (-32768 <= xs <= 32767 and -32768 <= ys <= 32767) else FLAG_OK', 'flag = FLAG_OK'),
     ('sommet derrière : le TRI n\'est pas rejeté (drapeau remplacé)', "return None, None, None, FLAG_DERRIERE", "return 0, 0, 0, FLAG_OK"),
-    ('TRI : le cache n\'est pas passé au rastériseur dans l\'ordre (i0 ↔ i2)', 'self._tri_v([(en[0], en[1], en[2], en[3]) for en in e])', 'self._tri_v([(en[0], en[1], en[2], en[3]) for en in e[::-1]])'),
-    ('TRI : z du cache remplacé par la couleur', 'self._tri_v([(en[0], en[1], en[2], en[3]) for en in e])', 'self._tri_v([(en[0], en[1], en[3], en[3]) for en in e])'),
+    ('TRI : le cache n\'est pas passé au rastériseur dans l\'ordre (i0 ↔ i2)', '(en[0], en[1], en[2], en[3]) + (self.uv[k] if tex else ()) for en, k in zip(e, (i0, i1, i2))]', '(en[0], en[1], en[2], en[3]) + (self.uv[k] if tex else ()) for en, k in zip(e[::-1], (i0, i1, i2))]'),
+    ('TRI : z du cache remplacé par la couleur', '(en[0], en[1], en[2], en[3]) + (self.uv[k] if tex else ()) for en, k in zip(e, (i0, i1, i2))]', '(en[0], en[1], en[3], en[3]) + (self.uv[k] if tex else ()) for en, k in zip(e, (i0, i1, i2))]'),
 ]
 QUIET = True
 nmut_ok = 0

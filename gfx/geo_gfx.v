@@ -10,6 +10,9 @@
 //  commande TRI_2D COMPLÈTE (13 mots : 0x1000, puis x0 y0 z0 c0, x1 y1 z1 c1, x2 y2 z2 c2 ; x, y = S12.4 sur 16 bits, z = 16 bits
 //  non signé, c = RGB565), que le moteur exécute comme un TRI_2D ordinaire (il fait ensuite D = 0 et la face arrière, R26-R27).
 //
+//  VERSION 2 (rapport 18) : VERTEX_TEX (0x18, 7 mots) = VERTEX + u, v ; TRI3_TEX (0x19, 2 mots) = TRI, mais rend un TRI_TEX complet (19 mots : 0x1600,
+//  puis x y z c u v par sommet). u et v vont tout droit dans le cache (mots 4 et 5) ; un VERTEX ordinaire garde les u, v d'avant.
+//
 //  INTERFACE (tout en clk_core ; poignée de main valid/ready : un mot est transféré au front où valid = 1 ET ready = 1) :
 //     rst_n     reset du BUS (remet matrice, vue ; relance le balayage du cache, voir 3.)
 //     in_valid, in_ready, in_data[15:0]
@@ -32,7 +35,7 @@
 //     |xe·f|·16 + (ze >> 1) sur 29 bits (≤ 536 363 007 < 2^29) ; diviseur ze sur 15 bits (ze ≥ 1) ; reste 15 bits, 16 bits
 //     pendant le pas ; quotient 29 bits ; xs = cx ± q sur 31 bits signés (exact), « hors format » = xs hors de 16 bits signés ;
 //     zs 16 bits non signé.
-//  2. CACHE : une mémoire de 1 024 mots de 18 bits (UN bloc BSRAM) = 256 entrées × 4 mots : mot 0 = xs, mot 1 = ys, mot 2 =
+//  2. CACHE : une mémoire de 2 048 mots de 18 bits (2 blocs BSRAM) = 256 entrées × 8 mots (6 utilisés) : mot 0 = xs, mot 1 = ys, mot 2 =
 //     zs (16 bits), mot 3 = {drapeau[1:0], couleur} avec drapeau 00 = devant et dans le format, 01 = derrière (ze ≤ NEAR) ou
 //     invalide (R22), 10 = hors format. Un VERTEX « derrière » n'écrit que le mot 3 (les autres ne servent jamais : le TRI qui
 //     l'utilise est rejeté). Le TRI ne lit que le mot 3 des trois entrées pour décider, puis les 12 mots pour émettre.
@@ -116,17 +119,20 @@ module im1gfx_geo (
     reg          rej_q;
     reg          ov;                   // sortie TRI_2D
     reg  [15:0]  od;
-    reg  [3:0]   ik;                   // numéro du mot du cache (0-11) à lire
+    reg  [1:0]   ik;                   // sommet (0-2) du mot du cache à lire, 3 = fini
+    reg  [2:0]   iw;                   // mot du sommet (x y z c, puis u v pour TRI3_TEX)
+    reg          tex;                  // VERTEX_TEX, TRI3_TEX (rapport 18)
+    wire         iw_fin = (iw == (tex ? 3'd5 : 3'd3));
     reg          s1v;                  // rdq contient un mot à sortir
 
-    // ---- mémoire du cache : 1 024 × 18, une écriture, une lecture synchrone ----
-    reg  [17:0]  cache [0:1023];
+    // ---- mémoire du cache : 2 048 × 18, une écriture, une lecture synchrone ----
+    reg  [17:0]  cache [0:2047];
     reg  [17:0]  rdq;
     reg          wr_en;
-    reg  [9:0]   wr_a;
+    reg  [10:0]  wr_a;
     reg  [17:0]  wr_d;
-    reg  [9:0]   ra_q;                 // adresse lue au cycle précédent
-    reg  [9:0]   ra;
+    reg  [10:0]  ra_q;                 // adresse lue au cycle précédent
+    reg  [10:0]  ra;
 
     wire in_acc  = in_valid & in_ready;
     assign in_ready = (st == S_IDLE) | (st == S_MAT) | (st == S_VIEW) | (st == S_VTX) | (st == S_TRI1);
@@ -179,30 +185,32 @@ module im1gfx_geo (
     reg [7:0] ti_ck, ti_ik;
     always @* begin
         ti_ck = (ck == 2'd0) ? ti0 : (ck == 2'd1) ? ti1 : ti2;
-        ti_ik = (ik[3:2] == 2'd0) ? ti0 : (ik[3:2] == 2'd1) ? ti1 : ti2;
-        wr_en = 1'b0; wr_a = 10'd0; wr_d = 18'd0;
+        ti_ik = (ik == 2'd0) ? ti0 : (ik == 2'd1) ? ti1 : ti2;
+        wr_en = 1'b0; wr_a = 11'd0; wr_d = 18'd0;
         if (st == S_SWEEP) begin
-            wr_en = 1'b1; wr_a = {sw, 2'b11}; wr_d = {2'b01, 16'h0000};
+            wr_en = 1'b1; wr_a = {sw, 3'd3}; wr_d = {2'b01, 16'h0000};
+        end else if (st == S_VTX) begin                                   // VERTEX_TEX : u et v vont tout droit dans le cache
+            wr_en = in_valid & cnt[2]; wr_a = {vn, 2'b10, cnt[0]}; wr_d = {2'b00, in_data};
         end else if (st == S_CALC) begin
             case (ph)
                 P_FIN: begin
                     wr_en = 1'b1;
-                    wr_a  = {vn, dw};
+                    wr_a  = {vn, 1'b0, dw};
                     wr_d  = (dw == 2'd0) ? {2'b00, xyf[15:0]} : (dw == 2'd1) ? {2'b00, xyf[15:0]} : {2'b00, nq[15:0]};
                 end
-                P_WZ:  begin wr_en = 1'b1; wr_a = {vn, 2'd2}; wr_d = 18'h0FFFF; end
-                P_WC:  begin wr_en = 1'b1; wr_a = {vn, 2'd3}; wr_d = {flag_w, vc}; end
+                P_WZ:  begin wr_en = 1'b1; wr_a = {vn, 3'd2}; wr_d = 18'h0FFFF; end
+                P_WC:  begin wr_en = 1'b1; wr_a = {vn, 3'd3}; wr_d = {flag_w, vc}; end
                 default: ;
             endcase
         end
         // lecture
         // La lecture tourne TOUJOURS (pas de « clock enable » sur le BSRAM) ; pour retenir un mot quand la sortie bloque
         // (adv = 0), on relit la MÊME adresse que le cycle précédent (ra_q) : rdq ne change pas.
-        ra = 10'd0;
+        ra = 11'd0;
         if (st == S_CHK)
-            ra = (ck == 2'd3) ? {ti0, 2'd0} : {ti_ck, 2'd3};
+            ra = (ck == 2'd3) ? {ti0, 3'd0} : {ti_ck, 3'd3};
         else if (st == S_EMIT)
-            ra = adv ? {ti_ik, ik[1:0]} : ra_q;
+            ra = adv ? {ti_ik, iw} : ra_q;
     end
 
     always @(posedge clk) begin
@@ -230,12 +238,12 @@ module im1gfx_geo (
                     if (sw == 8'd255) st <= S_IDLE;
                 end
                 S_IDLE: if (in_acc) begin
-                    cnt <= 4'd0;
+                    cnt <= 4'd0; tex <= in_data[11];                   // 0x18, 0x19 : avec u, v
                     case (in_data[15:8])
                         8'h11: st <= S_MAT;
                         8'h12: st <= S_VIEW;
-                        8'h13: begin st <= S_VTX; vn <= in_data[7:0]; end
-                        8'h14: begin st <= S_TRI1; ti0 <= in_data[7:0]; end
+                        8'h13, 8'h18: begin st <= S_VTX; vn <= in_data[7:0]; end
+                        8'h14, 8'h19: begin st <= S_TRI1; ti0 <= in_data[7:0]; end
                         default: ;
                     endcase
                 end
@@ -252,11 +260,11 @@ module im1gfx_geo (
                 end
                 S_VTX: if (in_acc) begin
                     cnt <= cnt + 4'd1;
-                    if (cnt == 4'd3) begin
-                        vc <= in_data;
+                    if (cnt == 4'd3) vc <= in_data;
+                    if (cnt == (tex ? 4'd5 : 4'd3)) begin
                         st <= S_CALC; ph <= P_MUL; cc <= 5'd0; behind <= 1'b0; hx <= 1'b0; hy <= 1'b0;
-                    end else
-                        vch <= {in_data, vch[47:16]};
+                    end
+                    if (cnt < 4'd3) vch <= {in_data, vch[47:16]};
                 end
                 S_TRI1: if (in_acc) begin
                     ti1 <= in_data[15:8]; ti2 <= in_data[7:0];
@@ -324,15 +332,16 @@ module im1gfx_geo (
                         if (bad | (rdq[17:16] != 2'b00)) begin
                             rej_q <= 1'b1; st <= S_IDLE;
                         end else begin
-                            ov <= 1'b1; od <= 16'h1000; ik <= 4'd1; s1v <= 1'b1; st <= S_EMIT;   // 1re lecture déjà lancée (ra = {ti0, 0})
+                            ov <= 1'b1; od <= tex ? 16'h1600 : 16'h1000; ik <= 2'd0; iw <= 3'd1; s1v <= 1'b1; st <= S_EMIT;   // 1re lecture déjà lancée (ra = {ti0, 0})
                         end
                     end
                 end
                 S_EMIT: if (adv) begin
                     ov  <= s1v;
                     od  <= rdq[15:0];
-                    if (ik != 4'd12) begin
-                        ik  <= ik + 4'd1;
+                    if (ik != 2'd3) begin
+                        iw  <= iw_fin ? 3'd0 : iw + 3'd1;
+                        if (iw_fin) ik <= ik + 2'd1;
                         s1v <= 1'b1;
                     end else begin
                         s1v <= 1'b0;

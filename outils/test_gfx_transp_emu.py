@@ -526,7 +526,7 @@ def suite(gmx, rapide=True, n_indep=100, seed=9500):
             mm.rapide = mm.rapide and rapide
             mm.execute(ws)
             runs.append((a, mm))
-        comm = lambda m: {kk: v for kk, v in m.acces.items() if kk != 'trav'}
+        comm = lambda m: {kk: v for kk, v in m.acces.items() if kk not in ('trav', 'liste', 'glyph') and not kk.startswith('v2_')}
         (aA, mA), (aB, mB), (aC, mC), (aD, mD) = runs
         ok1 = np.array_equal(aA, aB) and mA.compteurs == mB.compteurs and comm(mA) == mB.acces and mA.acces.get('trav', 0) == 0
         # transp=False : la liste avec bits 5 / p[1] se comporte comme la même liste sans eux, et comme transp=True sur la liste sans eux
@@ -683,9 +683,9 @@ MUTANTS = [
     ('moy : seul a est masqué', MOYF, 'return ((a & 0xF7DE) >> 1) + (b >> 1)', False),
     ('moy : masque 0xF7FE (le bit de poids faible de V passe dans B)', MOYF, 'return ((a & 0xF7FE) >> 1) + ((b & 0xF7FE) >> 1)', False),
     ('moy : masque 0xFFDE (le bit de poids faible de R passe dans V)', MOYF, 'return ((a & 0xFFDE) >> 1) + ((b & 0xFFDE) >> 1)', False),
-    ('triangle (voie rapide) : (c + d) >> 1', 'col = ((col & 0xF7DE) >> 1) + ((dst & 0xF7DE) >> 1)', 'col = (col + dst) >> 1', True),
-    ('triangle (voie rapide) : masque 0xFFFF', 'col = ((col & 0xF7DE) >> 1) + ((dst & 0xF7DE) >> 1)', 'col = ((col & 0xFFFF) >> 1) + ((dst & 0xFFFF) >> 1)', True),
-    ('triangle (voie lente) : la moyenne se fait avec le Z de la cible', 'col = moy565(col, int(mem[ac]))', 'col = moy565(col, int(mem[za]))', False),
+    ('triangle (voie rapide) : (c + d) >> 1', 'col = _melange_np(col, dst, (etat >> 7) & 3 if self.v2 else 0)', 'col = (col + dst) >> 1', True),
+    ('triangle (voie rapide) : masque 0xFFFF', 'col = _melange_np(col, dst, (etat >> 7) & 3 if self.v2 else 0)', 'col = ((col & 0xFFFF) >> 1) + ((dst & 0xFFFF) >> 1)', True),
+    ('triangle (voie lente) : la moyenne se fait avec le Z de la cible', 'col = melange565(col, int(mem[ac]), ', 'col = melange565(col, int(mem[za]), ', False),
     ('triangle (voie rapide) : la moyenne se fait avec le Z de la cible', 'dst = _np.asarray(self._lire(a_col, i1 - i0), dtype=i64)', 'dst = _np.asarray(self._lire(a_z, i1 - i0), dtype=i64)', True),
     ('triangle (voie rapide) : cible lue un mot trop loin', 'dst = _np.asarray(self._lire(a_col, i1 - i0), dtype=i64)', 'dst = _np.asarray(self._lire(a_col + 1, i1 - i0), dtype=i64)', True),
     ('triangle (voie lente) : bit 4 au lieu du bit 5', LENT, 'transp = self.transp and bool(etat & 16)                      # R43', False),

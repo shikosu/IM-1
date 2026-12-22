@@ -645,7 +645,7 @@ def liste_aleatoire(rng, W, Ht, cb, zb, tz, tzn, ncmd, avec_geo=True, avec_tex=T
             mots += GG.SET_VIEW(16 * (W // 2) + rng.randrange(-300, 301), 16 * (Ht // 2) + rng.randrange(-300, 301),
                                 rng.choice([0, 1, 100, 256, 500, 1023]), rng.choice([0, 1, 100, 256, 800, 65535]), rng.choice([0, 1, 2, 100, 1000]))
         elif inconnus and r < 0.935:
-            mots += [H(rng.choice([0x0A, 0x0F, 0x17, 0x18, 0x20, 0x7F, 0xFF]), rng.randrange(256))]
+            mots += [H(rng.choice([0x2A, 0x0F, 0x27, 0x28, 0x20, 0x7F, 0xFF]), rng.randrange(256))]
         elif r < 0.95:
             mots += [H(0, rng.randrange(256))]
         elif avec_tex:
@@ -1241,7 +1241,7 @@ def ensemble_720(n_tri, avec_mini):
 def ensemble_ctl():
     cb, zb, W, Ht = 0x012468, 0x012468 + 0x080200, 64, 48
     rng = random.Random(1)
-    mots = entete(cb, W, Ht, 0x03, BG, zb, 0) + [H(0x17, 3), H(0x20, 1)]
+    mots = entete(cb, W, Ht, 0x03, BG, zb, 0) + [H(0x27, 3), H(0x20, 1)]
     for _ in range(12):
         mots += tri_2d(*rnd_tri2d(rng, W, Ht))
     c = Cas('mise au point : TRI_2D et 2 commandes inconnues', mots, [(cb, W * Ht), (zb, W * Ht)], graine=3, W=W, cerr=2)

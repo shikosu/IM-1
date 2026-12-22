@@ -36,7 +36,7 @@
 module gtr_card #(
     parameter VIDEO_720P = 1,
     parameter SIM_PETIT  = 1,
-    parameter SEQ        = 0,             // 0 tri (triangles), 1 blt (BLIT), 2 ale (listes aléatoires), 3 : 720p
+    parameter SEQ        = 0,             // 0 tri (triangles), 1 blt (BLIT), 2 ale (listes aléatoires), 3 : 720p, 4 et 5 : version 2 (rapport 18, gen_v2.py)
     parameter real TPIX  = 13.4761,       // période de clk_pix de la carte graphique (ns) : 0,06 % plus lente que clk_core à 74,25 MHz
     parameter real TCORE = 13.4680135,    // période de clk_core : 74,25 MHz ; 18,5185 = 54 MHz
     parameter integer CORE_HZ = 74_250_000,
@@ -45,7 +45,7 @@ module gtr_card #(
     output reg        done,
     output reg [31:0] errs
 );
-    localparam [8*3-1:0] SETN = (SEQ == 0) ? "tri" : (SEQ == 1) ? "blt" : (SEQ == 2) ? "ale" : "720";
+    localparam [8*3-1:0] SETN = (SEQ == 0) ? "tri" : (SEQ == 1) ? "blt" : (SEQ == 2) ? "ale" : (SEQ == 4) ? "v2a" : (SEQ == 5) ? "v2b" : "720";
     localparam META = 24;
     // ---------------- balayage attendu (§8.1) ----------------
     localparam HACT = SIM_PETIT ? 160 : VIDEO_720P ? 1280 : 640;
@@ -749,7 +749,7 @@ module gtr_card #(
         wait_lock;
         for (zi = 0; zi < 2097152; zi = zi + 1) zmark[zi] = 1'b0;
         for (zi = 0; zi < 64; zi = zi + 1) zmark[zi] = 1'b1;           // mots 0-63 : ecrits par l'auto-test (SELFTEST_WORDS = 64)
-        if (SEQ <= 2) begin
+        if (SEQ != 3) begin
             wait_vbs(2); cd.nerr = 0; ct.nerr = 0; ct.nenc = 0;
             fill(22'h300000, 160 * 90);       // l'image affichée pendant les listes (le balayage lit la SDRAM)
             $sformat(fn, "build/verif/gtr_%0s_meta.hex", SETN); $readmemh(fn, meta, 0, 0);
@@ -824,4 +824,49 @@ module tb_gtransp720;                   // 720p réel, clk_core 74,25 MHz
         $finish;
     end
     initial begin #4_000_000_000; $display("ECHEC tb_gtransp720 : delai de simulation depasse"); $finish; end
+endmodule
+
+// =============================================================================
+//  Version 2 du moteur (rapport 18) : vecteurs de gfx/verif/gen_v2.py (référence indépendante MiniV2)
+// =============================================================================
+module tb_gv2;                          // cas à la main
+    wire        d0;
+    wire [31:0] e0;
+    gtr_card #(.VIDEO_720P(1), .SIM_PETIT(1), .SEQ(4), .NOM("v2")) c0 (.done(d0), .errs(e0));
+    initial begin
+        $timeformat(-6, 2, " us", 1);
+        wait (d0);
+        if (e0 == 0) $display("OK tb_gv2 : version 2 = rapport 18 mot pour mot : perspective (moins de 0,15 texel du calcul reel), 4 melanges, etiquettes de Z, filtrage par tramage, SET_TEX, VERTEX_TEX, TRI3_TEX, CALL, SET_TEXT, GLYPH, lignes horizontales ; GFX_REJ, GFX_PIX, GFX_CERR ; reste de la SDRAM intact");
+        else         $display("ECHEC tb_gv2 : %0d erreurs", e0);
+        $finish;
+    end
+    initial begin #3_000_000_000; $display("ECHEC tb_gv2 : delai de simulation depasse"); $finish; end
+endmodule
+
+module tb_gv2_ale;                      // listes aléatoires, SET_STATE sur 16 bits, CALL
+    wire        d0;
+    wire [31:0] e0;
+    gtr_card #(.VIDEO_720P(1), .SIM_PETIT(1), .SEQ(5), .NOM("v2ale")) c0 (.done(d0), .errs(e0));
+    initial begin
+        $timeformat(-6, 2, " us", 1);
+        wait (d0);
+        if (e0 == 0) $display("OK tb_gv2_ale : listes aleatoires de toutes les commandes de la version 2 (SET_STATE sur 16 bits, listes en SDRAM par CALL) = reference independante mot pour mot ; GFX_REJ, GFX_PIX, GFX_CERR ; reste de la SDRAM intact");
+        else         $display("ECHEC tb_gv2_ale : %0d erreurs", e0);
+        $finish;
+    end
+    initial begin #3_000_000_000; $display("ECHEC tb_gv2_ale : delai de simulation depasse"); $finish; end
+endmodule
+
+module tb_gv2_54;                       // mêmes cas, clk_core = 54 MHz (carte 480p)
+    wire        d0;
+    wire [31:0] e0;
+    gtr_card #(.VIDEO_720P(1), .SIM_PETIT(1), .SEQ(5), .TCORE(18.5185), .CORE_HZ(54_000_000), .NOM("v2a54")) c0 (.done(d0), .errs(e0));
+    initial begin
+        $timeformat(-6, 2, " us", 1);
+        wait (d0);
+        if (e0 == 0) $display("OK tb_gv2_54 : memes listes aleatoires, clk_core = 54 MHz");
+        else         $display("ECHEC tb_gv2_54 : %0d erreurs", e0);
+        $finish;
+    end
+    initial begin #3_000_000_000; $display("ECHEC tb_gv2_54 : delai de simulation depasse"); $finish; end
 endmodule

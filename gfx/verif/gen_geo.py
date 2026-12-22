@@ -645,16 +645,16 @@ def hand_cases(zb0):
     c.cmds[-2] = (c.cmds[-2][0], c.cmds[-2][1] | F_PAUSE)
     c.must_draw = True
 
-    # G16 : commandes de géométrie parmi les 2D et TRI_2D, codes inconnus voisins (0x17, 0x0A ; 0x15 et 0x16 sont connus depuis l'étape 9) : GFX_CERR exact
-    c = mk("G16 geometrie entre des commandes 2D et TRI_2D ; codes 0x0A et 0x17 inconnus (GFX_CERR)", state=0x0007)
+    # G16 : commandes de géométrie parmi les 2D et TRI_2D, codes inconnus voisins (0x27, 0x2A ; 0x15 et 0x16 sont connus depuis l'étape 9) : GFX_CERR exact
+    c = mk("G16 geometrie entre des commandes 2D et TRI_2D ; codes 0x2A et 0x27 inconnus (GFX_CERR)", state=0x0007)
     c.add(SET_MATRIX(IDENT, (0, 0, 256))).add(std_view(c))
     c.add(FILL(2, 2, 10, 8, 0x4444))
-    c.add(VERTEX(0, -20, -15, 0, 0xF800)).add(UNKNOWN(0x0A, 1)).add(VERTEX(1, 22, -10, 0, 0x07E0))
+    c.add(VERTEX(0, -20, -15, 0, 0xF800)).add(UNKNOWN(0x2A, 1)).add(VERTEX(1, 22, -10, 0, 0x07E0))
     c.add(LINE(0, 0, 63, 47, 0xFFFF))
-    c.add(VERTEX(2, 0, 18, 0, 0x001F)).add(UNKNOWN(0x17, 0)).add(TRI(0, 1, 2))
+    c.add(VERTEX(2, 0, 18, 0, 0x001F)).add(UNKNOWN(0x27, 0)).add(TRI(0, 1, 2))
     c.add(TRI_2D((40 * 16, 5 * 16, 30000, 0xF800), (60 * 16, 30 * 16, 40000, 0x07E0), (20 * 16, 44 * 16, 50000, 0x001F)))
     c.add(VERTEX(3, 5, 5, 0, 0xFFE0)).add(NOP(0x11)).add(NOP(0x14)).add(TRI(3, 1, 2))
-    c.add(UNKNOWN(0x18, 0x13))
+    c.add(UNKNOWN(0x28, 0x13))
     c.must_draw = True
 
     # G17 : numérateurs de 29 bits : f = 1 023, xe = ±32 768, ze = 1 à 3 (quotients jusqu'à 2^29) : xs hors format, jamais replié
@@ -814,7 +814,7 @@ def rand_geo_case(rng, k, ncmd, zbase, sets):
         elif r < 0.95:
             c.add(CLEAR(rng.choice([1, 2, 3]), rng.getrandbits(16), rng.choice([0, rng.getrandbits(16)])))
         elif r < 0.97:
-            c.add(UNKNOWN(rng.choice([0x0A, 0x0F, 0x17, 0x20, 0xFF]), rng.getrandbits(8)))
+            c.add(UNKNOWN(rng.choice([0x2A, 0x0F, 0x27, 0x20, 0xFF]), rng.getrandbits(8)))
         else:
             c.add(NOP(rng.getrandbits(8)))
     return c
