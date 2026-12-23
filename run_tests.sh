@@ -65,6 +65,18 @@ for tbm in tb_dc_video tb_dc_video_x; do
     out=$(vvp -n "build/$tbm" | tee -a "build/$tbm.log" | grep -E '^(OK|ECHEC)' | tail -1); echo "$out"
     case "$out" in OK*) ;; *) status=1 ;; esac
 done
+# Nouveau cœur, écritures des BSRAM (Irchystem, correctif 3 du 22/12/2026, « as suivre.s » faux sur la carte) : boucle de
+# tassement de cherche() d'AS mot pour mot, pile en rangée haute puis basse ; chaque écriture à adresse et donnée tenues depuis
+# le front d'avant, jamais deux de suite ; LW juste derrière SW ; code qui se modifie (exemples/tassement_sim.asm ; _v0 = vid0)
+python3 outils/im1asm.py exemples/tassement_sim.asm build/tassement_prog.hex > /dev/null
+for tbm in tb_tassement tb_tassement_v0; do
+    printf '%-21s ' "$tbm"
+    if ! iverilog -g2005 -DIM1_SIM -s "$tbm" -o "build/$tbm" tb_tassement.v sdram/sdram_model.v im1_ref.v 2> "build/$tbm.log"; then
+        echo "ECHEC de compilation (voir build/$tbm.log)"; status=1; continue
+    fi
+    out=$(vvp -n "build/$tbm" | tee -a "build/$tbm.log" | grep -E '^(OK|ECHEC)' | tail -1); echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+done
 run tb_gfx_ref    tb_av_ref.v          # mode graphique 256x192 : image decodee pixel par pixel, VID_FRAME (rapport 09)
 run tb_gfx_fb4_ref tb_av_ref.v         # image 4 bits par pixel 256x144 lue en SDRAM (recuperateur de lignes, controleur factice occupe 25 %), 3 images, bascule FB_SHOW (rapport 12)
 run tb_gfx_attr_ref tb_av_ref.v        # mode graphique avec couleur par case 8x8 : image decodee pixel par pixel (rapport 11)

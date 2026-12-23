@@ -112,6 +112,7 @@ class CpuC(ctypes.Structure):
         ('gfx', ctypes.c_void_p), ('sd_touched', ctypes.c_int32), ('pad2_', ctypes.c_int32),
         ('wb_until', ctypes.c_int64), ('isa12', ctypes.c_int32), ('cache_on', ctypes.c_int32), ('exec_sdram', ctypes.c_int32), ('cache_miss', ctypes.c_int32),
         ('ic_tag', ctypes.c_int32 * IC_LIGNES), ('dc_tag', ctypes.c_int32 * DC_LIGNES),
+        ('sw_prec', ctypes.c_int32), ('pad3_', ctypes.c_int32),
     ]
 
 
@@ -260,6 +261,7 @@ class IM1Rapide(IM1):
     clk_hz = _champ('clk_hz')
     wb_until = _champ('wb_until')
     cache_miss = _champ('cache_miss')
+    sw_prec = _champ('sw_prec')
 
     # nouveau cœur : les drapeaux et les étiquettes des caches vivent dans la structure C (IM1._dc_lecture & co. les lisent et les écrivent comme des attributs)
     @property

@@ -54,7 +54,7 @@ SDRAM V1 P=0001 E=0000 A=000000 X=0000 G=0000 R=07-09 W=06-08 D=0
 | `A` | adresse (en mots) de la **première** erreur |
 | `X` / `G` | valeur attendue / valeur lue à cette adresse (`X` xor `G` = bits faux) |
 | `R`, `W` | latence min-max (cycles) d'une lecture / d'une écriture, mesurée |
-| `D` | décalage de lecture `rd_extra` choisi par la calibration (0 attendu à 25,2 MHz) |
+| `D` | décalage de lecture `rd_extra` choisi par la calibration (1 sur la carte à 25,2 MHz ; en simulation : 1 avec le modèle corrigé le 22/12/2026, 0 avec l'ancien) |
 
 Un passage = F1 V1 F2 V2 F3 V3 (le motif 3 est relu après l'attente `RET_CYC`).
 
@@ -91,7 +91,7 @@ Bitstream `sdt_test`, 25,2 MHz, horloge puce = `clk_pix` inversée, chargé en S
 | Rétention (motif B, 60 s sans accès, puis relecture) | `V3` sans erreur à chaque passage |
 | Une nuit en boucle (~11 h) | LED d'erreur (collante) restée **éteinte** |
 
-À retenir pour **M5** : prendre `rd_extra = 1` et compter 8–10 cycles par lecture, 6–8 par écriture. Le comportement simulé donnait une zone valide plus étroite (0 seul) ; la carte a donc plus de marge que le modèle.
+À retenir pour **M5** : prendre `rd_extra = 1` et compter 8–10 cycles par lecture, 6–8 par écriture. Le comportement simulé donnait une zone valide plus étroite (0 seul) ; la carte a donc plus de marge que le modèle. Depuis le 22/12/2026, le modèle (`FICHE = 1`, `TENUE = 1`) sort la donnée au front CL − 1 + tAC comme la fiche et garde la dernière valeur du bus : la calibration simulée trouve alors le masque `000f` et choisit **1**, comme la carte. L'ancien modèle reste disponible (`-DTB_MODELE_ANCIEN`) : `run_sdram_tests.sh` le passe aussi, et les mutants tournent avec lui (le plus strict sur l'instant d'échantillonnage).
 
 Limites : (1) le test de rétention ne prouve le rafraîchissement que si les cellules perdent leurs données en moins de 60 s sans rafraîchissement ; un « contrôle négatif » (bitstream sans rafraîchissement, `V3` doit échouer) n'a pas été fait ; (2) la durée exacte de l'attente de 60 s n'a pas été chronométrée ; (3) la température n'a pas été variée.
 

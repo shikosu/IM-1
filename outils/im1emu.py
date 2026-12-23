@@ -206,12 +206,16 @@ SDRAM_WORDS = SDRAM_BANKS * SDRAM_BANK_WORDS
 #  Durées totales en cycles (rapport 03 §1). lw_pre : cycles avant la lecture (c'est là que les registres d'E/S voient `cycles`), lw_post : après. Les
 #  attentes de la SDRAM et de la carte graphique s'ajoutent comme avant (7 par LW et 5 par SW dans une fenêtre, 12 par lecture vers la carte graphique…),
 #  sauf pour la SDRAM quand les caches sont en service (voir plus bas).
+#  sw_mem (correctifs 2 et 3 de la carte CPU, 22/12/2026) : cycles AJOUTÉS à un LW, LWX, SW ou SWX qui suit tout de suite un SW / SWX écrit en
+#  BSRAM (RAM 0x0F00-0x7FFF, VRAM et attributs 0x8000-0x8FFF) : la BSRAM écrit un cycle après avoir reçu l'adresse, le cœur attend (im1_ref.v, sw_sw).
+#  Rien si l'instruction suivante vient d'une ligne absente du cache d'instructions (le cœur attendait déjà). Peut valoir 0 (ancien cœur, ou sans correctif).
 TIMINGS = {
-    'actuel': dict(alu=3, lli=3, mul=3, div=20, div0=3, br=3, br_taken=3, jal=3, jalr=3, sw=3, lw_pre=3, lw_post=2),
-    'nouveau': dict(alu=1, lli=1, mul=1, div=18, div0=1, br=1, br_taken=1, jal=1, jalr=1, sw=1, lw_pre=1, lw_post=2),
+    'actuel': dict(alu=3, lli=3, mul=3, div=20, div0=3, br=3, br_taken=3, jal=3, jalr=3, sw=3, lw_pre=3, lw_post=2, sw_mem=0),
+    'nouveau': dict(alu=1, lli=1, mul=1, div=18, div0=1, br=1, br_taken=1, jal=1, jalr=1, sw=1, lw_pre=1, lw_post=2, sw_mem=1),
 }
 TIMINGS['nouveau_saut2'] = dict(TIMINGS['nouveau'], br_taken=2, jal=2, jalr=2)      # « 2 pour un saut pris si le timing l'impose »
-TIMING_CHAMPS = ('alu', 'lli', 'mul', 'div', 'div0', 'br', 'br_taken', 'jal', 'jalr', 'sw', 'lw_pre', 'lw_post')
+TIMING_CHAMPS = ('alu', 'lli', 'mul', 'div', 'div0', 'br', 'br_taken', 'jal', 'jalr', 'sw', 'lw_pre', 'lw_post', 'sw_mem')
+BSRAM_SW = (0x0F00, 0x9000)       # un SW dans [0x0F00, 0x9000) écrit une BSRAM de la carte CPU (RAM, VRAM, attributs) : voir sw_mem
 
 # Caches (rapport 03 §3) : lignes de 8 mots, une seule place par adresse (« direct »), étiquette = adresse RÉELLE en SDRAM (banque comprise : changer
 # BANK0/BANK1 ne vide rien). Instructions : 2 048 mots = 256 lignes ; données : 1 024 mots = 128 lignes. Le modèle ne garde que les étiquettes (le
@@ -465,6 +469,7 @@ class IM1:
         self.ic_tag = [SANS_ETIQUETTE] * IC_LIGNES      # étiquette de chaque ligne du cache d'instructions
         self.dc_tag = [SANS_ETIQUETTE] * DC_LIGNES      # idem pour les données
         self.wb_until = 0          # cycle où finit l'écriture en attente vers la SDRAM (une seule peut attendre)
+        self.sw_prec = 0           # 1 : l'instruction d'avant était un SW / SWX écrit en BSRAM (voir sw_mem)
         self._timing = 'actuel'
         if timing is not None:
             self.regler_coeur(timing, isa12, cache, exec_sdram, cache_miss)
@@ -519,14 +524,15 @@ class IM1:
                 raise ValueError(f"{nom} : seulement avec les durées du nouveau cœur (timing = 'nouveau')")
         d = TIMINGS[timing] if isinstance(timing, str) else dict(TIMINGS['actuel'], **timing)
         for n in TIMING_CHAMPS:
-            if d[n] < 1:
-                raise ValueError(f'durée {n} = {d[n]} : au moins 1 cycle')
+            if d[n] < (0 if n == 'sw_mem' else 1):
+                raise ValueError(f'durée {n} = {d[n]} : au moins 1 cycle' if n != 'sw_mem' else f'sw_mem = {d[n]} : au moins 0')
         self.nv = None if actuel else dict(d)
         self.isa12 = defaut if isa12 is None else bool(isa12)
         self.exec_sdram = defaut if exec_sdram is None else bool(exec_sdram)
         self.cache_on = defaut if cache is None else bool(cache)
         self.cache_miss = CACHE_ABSENT if cache_miss is None else int(cache_miss)
         self.vider_caches()
+        self.sw_prec = 0
         self._timing = timing
 
     def vider_caches(self):
@@ -1050,13 +1056,16 @@ class IM1:
             raise Halt(f'HALT à {self.pc:04X}')
         t = self.nv
         pc = self.pc
+        absente = False
         if pc < 0x8000:
             ir = self.mem[pc]
         elif EXT_BASE <= pc < 0xA000:
             ir = self.ext[pc - EXT_BASE]
         elif self.exec_sdram and 0xC000 <= pc < 0xE000:
             real = (self.bank[1] << 13) | (pc & 0x1FFF)
+            c0 = self.cycles
             self._ic_cout(real)
+            absente = self.cycles != c0
             ir = self.sdram_get(real)
         else:
             ir = self.mem[pc & 0x7FFF]
@@ -1071,6 +1080,10 @@ class IM1:
         fn = ir & 7
         r = self.r
         self.instr += 1
+        sp = self.sw_prec                                         # correctifs 2 et 3 : accès mémoire juste après un SW en BSRAM, un cycle d'attente
+        self.sw_prec = 0
+        if sp and not absente and (op == 2 or op == 3 or (op == 13 and self.isa12 and fn <= 1)):
+            self.cycles += t['sw_mem']
         if op <= 1:
             self.cycles += t['alu']
             a = r[rs1]
@@ -1122,7 +1135,9 @@ class IM1:
         elif op == 3:                                             # SW (la valeur est dans le champ rd)
             off = (ir & 0x3F) | (0xFFC0 if ir & 0x20 else 0)
             self.cycles += t['sw']
-            self.write((r[rs1] + off) & MASK, r[rd])
+            ad = (r[rs1] + off) & MASK
+            self.sw_prec = int(BSRAM_SW[0] <= ad < BSRAM_SW[1])
+            self.write(ad, r[rd])
             self.pc = npc
         elif op == 4:                                             # LLI
             self.cycles += t['lli']
@@ -1190,6 +1205,7 @@ class IM1:
                 self.cycles += t['lw_post']
             else:
                 self.cycles += t['sw']
+                self.sw_prec = int(BSRAM_SW[0] <= ad < BSRAM_SW[1])
                 self.write(ad, r[rd])
             self.pc = npc
         elif op == 14 and self.isa12 and ((ir >> 4) & 3) != 3:    # ISA v1.2 : SLLI, SRLI, SRAI (n = bits 3:0) ; Z et N, C = V = 0

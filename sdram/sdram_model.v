@@ -18,6 +18,13 @@
 //    - octets d'écriture non masqués : jamais X ou Z.
 //  Côté lecture, la donnée sort tAC (6 ns) après le front, reste jusqu'à tOH (2 ns) après le suivant, et est
 //  X entre les deux : un contrôleur qui échantillonne au mauvais moment lit du X.
+//  CORRIGÉ le 22/12/2026 (Irchystem, code en SDRAM faux sur la carte) : avec FICHE = 1 (défaut), la donnée d'un READ
+//  pris au front 0 sort tAC après le front CL - 1 et reste jusqu'à tOH après le front CL, comme sur la fiche (c'est la
+//  donnée « du front CL », que le contrôleur prend À ce front). FICHE = 0 : l'ancien modèle, un cycle plus tard (donnée
+//  sortie tAC après le front CL), qui cachait la faute de la lecture de ligne de im1r_sdram.
+//  TENUE = 1 (défaut) : le bus GARDE sa dernière valeur pilotée quand plus personne ne le pilote (capacité des fils,
+//  comme sur la carte : les lectures simples de im1r_sdram, prises après la fenêtre, comptent dessus) ; pilote faible,
+//  que la puce et le contrôleur écrasent. TENUE = 0 : bus en l'air (z).
 //  Le contenu de départ est un motif quelconque (une vraie puce contient n'importe quoi à la mise sous tension).
 // =============================================================================
 `timescale 1ns/1ps
@@ -37,6 +44,8 @@ module em638325_model #(
     parameter real    INIT_NS  = 200_000.0,          // 200 us
     parameter real    REF_WINDOW_NS = 64_000_000.0,  // 64 ms
     parameter integer REF_COUNT = 4096,
+    parameter integer FICHE    = 1,                  // 1 : donnée au front CL - 1 + tAC (fiche) ; 0 : un cycle plus tard (avant le 22/12/2026)
+    parameter integer TENUE    = 1,                  // 1 : le bus garde sa dernière valeur (pilote faible)
     // injection de faute (tests) : à cette adresse (index 21 bits banque/ligne/colonne) les lectures
     // rendent la valeur XOR FAULT_MASK
     parameter integer FAULT_EN   = 0,
@@ -71,12 +80,14 @@ module em638325_model #(
     endtask
 
     // ---------------- Sortie des données (bus partagé avec le contrôleur) ----------------
-    reg [31:0] oe, val;
-    initial begin oe = 32'd0; val = 32'd0; end
+    reg [31:0] oe, val, kval;
+    initial begin oe = 32'd0; val = 32'd0; kval = 32'hFFFF_FFFF; end
     genvar gi;
     generate for (gi = 0; gi < 32; gi = gi + 1) begin : g_dq
         assign dq[gi] = oe[gi] ? val[gi] : 1'bz;
+        assign (weak0, weak1) dq[gi] = (TENUE != 0) ? kval[gi] : 1'bz;   // tenue du bus
     end endgenerate
+    always @(dq) if (^dq !== 1'bx) kval = dq;     // dernière valeur pilotée sans X ni Z
 
     // ---------------- État des banques ----------------
     reg        b_open [0:3];
@@ -258,11 +269,16 @@ module em638325_model #(
         end
 
         // ---------------- Sortie de la donnée lue : CL fronts après la commande ----------------
-        out_now = rd_v[cl];
+        //  FICHE = 1 : la donnée « du front CL » commence à sortir au front CL - 1 (+ tAC) ; DQM (latence 2) est celui du
+        //  front CL - 2, vu ici au front CL - 1 : dqm_h1 (l'ancien modèle, au front CL : dqm_h2).
+        out_now = (FICHE != 0) ? rd_v[cl - 1] : rd_v[cl];
         if (out_now) begin
-            out_mask = {{8{~dqm_h2[3]}}, {8{~dqm_h2[2]}}, {8{~dqm_h2[1]}}, {8{~dqm_h2[0]}}};   // DQM : latence 2
+            if (FICHE != 0)
+                out_mask = {{8{~dqm_h1[3]}}, {8{~dqm_h1[2]}}, {8{~dqm_h1[1]}}, {8{~dqm_h1[0]}}};
+            else
+                out_mask = {{8{~dqm_h2[3]}}, {8{~dqm_h2[2]}}, {8{~dqm_h2[1]}}, {8{~dqm_h2[0]}}};   // DQM : latence 2
             #(TLZ_NS) begin oe = out_mask; val = 32'hxxxxxxxx; end
-            #(TAC_NS - TLZ_NS) val = rd_d[cl];
+            #(TAC_NS - TLZ_NS) val = (FICHE != 0) ? rd_d[cl - 1] : rd_d[cl];
         end else if (oe != 32'd0) begin
             #(TOH_NS) val = 32'hxxxxxxxx;
             #(TAC_NS - TOH_NS) oe = 32'd0;

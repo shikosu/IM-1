@@ -73,6 +73,9 @@ class RefDurees(IM1):
         op, rd, rs1, rs2, fn = ir >> 12, (ir >> 9) & 7, (ir >> 6) & 7, (ir >> 3) & 7, ir & 7
         post = 0
         take = False
+        # correctifs 2 et 3 de la carte CPU : un LW ou un SW juste après un SW écrit en BSRAM (0x0F00-0x8FFF) attend sw_mem cycles
+        attente = t.get('sw_mem', 0) if getattr(self, 'sw_bsram', False) and op in (2, 3) else 0
+        self.sw_bsram = op == 3 and 0x0F00 <= ((self.r[rs1] + ((ir & 0x3F) | (0xFFC0 if ir & 0x20 else 0))) & 0xFFFF) < 0x9000
         if op <= 1:
             pre = t['alu']
         elif op == 2:
@@ -96,7 +99,7 @@ class RefDurees(IM1):
                 pre = t['mul']
         else:
             pre = t['alu']
-        self.cycles += pre - 3
+        self.cycles += pre - 3 + attente
         IM1.step(self)
         self.cycles += post
         if op == 6 and take:

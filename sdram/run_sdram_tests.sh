@@ -26,6 +26,7 @@ if [ $RAPIDE = 1 ]; then
 else
     run "25,2 MHz, CL2, horloge puce inversée (complet, 64 ms)" tb_full -s tb_sdram_ref $SRC tb_sdram_ref.v
 fi
+run "25,2 MHz, CL2, modèle d'avant le 22/12/2026 (FICHE = 0, TENUE = 0, rapide)" tb_q_anc -DTB_QUICK=1 -DTB_MODELE_ANCIEN -s tb_sdram_ref $SRC tb_sdram_ref.v
 
 echo "2) Matrice de fréquences / CL / sens de l'horloge (version rapide)"
 for cfg in "12000000 2 1" "25200000 2 0" "25200000 3 1" "40000000 2 1" "50000000 2 1" "50000000 3 1"; do
@@ -35,11 +36,12 @@ done
 
 echo "3) Auto-test de la carte (calibration, balayages, UART)"
 run "auto-test : 2 passages sans erreur"            tb_sdt   -s tb_sdt_ref $SRC sdt_selftest.v tb_sdt_ref.v
+run "auto-test, modèle d'avant (rd_extra choisi 0)"  tb_sdt_a -DTB_MODELE_ANCIEN -s tb_sdt_ref $SRC sdt_selftest.v tb_sdt_ref.v
 run "auto-test : faute injectée bien détectée"       tb_sdt_f -DTB_FAULT -s tb_sdt_ref $SRC sdt_selftest.v tb_sdt_ref.v
 run "sommet sdt_top complet (PLL simulées)"          tb_sdt_t -DTB_TOP -s tb_sdt_ref sim_stubs.v $SRC sdt_selftest.v sdt_top.v tb_sdt_ref.v
 
 if [ $RAPIDE = 0 ]; then
-    echo "4) Mutants (fautes volontaires dans une copie du contrôleur : le banc doit les détecter)"
+    echo "4) Mutants (fautes volontaires dans une copie du contrôleur : le banc doit les détecter ; modèle d'avant le 22/12/2026)"
     python3 mutants.py > build/mutants.log 2>&1
     tail -3 build/mutants.log
     grep -q "MUTANTS NON DETECTES : 0" build/mutants.log && ok "tous les mutants sont détectés" || { ko "au moins un mutant survit"; grep "PASSE" build/mutants.log | head; }

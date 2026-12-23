@@ -33,7 +33,7 @@ typedef struct Cpu {
     int64_t cycles, instr, hist_cnt, clk_hz;
     int32_t wait_r, wait_w, halt_ir;
     /* durées (cycles) */
-    int32_t t_alu, t_lli, t_mul, t_div, t_div0, t_br, t_br_taken, t_jal, t_jalr, t_sw, t_lw_pre, t_lw_post;
+    int32_t t_alu, t_lli, t_mul, t_div, t_div0, t_br, t_br_taken, t_jal, t_jalr, t_sw, t_lw_pre, t_lw_post, t_sw_mem;
     /* carte graphique : quelles écritures doivent passer par Python */
     int32_t g_present, g_vram, g_attr, g_win, g_mwin, g_fb0;
     uint8_t io_track[256];               /* 1 = registre d'E/S dont la lecture peut figurer dans une boucle d'attente */
@@ -66,6 +66,7 @@ typedef struct Cpu {
     int64_t wb_until;                    /* cycle où finit l'écriture en attente vers la SDRAM */
     int32_t isa12, cache_on, exec_sdram, cache_miss;
     int32_t ic_tag[256], dc_tag[128];    /* -1 = ligne vide */
+    int32_t sw_prec, pad3_;              /* correctifs 2 et 3 : l'instruction d'avant était un SW écrit en BSRAM (t_sw_mem, comme im1emu.py) */
 } Cpu;
 
 /* ============================================================================================================================
@@ -266,12 +267,14 @@ int im1r_run(Cpu *c, int64_t lim_i, int64_t lim_c)
 
     if (c->halted) return EV_HALT;
     while (instr < lim_i && cycles < lim_c) {
-        int ir;
+        int ir, absente = 0;
         if (pc < 0x8000) ir = mem[pc];
         else if (pc >= 0x9000 && pc < 0xA000) ir = ext[pc - 0x9000];
         else if (c->exec_sdram && pc >= 0xC000 && pc < 0xE000) {       /* nouveau cœur : le PC dans la fenêtre 1 de la SDRAM */
             int real = ((int)c->bank[1] << 13) | (pc & 0x1FFF);
+            int64_t c0 = cycles;
             ic_cost(c, &cycles, real);
+            absente = cycles != c0;
             ir = sdram[real];
         } else ir = mem[pc & 0x7FFF];
         c->hist[hc & 63] = (uint16_t)pc;
@@ -281,6 +284,11 @@ int im1r_run(Cpu *c, int64_t lim_i, int64_t lim_c)
         int x_ad = -1;
         if (op == 13 && c->isa12 && fn <= 1) { x_ad = (r[rs1] + r[rs2]) & MASK; op = fn ? 3 : 2; }   /* ISA v1.2 : LWX (fn 0) = LW, SWX (fn 1) = SW, adresse rs1 + rs2 */
         instr++;
+        {   /* correctifs 2 et 3 : LW / LWX / SW / SWX juste après un SW écrit en BSRAM : t_sw_mem cycles d'attente (sauf ligne d'instructions absente) */
+            int sp = c->sw_prec;
+            c->sw_prec = 0;
+            if (sp && !absente && (op == 2 || op == 3)) cycles += c->t_sw_mem;
+        }
         switch (op) {
         case 0: case 1: {
             int a = r[rs1], b, f, y, cc = 0, vv = 0;
@@ -364,6 +372,7 @@ int im1r_run(Cpu *c, int64_t lim_i, int64_t lim_c)
             int ad = x_ad >= 0 ? x_ad : (r[rs1] + off) & MASK;
             int v = r[rd];
             cycles += c->t_sw;
+            c->sw_prec = ad >= 0x0F00 && ad < 0x9000;
             pc = npc;
             c->tr_impure = 1;
             int py = c->watch[ad];

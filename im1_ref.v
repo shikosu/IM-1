@@ -338,6 +338,8 @@ endmodule
 //    division : 18 (1 + 16 itérations + 1 pour écrire rd) ; 1 si le diviseur est nul
 //    mise en route : 1 cycle (DEPART : lecture de l'instruction 0) ; HALT : 1 cycle, halted = 1 au cycle suivant.
 //    Du premier front après le reset à halted = 1 : 1 + somme des durées (HALT compte 1).
+//    Dans im1r_core (correctifs 2 et 3, ECART_SW et ADR_AVANT) : un LW, LWX, SW ou SWX qui suit tout de suite un SW / SWX
+//    écrit en BSRAM (0x0F00–0x8FFF : RAM, VRAM, attributs) attend 1 cycle (d_ready = 0) ; sauf s'il attendait déjà.
 //
 //  Côté données : même contrat que im1r_cpu (voir plus haut), avec deux différences pour les périphériques :
 //    - deux SW de suite donnent d_we = 1 pendant DEUX cycles de suite (deux écritures) ;
@@ -347,9 +349,11 @@ endmodule
 //  Côté instructions : au cycle qui suit i_addr, i_ready = 1 dit que i_data est l'instruction demandée. Tant que
 //  i_ready = 0, le cœur ne fait rien et redemande la même adresse (i_addr = pc). Avec de la RAM seule : i_ready = 1.
 //
-//  Code qui se modifie : un SW exécuté au cycle t écrit la RAM à la fin de t+1 ; l'instruction exécutée en t+3 a été
-//  lue à la fin de t+2 : c'est la 3e après le SW, la première qui voit la nouvelle valeur à coup sûr. Code en SDRAM
-//  (cache d'instructions de im1r_core) : la ligne est oubliée à la fin de t+1, la 2e instruction après le SW est déjà sûre.
+//  Code qui se modifie : dans im1r_core (correctif 3, ADR_AVANT = 1), un SW exécuté au cycle t écrit la RAM à la fin de
+//  t+2 ; l'instruction exécutée en t+4 a été lue à la fin de t+3 : c'est la 4e après le SW, la première qui voit la
+//  nouvelle valeur à coup sûr (la 3e est lue au front même de l'écriture). Avant le correctif 3 (ADR_AVANT = 0) : écriture
+//  à la fin de t+1, 3e instruction. Code en SDRAM (cache d'instructions de im1r_core) : la ligne est oubliée à la fin de
+//  t+1, la 2e instruction après le SW est déjà sûre.
 //
 //  Le contexte d'un programme (PC, registres, drapeaux) est groupé : c'est ce qu'il faudrait doubler pour avoir deux
 //  threads matériels (rapport 03 §5).
@@ -2125,9 +2129,22 @@ endmodule
 //      la même page, l'auto-précharge avec le dernier.
 //    - ln_we = 1 pendant 4 cycles de suite, avec ln_n (n° du groupe de 2 mots) et ln_data ([15:0] = mot pair,
 //      [31:16] = mot impair) ; ln_fin = 1 avec le dernier. rdata ne bouge pas.
-//    - L'échantillonnage ne suit PAS rd_extra. En lecture simple le bus garde la donnée après sa fenêtre, et 0, 1 ou 2 cycles
-//      de retard donnent le bon mot. Ici la donnée suivante arrive au cycle suivant : un cycle de retard lirait le mot
-//      d'à côté. On prend donc l'instant calculé (RD_S), qui est aussi celui de rd_extra = 0, essayé sur la carte.
+//    - Instant de capture d'une ligne (CORRIGÉ le 22/12/2026, Irchystem : code en SDRAM faux sur la carte) : sur le front
+//      DESCENDANT de clk, (RD_S - 1/2) T après le READ, soit 2,5 T = 99,2 ns à 25,2 MHz ; la donnée passe ensuite par
+//      ln_data au front montant RD_S T, comme avant : aucun cycle ne change (ln_we, ln_fin, busy, durées du cœur).
+//      Pourquoi. La puce sort la donnée d'un READ pris à son front 0 de tAC après son front CL - 1 jusqu'à tOH après son
+//      front CL (fiche EM638325 ; c'est la donnée « du front CL »). Avec CL = 2 et l'horloge inversée : de T/2 + T + tAC
+//      = 65,5 ns à T/2 + 2T + tOH = 101,2 ns après le READ, plus les retards de la carte d (horloge qui sort de la LUT
+//      inverseuse, plots). RD_S (plus bas) suppose « CL x T + tAC », un cycle de trop : 3 T = 119 ns tombe APRÈS la
+//      fenêtre. En lecture simple, rien d'autre ne pilote le bus et il garde la donnée (capacité des fils ; rd_extra 0,
+//      1, 2 marchent, 3 échoue : la tenue cède entre 200 et 240 ns). Dans une ligne, les 4 READ se suivent : à 3 T après
+//      le READ k, le bus porte déjà la donnée du READ k + 1. La carte l'a montré : chaque case de la ligne recevait le
+//      groupe suivant et la dernière gardait le sien (CODESDR.IMX : « pas de bonjour, 3119, 3119 », 3119 = 0x0C2F, l'adresse
+//      de retour du RUN du moniteur ; Irchystem : écran bleu). Le modèle sdram/sdram_model.v avait le même cycle de trop
+//      (donnée sortie tAC après le front CL) : la simulation ne pouvait pas le voir.
+//      2,5 T est dans la fenêtre pour -2 ns < d < 33 ns (la faute vue sur la carte dit d < 14 ns), à 6 ns au moins du
+//      READ suivant (105,2 ns + d). Les lectures simples (RD_S + rd_extra, sur le bus tenu) ne changent pas.
+//      Valable à 25,2 MHz, horloge inversée, CL = 2 (la carte CPU) : à refaire pour une autre horloge.
 //    - Durée à 25,2 MHz, contrôleur libre : req au cycle 0, ln_we aux cycles 6 à 9, busy retombe au cycle 9.
 module im1r_sdram #(
     parameter integer LIGNE        = 0,          // 1 : lecture d'une ligne de 8 mots (cache d'instructions)
@@ -2196,6 +2213,11 @@ module im1r_sdram #(
     //   avec une marge RD_MARGIN_PS. Valable tant que la fenêtre de donnée valide (T + tOH - tAC) contient
     //   un front de clk : vrai jusqu'à environ 50 MHz avec l'horloge inversée. Au-delà, il faut décaler la
     //   phase de l'horloge de la puce avec une PLL (rapport 08 §10).
+    //   ATTENTION (22/12/2026) : « CL x T + tAC » a un cycle de trop. La donnée d'un READ sort tAC après le front CL - 1 de
+    //   la puce et reste jusqu'à tOH après le front CL. RD_S tombe donc juste APRÈS la fenêtre : les lectures simples
+    //   marchent parce que le bus garde la donnée (essai du 06/12 : rd_extra 0 à 2), pas parce que l'instant est dans
+    //   la fenêtre. RD_S est gardé tel quel pour elles (réglage essayé sur la carte) ; la lecture d'une ligne, où le
+    //   READ suivant arrive un cycle après, prend sa donnée sur le front descendant d'avant (voir l'en-tête du module).
     localparam integer PHASE_PS = (SDCLK_INV != 0) ? (PERIOD_PS / 2) : PERIOD_PS;
     localparam integer RD_S     = CAS_LAT + (PHASE_PS + TAC_PS + RD_MARGIN_PS + PERIOD_PS - 1) / PERIOD_PS;
     // Registre de mode : A2-A0 = 000 (BL = 1), A3 = 0 (séquentiel), A6-A4 = CL, A9 = 0, reste 0.
@@ -2372,8 +2394,13 @@ module im1r_sdram #(
         end
     end
 
-    // Donnée d'une ligne : prise à chaque cycle, ln_we dit laquelle est bonne (pas de reset, pas de validation : chemin court)
-    always @(posedge clk) ln_data <= sd_dq_i;
+    // Donnée d'une ligne : prise à chaque cycle, ln_we dit laquelle est bonne (pas de reset, pas de validation : chemin court).
+    // Prise sur le front DESCENDANT (2,5 T après le READ, dans la fenêtre de la puce), puis recopiée au front montant
+    // suivant : ln_data et ln_we restent alignés comme avant (voir l'en-tête : avant le 22/12/2026, ln_data <= sd_dq_i au
+    // front montant, 3 T après le READ, lisait la donnée du READ suivant sur la carte).
+    reg [31:0] ln_dn;
+    always @(negedge clk) ln_dn <= sd_dq_i;
+    always @(posedge clk) ln_data <= ln_dn;
 endmodule
 
 
@@ -2999,7 +3026,14 @@ module im1r_core #(
     parameter        CPU_RAPIDE = `IM1R_RAPIDE_DEFAUT,
     // Avec CPU_RAPIDE = 1 : cache de données pour 0xA000–0xDFFF (1 BSRAM) et écriture en SDRAM qui n'arrête pas le CPU.
     // 0 : LW / SW en SDRAM comme avec CPU_RAPIDE = 0 (le CPU attend la SDRAM). Sans effet avec CPU_RAPIDE = 0.
-    parameter        CACHE_DONNEES = 1
+    parameter        CACHE_DONNEES = 1,
+    // Avec CPU_RAPIDE = 1 (22/12/2026, « cc suivre.c » faux sur la carte) : 1 = jamais deux écritures dans les BSRAM (RAM,
+    // VRAM, attributs) sur deux cycles de suite ; un SW qui suit un SW attend un cycle (sw_sw, plus bas). 0 = comme avant.
+    parameter        ECART_SW = 1,
+    // Avec CPU_RAPIDE = 1 (22/12/2026, « as suivre.s » faux sur la carte, correctif 3) : 1 = une écriture en BSRAM (RAM, VRAM,
+    // attributs) n'est validée qu'un cycle APRÈS que son adresse et sa donnée sont arrivées sur la BSRAM ; un LW, LWX, SW ou SWX
+    // qui suit un SW attend un cycle (sw_sw, plus bas). 0 = comme avant (livraison 2). 1 demande aussi l'attente des SW de suite.
+    parameter        ADR_AVANT = 1
 ) (
     input  wire       clk_pix,
     input  wire       rst_pix_n,          // reset CPU/E-S synchronisé sur clk_pix (PLL + S1)
@@ -3053,8 +3087,10 @@ module im1r_core #(
     localparam  DC = (CPU_RAPIDE != 0) && (CACHE_DONNEES != 0);    // cache de données et écriture en attente
     wire        br_stall;                 // le pont vers la carte E/S fait attendre le CPU (rapport 15)
     wire        gb_stall;                 // le pont vers la carte graphique fait attendre le CPU (rapport 16) : lecture, ou FIFO pleine
-    wire        d_ready = ~(sdr_att | br_stall | gb_stall);
+    wire        sw_sw;                    // accès mémoire juste derrière une écriture en BSRAM : le CPU attend un cycle (ECART_SW, ADR_AVANT, plus bas)
+    wire        d_ready = ~(sdr_att | br_stall | gb_stall | sw_sw);
     wire        i_ready;                  // cœur rapide : 0 = l'instruction demandée n'est pas encore là (cache en remplissage)
+    wire        coeur_halted;             // le cœur est en HALT (halted, plus bas, attend en plus la dernière écriture en BSRAM)
     // Les deux blocs portent le même nom : u_cpu.pc désigne l'adresse d'instruction dans les deux cas (bancs de test).
     generate if (CPU_RAPIDE != 0) begin : u_cpu
         wire [15:0] pc = i_addr;
@@ -3062,7 +3098,7 @@ module im1r_core #(
             .clk(clk_pix), .rst_n(rst_pix_n),
             .i_addr(i_addr), .i_data(i_data), .i_ready(i_ready),
             .d_addr(d_addr), .d_wdata(d_wdata), .d_we(d_we), .d_re(d_re),
-            .d_rdata(d_rdata), .d_ready(d_ready), .halted(halted)
+            .d_rdata(d_rdata), .d_ready(d_ready), .halted(coeur_halted)
         );
     end else begin : u_cpu
         wire [15:0] pc = i_addr;
@@ -3070,7 +3106,7 @@ module im1r_core #(
             .clk(clk_pix), .rst_n(rst_pix_n),
             .i_addr(i_addr), .i_data(i_data),
             .d_addr(d_addr), .d_wdata(d_wdata), .d_we(d_we), .d_re(d_re),
-            .d_rdata(d_rdata), .d_ready(d_ready), .halted(halted)
+            .d_rdata(d_rdata), .d_ready(d_ready), .halted(coeur_halted)
         );
     end endgenerate
 
@@ -3101,29 +3137,64 @@ module im1r_core #(
     // CPU_RAPIDE = 0 : tout comme avant (RAM validée un cycle plus tard, VRAM et attributs dans le cycle de d_we).
     wire vram_we  = d_we & sel_vram & ~sel_attr;
     wire attr_we  = d_we & sel_attr;
+    // Deux SW de suite (cœur rapide) écrivaient la BSRAM sur deux fronts de suite, validation tenue entre les deux. Sur la carte,
+    // la 2e écriture était alors fausse à certaines adresses (22/12/2026, tâche D) : 0x7BD2 après 0x7BD1, bit 15 qui ne passe pas
+    // à 1 avec cpu_rapide_vid1.fs (6 constantes « ADDI …,-k » écrites 32768-k par CC.IMX), adresse de retour fausse dans sorn avec
+    // cpu_rapide_vid0.fs (« \n » perdus). La RTL est juste (même SUIVRE.S que l'émulateur) : c'est la BSRAM réelle. Une écriture
+    // isolée au même endroit, même bit, même sens, passe. Ici : si une écriture en BSRAM a lieu dans ce cycle (d_we vient d'un SW)
+    // et que l'instruction présente est encore un SW (ou SWX), d_ready = 0 un cycle ; la BSRAM voit une lecture entre les deux
+    // écritures. Coût : 1 cycle par SW qui suit un SW en RAM (pendant ce cycle d_we = 0 : l'attente ne dure jamais plus d'un cycle).
+    // La dépendance à i_data est sans danger : d_we = 1 veut dire que le cycle d'avant a exécuté un SW, donc état EXEC ici.
+    //
+    // Correctif 3 (ADR_AVANT, 22/12/2026, Irchystem : « as suivre.s » donnait « instruction inconnue » sur la carte). Dans la boucle de
+    // tassement de cherche() d'AS, « LW R3,3(R6) » (pile, rangée haute de la RAM, 0x7BF0) puis « SWX R5,R2,R1 » (0x3A81, rangée basse) :
+    // le SWX n'écrivait rien du tout, les 16 bits ensemble, pour certains couples d'adresses (PACKD : A = 0x7BF2, 0x7BF0, 0x7BDE, 0x7BDC,
+    // 0x7BD6 ; B = 0x3A81, 0x3A82), toujours les mêmes. Ni ancienne donnée ni écriture partie ailleurs (vidage de la carte) ; la RTL et
+    // le timing sont justes. Ce qui reste commun aux trois fautes (écriture fantôme, ECART_SW, celle-ci) : la BSRAM écrit au front où son
+    // adresse vient de changer. Ici, plus jamais : la validation passe par un 2e étage sur front descendant (ram_n2, vram_n2, attr_n2),
+    // l'écriture a lieu un cycle plus tard ; pendant le cycle d'avant, la BSRAM LIT déjà à l'adresse de l'écriture (même adresse, même
+    // donnée, validation à 0). Pour que l'adresse ne bouge pas avant l'écriture, un LW, LWX, SW ou SWX qui suit un SW en BSRAM attend un
+    // cycle (d_addr et d_wdata ne changent qu'à l'exécution d'un LW / SW). Coût : 1 cycle par SW suivi d'un LW / LWX (SW suivi d'un SW :
+    // déjà 1 avec ECART_SW, inchangé). Une lecture qui suit voit la donnée écrite (l'écriture a lieu avant sa lecture). Code qui se
+    // modifie en RAM : sûr à partir de la 4e instruction après le SW (3e avant), l'écriture arrivant un cycle plus tard.
+    wire i_sw = (i_data[15:12] == 4'h3) | ((i_data[15:12] == 4'hD) & (i_data[2:0] == 3'b001));
+    wire i_lw = (i_data[15:12] == 4'h2) | ((i_data[15:12] == 4'hD) & (i_data[2:0] == 3'b000));
+    assign sw_sw = (CPU_RAPIDE != 0) && (ram_we | vram_we | attr_we) &&
+                   ((((ECART_SW != 0) || (ADR_AVANT != 0)) && i_sw) || ((ADR_AVANT != 0) && i_lw));
     wire        ram_b_we, vram_b_we, attr_b_we;    // validations vues par les BSRAM
     wire [14:0] mem_addr;                          // adresse et donnée vues par les BSRAM
     wire [15:0] mem_wdata;
+    wire        ecr_att;                           // correctif 3 : une écriture en BSRAM n'est pas encore faite
     generate if (CPU_RAPIDE != 0) begin : g_mem_n
         reg        ram_n, vram_n, attr_n;
+        reg        ram_n2, vram_n2, attr_n2;      // correctif 3 : la validation, un cycle plus tard
         reg [14:0] a_n;
         reg [15:0] d_n;
         always @(negedge clk_pix or negedge rst_pix_n)
-            if (!rst_pix_n) begin ram_n <= 1'b0; vram_n <= 1'b0; attr_n <= 1'b0; end
-            else begin ram_n <= ram_we; vram_n <= vram_we; attr_n <= attr_we; end
+            if (!rst_pix_n) begin ram_n <= 1'b0; vram_n <= 1'b0; attr_n <= 1'b0; ram_n2 <= 1'b0; vram_n2 <= 1'b0; attr_n2 <= 1'b0; end
+            else begin
+                ram_n  <= ram_we; vram_n  <= vram_we; attr_n  <= attr_we;
+                ram_n2 <= ram_n;  vram_n2 <= vram_n;  attr_n2 <= attr_n;
+            end
         always @(negedge clk_pix) begin a_n <= d_addr[14:0]; d_n <= d_wdata; end
-        assign ram_b_we  = ram_n;
-        assign vram_b_we = vram_n;
-        assign attr_b_we = attr_n;
+        assign ram_b_we  = (ADR_AVANT != 0) ? ram_n2  : ram_n;
+        assign vram_b_we = (ADR_AVANT != 0) ? vram_n2 : vram_n;
+        assign attr_b_we = (ADR_AVANT != 0) ? attr_n2 : attr_n;
         assign mem_addr  = a_n;
         assign mem_wdata = d_n;
+        assign ecr_att   = (ADR_AVANT != 0) & (ram_n | vram_n | attr_n | ram_n2 | vram_n2 | attr_n2);
     end else begin : g_mem_q
         assign ram_b_we  = ram_we_q;
         assign vram_b_we = vram_we;
         assign attr_b_we = attr_we;
         assign mem_addr  = d_addr[14:0];
         assign mem_wdata = d_wdata;
+        assign ecr_att   = 1'b0;
     end endgenerate
+    // halted (LEDs, bancs de test) : avec le correctif 3, un SW juste avant le HALT écrit la BSRAM un cycle APRÈS l'arrêt du cœur ;
+    // halted attend que cette écriture soit faite (au plus 2 cycles), pour qu'à halted = 1 la mémoire soit, comme avant, définitive.
+    // Le cœur, lui, s'arrête au même instant qu'avant (aucune durée ne change).
+    assign halted = coeur_halted & ~ecr_att;
     // Registres distants (carte E/S, rapport 15) : choisis par le 2e chiffre hexa de l'adresse (0xF0n_)
     wire io_remote = sel_io & REMOTE_MASK[d_addr[7:4]];
     // Carte graphique (rapport 16 §5.3) : registres 0xF0n_ choisis par GFX_MASK, et fenêtre 0xE000–0xEFFF si GFX_WIN = 1

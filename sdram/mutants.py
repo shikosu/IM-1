@@ -5,6 +5,11 @@
 #
 #   python3 mutants.py            lance tous les mutants
 #   python3 mutants.py M4 M9      lance ceux-là seulement
+#
+# Les mutants tournent avec le modèle d'avant le 22/12/2026 (-DTB_MODELE_ANCIEN : FICHE = 0, TENUE = 0), le plus
+# strict sur l'instant d'échantillonnage. Le modèle corrigé (défaut) sort la donnée un cycle plus tôt, comme la
+# puce (fiche) et comme la carte (rd_extra = 0, 1 et 2 marchent) : prendre la donnée un cycle trop tôt (M09) y
+# rend encore la bonne valeur, ce n'est donc pas une faute visible avec lui.
 import os, subprocess, sys, re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -70,7 +75,7 @@ def run(m, only_full_sim=False):
     mv = os.path.join(BUILD, "mut_%s.v" % name)
     open(mv, "w", encoding="utf-8").write(mut)
     exe = os.path.join(BUILD, "mut_%s" % name)
-    defs = ["-DTB_CLK_HZ=%d" % freq, "-DTB_CL=%d" % cl, "-DTB_SDCLK_INV=%d" % inv]
+    defs = ["-DTB_CLK_HZ=%d" % freq, "-DTB_CL=%d" % cl, "-DTB_SDCLK_INV=%d" % inv, "-DTB_MODELE_ANCIEN"]
     if mode == "q":
         defs.append("-DTB_QUICK=1")
     cmd = ["iverilog", "-g2005", "-s", "tb_sdram_ref", "-o", exe] + defs + [
