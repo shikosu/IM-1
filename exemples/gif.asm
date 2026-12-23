@@ -6,6 +6,8 @@
 ;  puis jouées EN BOUCLE sans plus toucher à la carte, jusqu'à une touche.
 ;
 ;  Lancement :  gif femme.ima   ou   run gif.imx femme.ima        (une touche = arrêt ; à la fin, un bilan s'affiche)
+;  Un nombre après le nom (« gif femme.ima 128 ») : la 1re banque de SDRAM des images, au lieu de 32. Irchystem s'en sert pour ne
+;  pas écraser son noyau et ses programmes (son rapport 09). Trop d'images pour les banques jusqu'à 503 : refusé, erreur 200A.
 ;  La commande « gif » du moniteur (extension 0x9000) lance simplement « run gif.imx » : GIF.IMX doit être sur la carte.
 ;  Fabriquer GIF.IMX :  python3 outils/mkimx.py exemples/gif.asm exemples/GIF.IMX
 ;
@@ -44,7 +46,7 @@
 .equ WIN1,    0xC000          ; fenêtre SDRAM 1 (BANK1)
 .equ BANKR,   0xF060          ; +0 BANK0, +1 BANK1
 .equ FBBANK,  504             ; 1re banque de l'image affichable 0 (FB_BANK0 du cœur) ; l'image 1 est en 506
-.equ GB,      32              ; 1re banque des images du GIF
+.equ GB,      32              ; 1re banque des images du GIF (sauf si la ligne en donne une autre : GBV)
 .equ IO,      0xF000          ; +0x00 KBD_STATUS, +0x01 KBD_DATA, +0x12 VID_MODE, +0x13 VID_COLORS, +0x14 VID_FRAME, +0x15 FB_SHOW, +0x16/0x17 palette
 .equ UART_ST, 0xF040
 .equ LINKST,  0xF0F0          ; LINK_STAT (local) : [2] = carte graphique présente (rapport 16 §5.5)
@@ -58,6 +60,7 @@
 .equ MAXN,    224
 
 ; ---- variables : décalages par rapport à R4 (de -32 à 31) ----
+.equ GBV,    -1               ; 1re banque des images : GB, ou le nombre donné après le nom
 .equ WLEFT,  0                ; (flux) mots restant à lire dans le secteur en cours
 .equ ACTIVE, 1                ; (flux) 1 = une lecture CMD18 est en cours
 .equ EN,     2                ; (flux) (2) secteurs du morceau en cours pas encore commencés
@@ -92,6 +95,7 @@
 .equ E_FRAG, 0x2004           ; fichier en plus de 62 morceaux
 .equ E_FAT,  0x2005           ; chaîne de clusters incohérente
 .equ E_HDR,  0x2006           ; ce n'est pas un .IMA 256 × 144
+.equ E_BIG,  0x200A           ; plus d'images que de banques libres
 .equ E_SIZE, 0x2008           ; fichier plus court que ce que dit l'en-tête
 
 start:  PUSH R7
@@ -140,6 +144,26 @@ nm_lp:  LW   R1, 0(R3)
         ADDI R3, R3, 1
         J    nm_lp
 nm_end: SW   R0, 0(R2)
+        ; ---- un nombre après le nom : la 1re banque des images (sinon GB) ----
+nb_sp:  LW   R1, 0(R3)
+        BNEI R1, 32, R7, nb_c
+        ADDI R3, R3, 1
+        J    nb_sp
+nb_c:   MOV  R2, R0
+nb_lp:  LW   R1, 0(R3)
+        LLI  R7, 48
+        SUB  R1, R1, R7
+        LLI  R7, 10
+        CMP  R1, R7
+        BGEU nb_f
+        MUL  R2, R2, R7
+        ADD  R2, R2, R1
+        ADDI R3, R3, 1
+        J    nb_lp
+nb_f:   TST  R2
+        BNE  nb_ok
+        LLI  R2, GB
+nb_ok:  SW   R2, GBV(R4)
         ; ---- le moniteur trouve le fichier : monter, nom, taille ----
         MOV  R1, R0
         CALL api
@@ -206,6 +230,16 @@ hd_lp:  CALL getw
         CMP  R1, R2
         BGEU go_hdr
         SW   R1, NF(R4)
+        ADD  R2, R1, R1           ; les 2 N banques doivent finir avant l'image affichable (FBBANK)
+        LW   R3, GBV(R4)
+        ADD  R2, R2, R3
+        LI   R3, FBBANK+1
+        CMP  R2, R3
+        BLTU big_ok
+        LI   R1, E_BIG
+        SW   R1, ERR(R4)
+        J    done
+big_ok:
         ; ---- chaque durée : 1 à 255 balayages ----
         LI   R2, HDR+32
         ADD  R7, R2, R1           ; fin = HDR + 32 + N (R1 = N)
@@ -244,7 +278,7 @@ sz_ok:
         SW   R0, LDF(R4)          ; image n° 0
 ld_f:   LW   R1, LDF(R4)
         ADD  R1, R1, R1
-        LLI  R2, GB
+        LW   R2, GBV(R4)
         ADD  R1, R1, R2           ; banque = GB + 2 × image
         PUSH R1
         LI   R2, 8192
@@ -425,6 +459,12 @@ dn_e:   LW   R1, ERR(R4)
         CALL puts
         LW   R1, ERR(R4)
         CALL phex
+        LW   R1, ERR(R4)
+        LI   R2, E_BIG
+        CMP  R1, R2
+        BNE  dn_nl
+        LI   R1, m_big
+        CALL puts
 dn_nl:  LLI  R1, 13
         CALL putc
         POP  R7
@@ -482,7 +522,7 @@ ls_lp:  CALL getw                 ; R1 = mot (R2 détruit, R3 préservé)
 ;   Boucle déroulée 16 fois : 16 LW + 16 SW ≈ 330 cycles pour 16 mots, soit ≈ 8 ms l'image. Détruit R1-R3 (R7 est sauvé).
 cpf:    PUSH R7
         ADD  R1, R1, R1
-        LLI  R3, GB
+        LW   R3, GBV(R4)
         ADD  R1, R1, R3
         SW   R1, CSRC(R4)         ; banque source
         ADD  R2, R2, R2
@@ -566,3 +606,4 @@ m_res3: .string " tour(s), "
 m_res4: .string " en retard"
 m_stop: .string " (arrete)"
 m_err:  .string " - erreur "
+m_big:  .string " : trop d'images"
