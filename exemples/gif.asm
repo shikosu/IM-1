@@ -5,6 +5,9 @@
 ;  les N images (256 × 144, 16 couleurs par pixel, palette programmable) sont d'abord chargées UNE FOIS dans la SDRAM,
 ;  puis jouées EN BOUCLE sans plus toucher à la carte, jusqu'à une touche.
 ;
+;  Deux sortes de .IMA : 16 couleurs (décrit ici, sans carte graphique) et 65 536 couleurs jusqu'à 1280 × 720 pour la carte graphique
+;  (« IMA2 » : outils/anim.asm, inclus à la fin ; la suite de cet en-tête ne parle que des 16 couleurs).
+;
 ;  Lancement :  gif femme.ima   ou   run gif.imx femme.ima        (une touche = arrêt ; à la fin, un bilan s'affiche)
 ;  La commande « gif » du moniteur (extension 0x9000) lance simplement « run gif.imx » : GIF.IMX doit être sur la carte.
 ;  Fabriquer GIF.IMX :  python3 outils/mkimx.py exemples/gif.asm exemples/GIF.IMX
@@ -188,20 +191,21 @@ hd_lp:  CALL getw
         CMP  R1, R2
         BNE  go_hdr
         LW   R1, 1(R3)
+        BEQI R1, 0x4132, R2, hd_n ; 'A2' : 65 536 couleurs
         LI   R2, 0x4131           ; 'A1'
         CMP  R1, R2
-        BNE  go_hdr
+        BNE  go_hdr2
         LW   R1, 3(R3)
         LI   R2, 256
         CMP  R1, R2
-        BNE  go_hdr
+        BNE  go_hdr2
         LW   R1, 4(R3)
         LLI  R2, 144
         CMP  R1, R2
-        BNE  go_hdr
-        LW   R1, 5(R3)            ; nombre d'images : 1 à MAXN
+        BNE  go_hdr2
+hd_n:   LW   R1, 5(R3)            ; nombre d'images : 1 à MAXN
         TST  R1
-        BEQ  go_hdr
+        BEQ  go_hdr2
         LI   R2, MAXN+1
         CMP  R1, R2
         BGEU go_hdr
@@ -211,15 +215,20 @@ hd_lp:  CALL getw
         ADD  R7, R2, R1           ; fin = HDR + 32 + N (R1 = N)
 du_lp:  LW   R1, 0(R2)
         TST  R1
-        BEQ  go_hdr
+        BEQ  go_hdr2
         LI   R3, 256
         CMP  R1, R3
         BGEU go_hdr
         ADDI R2, R2, 1
         CMP  R2, R7
         BNE  du_lp
+        LI   R3, HDR
+        LW   R1, 1(R3)
+        BNEI R1, 0x4132, R2, sz_1
+        JAL  a2                   ; 65 536 couleurs : la suite est dans anim.asm
+go_hdr2: JAL e_hdr
         ; ---- le fichier est-il assez long ? taille ≥ 512 + N × 18 432 octets ----
-        LW   R1, NF(R4)
+sz_1:   LW   R1, NF(R4)
         LI   R2, 18432
         MUL  R3, R1, R2           ; produit, mot bas
         MULHU R1, R1, R2          ; produit, mot haut
@@ -554,6 +563,7 @@ cp_end: POP  R7
         RET
 
 ; ============================================================ lecture du flux, appels au moniteur
+.include "../outils/anim.asm"
 .include "../outils/sdstream.asm"
 
 ; ---- messages (ASCII : ils passent aussi par le terminal série) ----

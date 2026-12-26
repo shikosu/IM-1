@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """im1convert.py : le moteur de l'appli « IM-1 Convert ». Il reste ouvert et exécute les ordres de l'appli avec les
-convertisseurs du projet (mkimv, mkfilm, mkgif, mkgfximg, mkimx), sans refaire leur travail.
+convertisseurs du projet (mkimv, mkfilm, mkgif, mkanim, mkgfximg, mkimx), sans refaire leur travail.
 
 Dialogue : une ligne = un objet JSON, dans les deux sens (ordres sur l'entrée standard, réponses sur la sortie standard,
 messages de mise au point sur la sortie d'erreur). Fermer l'entrée standard arrête le moteur et ce qu'il est en train de faire.
@@ -48,7 +48,7 @@ os.environ['PATH'] = os.pathsep.join([os.environ.get('PATH', ''), '/opt/homebrew
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
-import im1send, mkfilm, mkgfximg, mkgif, mkimv, mkimx
+import im1send, mkanim, mkfilm, mkgfximg, mkgif, mkimv, mkimx
 from im1asm import AsmError
 
 COTE_MAX = 960                      # l'image d'origine est réduite à cette taille pour l'aperçu
@@ -65,16 +65,17 @@ OPTIONS = {                         # valeurs par défaut = le profil normal de 
                   simplicite=0.3, stabilite=1.0, trame_case='seuil',                                           # mode case
                   trame='bayer', seuil=128, melange='', couleurs='0:F',                                        # mode nb
                   son=True, clair=False, gain=0.0, passe_haut=0, dither=False),
-    'gif': dict(cadrage='zoom', marge=0.03, reduction='boite', fond=''),
-    'anim': dict(debut=0.0, duree=5.0, fps=15, cadrage='entier', marge=0.03, reduction='boite', fond='0,0,0'),       # fond noir : celui d'un film
+    'gif': dict(definition='auto', cadrage='zoom', marge=0.03, reduction='boite', fond=''),
+    'anim': dict(definition='auto', debut=0.0, duree=5.0, fps=15, cadrage='entier', marge=0.03, reduction='boite', fond='0,0,0'),       # fond noir : celui d'un film
     'image': dict(cadrage='cadrer', tramage='aucun', largeur=mkgfximg.W0, hauteur=mkgfximg.H0),
     'asm': {},
 }
 CHOIX = {
     ('video', 'mode'): ('film', 'pixel', 'case', 'nb'), ('video', 'trame'): ('seuil', 'bayer', 'ed'),
     ('video', 'trame_case'): ('seuil', 'bayer'),
-    ('gif', 'cadrage'): ('zoom', 'entier'), ('gif', 'reduction'): ('boite', 'lanczos', 'bilineaire'),
-    ('anim', 'cadrage'): ('zoom', 'entier'), ('anim', 'reduction'): ('boite', 'lanczos', 'bilineaire'),
+    ('gif', 'cadrage'): ('zoom', 'entier'), ('gif', 'reduction'): ('boite', 'lanczos', 'bilineaire', 'pixels'),
+    ('anim', 'cadrage'): ('zoom', 'entier'), ('anim', 'reduction'): ('boite', 'lanczos', 'bilineaire', 'pixels'),
+    ('gif', 'definition'): ('auto', *mkanim.MODES, '16'), ('anim', 'definition'): ('auto', *mkanim.MODES, '16'),    # 16 : 256 × 144 en 16 couleurs
     ('image', 'cadrage'): ('cadrer', 'entier', 'etirer'), ('image', 'tramage'): ('aucun', 'bayer', 'floyd'),
 }
 BORNES = {                          # (minimum, maximum) des nombres
@@ -355,8 +356,13 @@ def gif_calcule(tache, f, o, genre):
         raise Erreur('demande', 'option fond : trois nombres de 0 à 255')
     video = {n: o[n] for n in ('debut', 'duree', 'fps')} if genre == 'anim' else None
     return gifs((cle_fichier(f), genre, *o.values()),
-                lambda: mkgif.calculer(f, o['cadrage'], o['marge'], o['reduction'], fond, video=video,
+                lambda: mkgif.calculer(f, o['cadrage'], o['marge'], o['reduction'], fond, video=video, definition=o['definition'],
                                        progres=lambda fait, total: tache.progres('images', fait, total)))
+
+
+def rendu_anim(c, k):
+    """Image k d'une animation calculée -> RVB, telle que l'IM-1 l'affichera."""
+    return mkanim.rvb(c['images'][k]) if 'images' in c else mkgif.rendre_rgb(c['frames'][k], c['pal'])
 
 
 def apercu_anim(tache, f, o, t):
@@ -374,11 +380,15 @@ def apercu_anim(tache, f, o, t):
             break
     tache.envoyer('original', png=o_png)
     if dedans:
-        idx = c['frames'][k]
+        rgb = rendu_anim(c, k)
     else:
         im = mkgif.read_video(f, t, 1 / o['fps'], o['fps'], c['fond'])[0][0]
-        idx = mkgif.appliquer_palette(mkgif.decouper(im, c['fen'], c['fond'], o['reduction']), c['pal'])
-    return mkgif.rendre_rgb(idx, c['pal']), dict(temps=t, images=c['n'], **(dict(image=k) if dedans else {}))
+        if 'images' in c:
+            m = mkanim.MODES[c['definition']]
+            rgb = mkanim.rvb(mkanim.image565(mkanim.blocs(mkgif.decouper(im, c['fen'], c['fond'], o['reduction'], (m['w'], m['h'])), m), m))
+        else:
+            rgb = mkgif.rendre_rgb(mkgif.appliquer_palette(mkgif.decouper(im, c['fen'], c['fond'], o['reduction']), c['pal']), c['pal'])
+    return rgb, dict(temps=t, images=c['n'], **(dict(image=k) if dedans else {}))
 
 
 def cmd_apercu(tache, d, f, genre):
@@ -421,15 +431,16 @@ def cmd_apercu(tache, d, f, genre):
         while balayage >= c['scans'][k]:
             balayage -= c['scans'][k]
             k += 1
+        source = c['garde'][k] if 'garde' in c else k           # les images d'un seul balayage sont sautées
 
         def original():
             with Image.open(f) as im:
-                im.seek(k)
+                im.seek(source)
                 im = im.convert('RGBA')
                 im.thumbnail((COTE_MAX, COTE_MAX))
                 return png(im)
-        tache.envoyer('original', png=originaux((cle_fichier(f), k), original))
-        rgb = mkgif.rendre_rgb(c['frames'][k], c['pal'])
+        tache.envoyer('original', png=originaux((cle_fichier(f), source), original))
+        rgb = rendu_anim(c, k)
         extra = dict(image=k, images=c['n'])
     else:
         def original():
@@ -491,7 +502,9 @@ ECHAUFFEMENT = 1.0                  # secondes converties avant l'extrait puis j
 
 def ecrire_film(images, fps, son, largeur, hauteur, sortie):
     """Images RVB + son 15 750 Hz (octets non signés) -> .mov. Chaque pixel de l'IM-1 devient un carré de 4 × 4 : la
-    compression vidéo, qui range une couleur pour 2 × 2 pixels, ne peut pas mélanger les couleurs de deux pixels voisins."""
+    compression vidéo, qui range une couleur pour 2 × 2 pixels, ne peut pas mélanger les couleurs de deux pixels voisins.
+    (2 × 2 en 640 × 360 ; rien en 1280 × 720, le film serait trop gros à lire.)"""
+    zoom = max(1, min(4, 1280 // largeur))
     audio = sortie + '.u8'
     try:
         entrees, sons = [], []
@@ -501,7 +514,7 @@ def ecrire_film(images, fps, son, largeur, hauteur, sortie):
             entrees = ['-f', 'u8', '-ar', str(mkimv.FS), '-ac', '1', '-i', audio]
             sons = ['-c:a', 'pcm_s16le', '-ar', '48000']
         p = subprocess.Popen([mkimv.ffmpeg_path(), '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{largeur}x{hauteur}',
-                              '-r', str(fps), '-i', '-', *entrees, '-vf', 'scale=iw*4:ih*4:flags=neighbor:out_color_matrix=bt709:out_range=tv',
+                              '-r', str(fps), '-i', '-', *entrees, '-vf', f'scale=iw*{zoom}:ih*{zoom}:flags=neighbor:out_color_matrix=bt709:out_range=tv',
                               '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '10', '-pix_fmt', 'yuv420p', '-colorspace', 'bt709',
                               '-color_primaries', 'bt709', '-color_trc', 'bt709', *sons, sortie], stdin=subprocess.PIPE)
         try:
@@ -561,10 +574,10 @@ def cmd_extrait(tache, d, f, genre):
         def images():
             for k, n in enumerate(c['scans']):
                 tache.progres('extrait', k + 1, c['n'])
-                im = mkgif.rendre_rgb(c['frames'][k], c['pal'])
+                im = rendu_anim(c, k)
                 for _ in range(n):
                     yield im
-        ecrire_film(images(), mkgif.SCANS_PER_S, b'', mkgif.W, mkgif.H, film)
+        ecrire_film(images(), mkgif.SCANS_PER_S, b'', c.get('w', mkgif.W), c.get('h', mkgif.H), film)
         return dict(video=film, debut=0, secondes=sum(c['scans']) / mkgif.SCANS_PER_S, son=False)
 
     fps, duree = o['fps'], analyse(f)['duree']
@@ -617,8 +630,11 @@ def cmd_convertir(tache, d, f, genre):
             res = convertir_video(tache, f, o, part)
         elif genre in ('gif', 'anim'):
             c = gif_calcule(tache, f, o, genre)
-            mkgif.ecrire_ima(part, c['frames'], c['pal'], c['bord'], c['scans'])
-            res = dict(images=c['n'])
+            if 'images' in c:
+                mkanim.ecrire(part, c)
+            else:
+                mkgif.ecrire_ima(part, c['frames'], c['pal'], c['bord'], c['scans'])
+            res = dict(images=c['n'], largeur=c.get('w', mkgif.W), hauteur=c.get('h', mkgif.H))
         else:
             if genre == 'image':
                 data = mkgfximg.pack(mkgfximg.convert(f, o['largeur'], o['hauteur'], o['cadrage'], o['tramage']))

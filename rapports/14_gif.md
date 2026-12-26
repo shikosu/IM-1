@@ -2,6 +2,8 @@
 
 > Statut : **v1.0 (09/12/2026)**. Convertisseur et lecteur écrits et **vérifiés dans l'émulateur** (images, durées, double tampon, erreurs). **Pas encore essayé sur la carte.** La commande `gif` du moniteur est faite et testée dans l'émulateur (§5) ; il reste la synthèse Gowin.
 
+> **26/12/2026 : GIF en 65 536 couleurs, jusqu'à 1280 × 720, sur la carte graphique : voir le §7.** Les §0 à §6 décrivent le format 16 couleurs, toujours lisible (`--definition 16`).
+
 ---
 
 ## 0. Ce que tu as demandé et ce qu'on a choisi
@@ -175,3 +177,34 @@ Tests : `python3 outils/test_gif_emu.py` (`run gif.imx …`) et `GIF_CMD=1 pytho
 | `outils/test_gif_emu.py` | tests de l'émulateur (`GIF_ROM=1` : la commande `gif` de la ROM) |
 | `outils/gif_ext.py` | fabrique la version « lecteur dans la ROM » (abandonnée : trop grande, §5) |
 | `Claude outputs/gif_FemmeSoule_planche.png`, `gif_FEMME_ima_apercu.png` | aperçus de la conversion |
+
+---
+
+## 7. 65 536 couleurs, jusqu'à 1280 × 720 (26/12/2026)
+
+> Vérifié dans l'émulateur, puis **essayé sur la vraie IM-1 le 26/12/2026 : `FEMME.IMA` en 1280 × 720 marche** (640 × 360 et 320 × 180 : émulateur seulement). Aucune resynthèse : seul `GIF.IMX` change.
+
+| Définition | Affichage | Images affichables | Place pour les blocs |
+|---|---|---|---|
+| 1280 × 720 | × 1 | 2 | 35 680 (2,5 images entières) |
+| 640 × 360 | × 2 | 2 | 57 760 (16 images) |
+| 320 × 180 | × 4 (textures, comme `film.asm`) | 3 | 51 200 (56 images) |
+
+**Le problème.** La SDRAM de la carte graphique fait 4 M mots, et une image 1280 × 720 en prend 921 600. Garder toutes les images est impossible.
+
+**La solution.** L'image est coupée en blocs de 8 × 8 pixels. Chaque bloc différent est gardé une seule fois (la réserve), et chaque image devient une liste de commandes `BLIT` et `FILL_RECT` (rapport 16 §10.2) qui ne refait que les blocs changés. Le CPU recopie ces listes vers la carte graphique, il ne touche à aucun pixel.
+
+**Double tampon.** L'image cachée a 2 images de retard : le lecteur joue la liste k − 1, puis la liste k.
+
+**Choix automatique.** 1280 × 720 est essayé si la fenêtre découpée fait plus de 960 pixels de large, puis 640 × 360, puis 320 × 180. Pour chacune, un bloc presque identique au précédent peut être laissé tel quel (seuil), au plus juste. Une définition est refusée si les blocs ne tiennent pas, ou si le dessin est trop long pour la durée des images. Les images d'un seul balayage (GIF à 50 images/s) sont regroupées par deux.
+
+**Mesures dans l'émulateur** (40 cycles par rafale SDRAM) :
+
+| Animation | Résultat | Fichier | Chargement | Travail par image |
+|---|---|---|---|---|
+| `FemmeSoule_Standby_C07.gif` | 1280 × 720, aucune perte | 3,1 Mo | 5,4 s | 13,8 ms au plus |
+| Extrait de film, 75 images | 640 × 360, seuil 3 | 6,9 Mo | 11,9 s | 17,1 ms au plus |
+
+Codes d'erreur : `0x2006` en-tête invalide (un ancien `GIF.IMX` donne aussi ce code avec un nouveau `.IMA`), `0x2008` fichier trop court, `0x2009` pas de carte graphique.
+
+Fichiers : `outils/mkanim.py` (format et calcul), `outils/anim.asm` (lecteur, inclus par `gif.asm`), `outils/test_anim_emu.py`.
