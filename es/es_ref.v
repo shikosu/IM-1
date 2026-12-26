@@ -25,7 +25,9 @@
 //                             lecture (même ordre, la lecture les remet à 0), [8] souris prête ; 0 sans souris
 //    0xF004  SOU_X        L   somme de tous les déplacements, droite = +, modulo 65 536 (la lecture ne change rien)
 //    0xF005  SOU_Y        L   pareil, bas = +
-//    0xF006, 0xF007           réservés (0)
+//    0xF006  SOU_Z        L   molette : somme des octets 3 (signés) des rapports, un cran vers l'avant = +1, modulo 65 536
+//    0xF007  SOU_RAP      L   dernier rapport de la souris (diagnostic) : [3:0] longueur en octets (15 : 15 ou plus ; 0 : aucun rapport),
+//                             [15:8] octet 3 tel quel (0 s'il manque) ; 0 sans souris
 //    0xF008-0xF00F TOUCHES L  touche de code HID c (4 à 0x6F) enfoncée : bit c & 15 du mot 0xF008 + (c >> 4) ; 0xF00F [7:0] : octet
 //                             des modificateurs ; tout à 0 sans clavier
 //  Les hôtes USB (usb_host_es.v, écrit à la main depuis l'étape 5) tournent sur 48 MHz, produits par une PLL à partir du
@@ -74,7 +76,7 @@
 //  Contenu :
 //    1. im1es_link    esclave du bus (réception des paquets, réponse, ACK)
 //    2. im1es_core    registres de la carte + LEDs ; sans primitive Gowin (simulable tel quel)
-//    2b. im1es_entrees  souris et état des touches : rapports USB → SOU_ETAT, SOU_X, SOU_Y, TOUCHES (horloge du bus)
+//    2b. im1es_entrees  souris et état des touches : rapports USB → SOU_ETAT, SOU_X, SOU_Y, SOU_Z, SOU_RAP, TOUCHES (horloge du bus)
 //    3. im1es_ws_off  maintient éteinte la LED RGB WS2812 (copie de im1r_ws_off)
 //    3b. im1es_uart   UART 8N1 avec FIFO de réception de 16 octets (copie de im1r_uart de la carte CPU)
 //    4. im1es_top     sommet pour la Tang Nano 20K (brochage : es_ref.cst) ; la PLL 48 MHz est ici
@@ -263,6 +265,7 @@ module im1es_core #(
     wire        w_s1, w_s2, o_s1, o_s2, b_s1, b_s2;       // arbitre de la souris
     wire        sou1, sou2;                               // ce port a la souris
     wire [63:0] rp_data1, rp_data2;                       // rapports entiers
+    wire [3:0]  rp_len1, rp_len2;                         // leur longueur
     wire        rp_sou1, rp_sou2, rp_tgl1, rp_tgl2, rp_ack1, rp_ack2;
     wire        fs1, fs2, enum1, enum2, conn1, conn2, err1, err2, idle1, idle2;
     wire        line_j = idle1;                           // diagnostic LED_MODE 3 : la ligne du port 1 est à J ou K
@@ -288,7 +291,7 @@ module im1es_core #(
         .want_kbd(w_k1), .want_dsk(w_d1), .own_kbd(o_k1), .own_dsk(o_d1), .busy_kbd(b_k1), .busy_dsk(b_d1),
         .want_sou(w_s1), .own_sou(o_s1), .busy_sou(b_s1),
         .ev_data(ev_data1), .ev_tgl(ev_tgl1), .ev_ack_tgl(ev_ack1),
-        .rp_data(rp_data1), .rp_sou(rp_sou1), .rp_tgl(rp_tgl1), .rp_ack_tgl(rp_ack1),
+        .rp_data(rp_data1), .rp_len(rp_len1), .rp_sou(rp_sou1), .rp_tgl(rp_tgl1), .rp_ack_tgl(rp_ack1),
         .step(usb_step), .dtype(dtype1), .sou(sou1), .fs(fs1), .enumerated(enum1), .connected(conn1), .err_seen(err1), .line_idle(idle1),
         .cmd_go(cg1), .cmd_lba(lba_cmd), .cmd_wr(wr_cmd), .txr_idx(txi1), .txr_q(txr_q),
         .dsk_present(dp1), .dsk_ready(dr1), .dsk_busy(db1), .dsk_done(dd1), .dsk_code(dc1), .dsk_sense(ds1), .dsk_size(dz1),
@@ -300,7 +303,7 @@ module im1es_core #(
         .want_kbd(w_k2), .want_dsk(w_d2), .own_kbd(o_k2), .own_dsk(o_d2), .busy_kbd(b_k2), .busy_dsk(b_d2),
         .want_sou(w_s2), .own_sou(o_s2), .busy_sou(b_s2),
         .ev_data(ev_data2), .ev_tgl(ev_tgl2), .ev_ack_tgl(ev_ack2),
-        .rp_data(rp_data2), .rp_sou(rp_sou2), .rp_tgl(rp_tgl2), .rp_ack_tgl(rp_ack2),
+        .rp_data(rp_data2), .rp_len(rp_len2), .rp_sou(rp_sou2), .rp_tgl(rp_tgl2), .rp_ack_tgl(rp_ack2),
         .step(usb_step2), .dtype(dtype2), .sou(sou2), .fs(fs2), .enumerated(enum2), .connected(conn2), .err_seen(err2), .line_idle(idle2),
         .cmd_go(cg2), .cmd_lba(lba_cmd), .cmd_wr(wr_cmd), .txr_idx(txi2), .txr_q(txr_q),
         .dsk_present(dp2), .dsk_ready(dr2), .dsk_busy(db2), .dsk_done(dd2), .dsk_code(dc2), .dsk_sense(ds2), .dsk_size(dz2),
@@ -360,14 +363,14 @@ module im1es_core #(
     always @(posedge clk) begin ports_s1 <= ports_u; ports_s2 <= ports_s1; end
 
     // ---- Souris et état des touches (0xF003 à 0xF00F) ----
-    wire [15:0] sou_etat, sou_x, sou_y, touches;
+    wire [15:0] sou_etat, sou_x, sou_y, sou_z, sou_rap, touches;
     im1es_entrees u_ent (
         .clk(clk), .rst_n(rst_n),
-        .rp_data1(rp_data1), .rp_sou1(rp_sou1), .rp_tgl1(rp_tgl1), .rp_ack1(rp_ack1),
-        .rp_data2(rp_data2), .rp_sou2(rp_sou2), .rp_tgl2(rp_tgl2), .rp_ack2(rp_ack2),
+        .rp_data1(rp_data1), .rp_len1(rp_len1), .rp_sou1(rp_sou1), .rp_tgl1(rp_tgl1), .rp_ack1(rp_ack1),
+        .rp_data2(rp_data2), .rp_len2(rp_len2), .rp_sou2(rp_sou2), .rp_tgl2(rp_tgl2), .rp_ack2(rp_ack2),
         .kbd_ok(enum_s[1]), .sou_ok_u(sor_u),
         .lu_etat(reg_re & (reg_addr == 8'h03)), .mot(reg_addr[2:0]),
-        .sou_etat(sou_etat), .sou_x(sou_x), .sou_y(sou_y), .touches(touches)
+        .sou_etat(sou_etat), .sou_x(sou_x), .sou_y(sou_y), .sou_z(sou_z), .sou_rap(sou_rap), .touches(touches)
     );
 
     // =========================================================================
@@ -515,6 +518,8 @@ module im1es_core #(
             8'h03: reg_rdata <= sou_etat;                               // SOU_ETAT (valeur d'AVANT la remise à 0 des appuis)
             8'h04: reg_rdata <= sou_x;
             8'h05: reg_rdata <= sou_y;
+            8'h06: reg_rdata <= sou_z;
+            8'h07: reg_rdata <= sou_rap;
             8'h08, 8'h09, 8'h0A, 8'h0B, 8'h0C, 8'h0D, 8'h0E, 8'h0F:
                    reg_rdata <= touches;                                // TOUCHES, mot reg_addr[2:0]
             8'h30: reg_rdata <= {10'd0, leds_reg};
@@ -583,7 +588,8 @@ endmodule
 //  a un rapport à prendre. Le port ne touche pas à ses 8 octets avant l'acquittement : chaque rapport est pris une fois, et une seule.
 //  Un rapport par cycle ; si les deux ports en ont un en même temps, le port 2 attend un cycle.
 //
-//  Souris : octet 0 = boutons, octets 1 et 2 = déplacements signés sur 8 bits, ajoutés à deux compteurs de 16 bits.
+//  Souris : octet 0 = boutons, octets 1, 2 et 3 = dx, dy et molette, signés sur 8 bits, ajoutés à trois compteurs de 16 bits. Sans
+//  octet 3 (rapport de 3 octets), le port met 0 à sa place : SOU_Z ne bouge pas. SOU_RAP garde la longueur et l'octet 3 du dernier rapport.
 //  Clavier : on garde le rapport tel quel (modificateurs + 6 codes) et chaque mot de la carte de 128 bits est calculé à la lecture :
 //  il faut 56 bascules au lieu de 128, et un rapport change toute la carte d'un seul coup.
 module im1es_entrees (
@@ -591,6 +597,7 @@ module im1es_entrees (
     input  wire        rst_n,
     // ---- rapports des deux ports (domaine clk_usb) ----
     input  wire [63:0] rp_data1, rp_data2,
+    input  wire [3:0]  rp_len1, rp_len2,  // longueur du rapport en octets
     input  wire        rp_sou1, rp_sou2,  // 1 : rapport de la souris, 0 : du clavier
     input  wire        rp_tgl1, rp_tgl2,
     output reg         rp_ack1, rp_ack2,
@@ -601,7 +608,8 @@ module im1es_entrees (
     input  wire        lu_etat,           // impulsion : le CPU lit SOU_ETAT
     input  wire [2:0]  mot,               // mot de TOUCHES demandé
     output wire [15:0] sou_etat,
-    output reg  [15:0] sou_x, sou_y,
+    output reg  [15:0] sou_x, sou_y, sou_z,
+    output wire [15:0] sou_rap,
     output wire [15:0] touches
 );
     reg  [1:0]  s1, s2, ok_s;
@@ -614,12 +622,14 @@ module im1es_entrees (
 
     reg         sou_ok;
     reg  [2:0]  btn, appui;               // boutons enfoncés ; appuis (0 → 1) depuis la dernière lecture
+    reg  [3:0]  rap_n;                    // dernier rapport de la souris : longueur, octet 3
+    reg  [7:0]  rap_z;
     reg  [7:0]  modif;                    // dernier rapport du clavier
     reg  [47:0] codes;
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             s1 <= 2'b00; s2 <= 2'b00; ok_s <= 2'b00; rp_ack1 <= 1'b0; rp_ack2 <= 1'b0; sou_ok <= 1'b0;
-            btn <= 3'd0; appui <= 3'd0; sou_x <= 16'd0; sou_y <= 16'd0; modif <= 8'd0; codes <= 48'd0;
+            btn <= 3'd0; appui <= 3'd0; sou_x <= 16'd0; sou_y <= 16'd0; sou_z <= 16'd0; rap_n <= 4'd0; rap_z <= 8'd0; modif <= 8'd0; codes <= 48'd0;
         end else begin
             s1 <= {s1[0], rp_tgl1}; s2 <= {s2[0], rp_tgl2}; ok_s <= {ok_s[0], sou_ok_u};
             if (nv1) rp_ack1 <= s1[1];
@@ -629,10 +639,12 @@ module im1es_entrees (
             if (nv_sou) begin
                 sou_x <= sou_x + {{8{rp[15]}}, rp[15:8]};
                 sou_y <= sou_y + {{8{rp[23]}}, rp[23:16]};
+                sou_z <= sou_z + {{8{rp[31]}}, rp[31:24]};
             end
-            if (!ok_s[1]) begin btn <= 3'd0; appui <= 3'd0; end        // pas de souris : SOU_ETAT = 0, un vieil appui ne revient pas
+            // pas de souris : SOU_ETAT = SOU_RAP = 0, un vieil appui ne revient pas
+            if (!ok_s[1]) begin btn <= 3'd0; appui <= 3'd0; rap_n <= 4'd0; rap_z <= 8'd0; end
             else begin
-                if (nv_sou) btn <= rp[2:0];
+                if (nv_sou) begin btn <= rp[2:0]; rap_n <= nv1 ? rp_len1 : rp_len2; rap_z <= rp[31:24]; end
                 // un appui qui arrive au cycle même de la lecture reste pour la lecture suivante
                 appui <= (lu_etat ? 3'd0 : appui) | (nv_sou ? (rp[2:0] & ~btn) : 3'd0);
             end
@@ -642,6 +654,7 @@ module im1es_entrees (
         end
     end
     assign sou_etat = {7'd0, sou_ok, 1'b0, appui, 1'b0, btn};
+    assign sou_rap  = {rap_z, 4'd0, rap_n};
 
     // Bits du mot m allumés par le code c. Les codes 0 à 3 (pas de touche, erreurs) ne comptent pas ; 0x80 et plus ne sont dans aucun mot.
     function [15:0] bits_de;

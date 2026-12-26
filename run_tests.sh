@@ -261,7 +261,7 @@ done
 # Irchystem etape 1 (rapport 01) : souris USB et etat des touches de la carte E/S (SOU_ETAT 0xF003, SOU_X/Y, TOUCHES 0xF008..0xF00F, bit [5] de USB_PORTS).
 # souris_sim.asm recopie les registres en RAM ; faux appareils ecrits a part (tb_souris.v : souris_dev + fake_keyboard de tb_system_ref.v). Durees simulees de 1 a 45 ms, 10 a 100 s chacun.
 python3 outils/im1asm.py exemples/souris_sim.asm build/souris_prog.hex > /dev/null
-for tbm in tb_souris_ls1 tb_souris_fs1 tb_souris_ls2 tb_souris_fs2 tb_souris_cfg2 tb_souris_cfg2ls tb_souris_stall tb_souris_stall2 tb_souris_hid0 tb_souris_depl tb_souris_depl_ls tb_souris_bout tb_souris_dup tb_souris_dup_fs tb_souris_mixa tb_souris_mixb tb_souris_mixc tb_souris_mixd tb_souris_2sou tb_souris_plug tb_souris_touches tb_souris_touches_fs tb_souris_reset tb_souris_absent tb_souris_modele tb_souris_modele_kbd tb_souris_modele_kbdfs; do
+for tbm in tb_souris_ls1 tb_souris_fs1 tb_souris_ls2 tb_souris_fs2 tb_souris_cfg2 tb_souris_cfg2ls tb_souris_stall tb_souris_stall2 tb_souris_hid0 tb_souris_depl tb_souris_depl_ls tb_souris_bout tb_souris_dup tb_souris_dup_fs tb_souris_mol tb_souris_mol_ls tb_souris_mixa tb_souris_mixb tb_souris_mixc tb_souris_mixd tb_souris_2sou tb_souris_plug tb_souris_touches tb_souris_touches_fs tb_souris_reset tb_souris_absent tb_souris_modele tb_souris_modele_kbd tb_souris_modele_kbdfs; do
     printf '%-21s ' "$tbm"
     if ! iverilog -g2005 -DIM1_SIM -s "$tbm" -o "build/$tbm" tb_souris.v tb_system_ref.v es/es_ref.v es/usb_host_es.v es/audio_es.v im1_ref.v 2> "build/$tbm.log"; then
         echo "ECHEC de compilation (voir build/$tbm.log)"; status=1; continue

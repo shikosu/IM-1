@@ -20,8 +20,8 @@ Contenu :
             68 pour un mot SD_WORD),
             pour mesurer si un programme tient le temps réel
   Session   pilote le moniteur comme un terminal : taper une ligne, attendre l'invite « > »
-  Souris    SOU_ETAT / SOU_X / SOU_Y (0xF003-0xF005) et carte des touches TOUCHES (0xF008-0xF00F), bit 5 de USB_PORTS (rapport
-            Irchystem 01 §1 et §3) ; se pilotent par IM1.souris(dx, dy, boutons) et IM1.touche(code, enfoncee)
+  Souris    SOU_ETAT / SOU_X / SOU_Y / SOU_Z / SOU_RAP (0xF003-0xF007) et carte des touches TOUCHES (0xF008-0xF00F), bit 5 de USB_PORTS (rapport
+            Irchystem 01 §1 et §3) ; se pilotent par IM1.souris(dx, dy, boutons, dz) et IM1.touche(code, enfoncee)
 """
 import re
 import sys
@@ -457,6 +457,8 @@ class IM1:
         self.sou_latch = 0         # SOU_ETAT [6:4] : appuis (relâché -> enfoncé) depuis la dernière lecture de SOU_ETAT
         self.sou_x = 0             # SOU_X : somme des dx modulo 65 536
         self.sou_y = 0             # SOU_Y : somme des dy modulo 65 536
+        self.sou_z = 0             # SOU_Z : molette, somme des dz modulo 65 536
+        self.sou_rap = 0           # SOU_RAP : dernier rapport, [3:0] longueur (3 ou 4), [15:8] octet 3
         self.touches = [0] * 8     # TOUCHES : 8 mots 0xF008-0xF00F ; la touche HID c = bit (c & 15) du mot c >> 4 ; mot 7 [7:0] = modificateurs
         self.usb_souris_fs = False   # USB_PORTS : la souris est full-speed (0x3F) au lieu de low-speed (0x3D)
         self.usb_souris_port = None  # USB_PORTS : port de la souris (1 = octet bas, 2 = octet haut) ; None = 1 sans clé USB émulée, 2 avec
@@ -676,7 +678,11 @@ class IM1:
                 return self.sou_x
             if r == 0x05:
                 return self.sou_y
-            return 0                              # 0xF002 (KBD_LEDS en lecture), 0xF006-0xF007 (molette, plus tard)
+            if r == 0x06:
+                return self.sou_z
+            if r == 0x07:
+                return self.sou_rap               # 0 sans souris (souris_retire)
+            return 0                              # 0xF002 (KBD_LEDS en lecture)
         if r == 0x10:
             return self.cursor
         if r == 0x11:
@@ -806,22 +812,31 @@ class IM1:
         port = self.usb_souris_port or (1 if self.key is None else 2)
         return (0x3F if self.usb_souris_fs else 0x3D) << (8 * (port - 1))
 
-    def souris(self, dx, dy, boutons):
+    def souris(self, dx, dy, boutons, dz=None):
         """Un rapport USB de souris : ajoute dx et dy (−128 à 127) à SOU_X et SOU_Y (modulo 65 536), fixe les boutons (bit 0 gauche,
         1 droit, 2 milieu) ; un bouton qui passe de relâché à enfoncé ajoute un APPUI à SOU_ETAT[6:4] (un bouton tenu n'en compte
-        qu'un, v1.1 du contrat). Le premier rapport rend la souris « prête » (les boutons enfoncés dans ce rapport sont des appuis)."""
+        qu'un, v1.1 du contrat). Le premier rapport rend la souris « prête » (les boutons enfoncés dans ce rapport sont des appuis).
+        dz : cran de molette (−128 à 127, vers l'avant = +), ajouté à SOU_Z ; le rapport a alors 4 octets. Sans dz : 3 octets, SOU_Z ne
+        bouge pas. SOU_RAP donne la longueur et l'octet 3 de ce rapport."""
         if not (-128 <= dx <= 127 and -128 <= dy <= 127):
             raise ValueError(f'souris : dx et dy doivent être entre -128 et 127 (reçu {dx}, {dy})')
+        if dz is not None and not -128 <= dz <= 127:
+            raise ValueError(f'souris : dz doit être entre -128 et 127 (reçu {dz})')
         boutons &= 7
         self.sou_pret = 1
         self.sou_x = (self.sou_x + dx) & MASK
         self.sou_y = (self.sou_y + dy) & MASK
         self.sou_latch |= boutons & ~self.sou_btn
         self.sou_btn = boutons
+        if dz is None:
+            self.sou_rap = 3
+        else:
+            self.sou_z = (self.sou_z + dz) & MASK
+            self.sou_rap = ((dz & 0xFF) << 8) | 4
 
     def souris_retire(self):
-        """Souris débranchée : SOU_ETAT lit 0, les appuis sont effacés ; SOU_X et SOU_Y gardent leur valeur (rapport 01 §1)."""
-        self.sou_pret = self.sou_btn = self.sou_latch = 0
+        """Souris débranchée : SOU_ETAT et SOU_RAP lisent 0, les appuis sont effacés ; SOU_X, SOU_Y et SOU_Z gardent leur valeur (rapport 01 §1)."""
+        self.sou_pret = self.sou_btn = self.sou_latch = self.sou_rap = 0
 
     def touche(self, code, enfoncee):
         """Une touche du clavier USB : code HID 4 à 0x6F, ou 0xE0 à 0xE7 pour un modificateur (Ctrl g., Maj g., Alt g., Cmd g., Ctrl d.,

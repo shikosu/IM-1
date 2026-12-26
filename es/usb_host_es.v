@@ -518,9 +518,9 @@ endmodule
 //  par poignée de main « toggle ». Un rapport contenant 0x01 (trop de touches) est ignoré.
 //
 //  Rapports entiers (souris et état des touches, contrat : rapport 01 d'Irchystem) : chaque rapport accepté, clavier ou souris, part
-//  aussi EN ENTIER vers le domaine du bus (rp_data = les 8 octets de rep, rp_sou = « c'est la souris », bascule rp_tgl) ; les compteurs
+//  aussi EN ENTIER vers le domaine du bus (rp_data = les 8 octets de rep, rp_len = sa longueur, rp_sou = « c'est la souris », bascule rp_tgl) ; les compteurs
 //  de la souris et la carte des touches sont calculés là-bas (im1es_entrees, es_ref.v), pas ici : ce domaine n'a que 1 ns de marge.
-//  Rapport de souris : octet 0 = boutons, octet 1 = dx, octet 2 = dy (signés) ; moins de 3 octets : ignoré.
+//  Rapport de souris : octet 0 = boutons, octet 1 = dx, octet 2 = dy, octet 3 (s'il existe) = molette (signés) ; moins de 3 octets : ignoré.
 //  On ne redemande un rapport que quand le bus a acquitté le précédent : rep ne bouge pas pendant le passage, rien n'est perdu.
 module im1es_uport #(
     parameter MS_TICKS      = 48000,   // cycles de 48 MHz par milliseconde
@@ -558,6 +558,7 @@ module im1es_uport #(
     input  wire        ev_ack_tgl,            // venu du domaine du bus (non synchronisé)
     // rapports entiers vers le domaine du bus (même poignée de main)
     output wire [63:0] rp_data,               // octet 0 dans [7:0] ; fixe tant que le bus n'a pas acquitté
+    output reg  [3:0]  rp_len,                // longueur du rapport en octets (15 : 15 ou plus) ; fixe comme rp_data
     output reg         rp_sou,                // 1 : rapport de la souris, 0 : du clavier
     output reg         rp_tgl,
     input  wire        rp_ack_tgl,            // venu du domaine du bus (non synchronisé)
@@ -761,7 +762,7 @@ module im1es_uport #(
             x_go <= 1'b0; x_cmd <= C_MARK; x_addr <= 7'd0; x_ep <= 4'd0; x_setup <= 64'd0;
             x_rd_idx <= 7'd0; bus_reset <= 1'b0; fs <= 1'b0; ev_data <= 16'd0; ev_tgl <= 1'b0;
             step <= 4'd0; dtype <= 2'd0; err_seen <= 1'b0; want_kbd <= 1'b0; want_dsk <= 1'b0;
-            want_sou <= 1'b0; sou <= 1'b0; rp_sou <= 1'b0; rp_tgl <= 1'b0;
+            want_sou <= 1'b0; sou <= 1'b0; rp_sou <= 1'b0; rp_len <= 4'd0; rp_tgl <= 1'b0;
             an_v <= 1'b0; an_b <= 8'd0; an_k <= 3'd0; an_r <= 8'd0; an_ep <= 1'b0; an_in <= 1'b0; an_num <= 4'd0; an_if <= 1'b0; an_fin <= 1'b0;
             for (j = 0; j < 8; j = j + 1) rep[j]  <= 8'd0;
             for (j = 0; j < 6; j = j + 1) prev[j] <= 8'd0;
@@ -984,7 +985,9 @@ module im1es_uport #(
             end
             // Rapport entier vers le domaine du bus : la carte des touches y est à jour AVANT que l'événement KBD_DATA soit visible
             M_RAP: begin
-                if (sou ? (x_rlen >= 7'd3) : !rollover) begin rp_sou <= sou; rp_tgl <= ~rp_tgl; end
+                if (sou ? (x_rlen >= 7'd3) : !rollover) begin
+                    rp_sou <= sou; rp_len <= (|x_rlen[6:4]) ? 4'd15 : x_rlen[3:0]; rp_tgl <= ~rp_tgl;
+                end
                 ms <= sou ? M_POLLW : M_EVT;
             end
             // Un événement par touche nouvelle, puis mémorisation du rapport
@@ -1423,6 +1426,7 @@ module im1es_uhost #(
     input  wire        ev_ack_tgl,
     // rapports entiers (clavier, souris) vers le domaine du bus
     output wire [63:0] rp_data,
+    output wire [3:0]  rp_len,
     output wire        rp_sou, rp_tgl,
     input  wire        rp_ack_tgl,
     // état
@@ -1509,7 +1513,7 @@ module im1es_uhost #(
         .want_kbd(want_kbd), .want_dsk(want_dsk), .want_sou(want_sou),
         .own_kbd(own_kbd), .own_dsk(own_dsk), .own_sou(own_sou), .busy_kbd(busy_kbd), .busy_dsk(busy_dsk), .busy_sou(busy_sou),
         .ev_data(ev_data), .ev_tgl(ev_tgl), .ev_ack_tgl(ev_ack_tgl),
-        .rp_data(rp_data), .rp_sou(rp_sou), .rp_tgl(rp_tgl), .rp_ack_tgl(rp_ack_tgl),
+        .rp_data(rp_data), .rp_len(rp_len), .rp_sou(rp_sou), .rp_tgl(rp_tgl), .rp_ack_tgl(rp_ack_tgl),
         .step(step), .dtype(dtype), .sou(sou), .enumerated(enumerated), .connected(connected), .err_seen(err_seen),
         .tick_o(tick), .msc_run(msc), .ep_in(ep_in), .ep_out(ep_out), .mpi(mpi), .mpo(mpo), .bot_fatal(bot_fatal)
     );
