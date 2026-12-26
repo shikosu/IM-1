@@ -854,6 +854,34 @@ check('4. les attentes sont bien sautées (au moins 40 % des programmes et 90 % 
       str(compte))
 
 
+def serie_fin_fractionnaire(n):
+    """Attendre une place dans la FIFO (GFX_FREE, comme place() d'Irchystem) avec tous les décalages : une commande de la carte finit entre deux
+    cycles du CPU (cur_end = 6574981,88) et la lecture tombe parfois sur le cycle d'avant (6574981). Ce changement tout proche ne doit pas être oublié."""
+    mauvais, sautees = [], 0
+    for s in range(n):
+        src = '.org 0x1000\n' + 'ADDI R1,R1,1\n' * (s % 40) + 'LI R5,0xF0A0\nLLI R4,%d\nLLI R3,0\n' % (3 + s // 40 % 5)
+        src += 'env: LI R2,0x0400\nSW R2,3(R5)\nSW R3,3(R5)\nSW R3,3(R5)\nLI R2,%d\nSW R2,3(R5)\nSW R4,3(R5)\nSW R4,3(R5)\n' % (600 + s % 7)
+        src += 'ADDI R4,R4,-1\nBNE env\nLI R4,1024\natt: LW R2,2(R5)\nCMP R2,R4\nBNE att\nHALT\n'
+        ref, rap = paire('nouveau')
+        ref.gfx, rap.gfx = GfxCard(etape=9), GfxCardRapide(etape=9)
+        for c in (ref, rap):
+            for a, x in Asm(src).assemble().items():
+                c.mem[a] = x
+            c.pc = 0x1000
+            c.cycles = 1_000_000
+        ea, eb = pas(ref, ref_run, ref, 60_000), pas(rap, rap.run, 60_000)
+        sautees += rap.instr_sautees
+        if ea != eb or not ea or etat(ref) != etat(rap):
+            mauvais.append((s, ea, eb, ref.cycles, rap.cycles))
+    return mauvais, sautees
+
+
+n = n_(200)
+mauvais, sautees = serie_fin_fractionnaire(n)
+check(f'4. attente de GFX_FREE, fin de commande entre deux cycles : {n} décalages, {sautees} instructions sautées, tout identique', not mauvais and sautees > 0,
+      f'{len(mauvais)} faux : {mauvais[:3]}')
+
+
 # ---------------------------------------------------------------------------------------------------------------------------------
 #  5. les listes de commandes 2D
 # ---------------------------------------------------------------------------------------------------------------------------------

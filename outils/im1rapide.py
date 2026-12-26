@@ -30,6 +30,7 @@ GfxCardRapide : même carte que gfx_card.GfxCard avec une SDRAM « plate » (une
 SDRAM (sd_dq_stuck, sd_alias), le moteur 2D et les motifs passent par la voie de la référence ou la prennent en compte (voir MoteurRapide).
 """
 import ctypes
+import math
 import os
 import subprocess
 import sys
@@ -553,12 +554,14 @@ class IM1Rapide(IM1):
                 c.append(t + (FRAME_CYCLES - ph))                          # fin du blanking : GFX_STAT[6] retombe
         if moteur and g.etape >= 5 and g.moteur_actif:
             if g.cur_end > t:
-                c.append(int(g.cur_end))                                   # (arrondi vers le bas : sûr)
+                # arrondi vers le HAUT : une lecture se fait à un cycle entier, la première qui voit la fin est à ceil(cur_end). (Vers le bas,
+                # une fin à moins d'un cycle, 6574981,88 pour t = 6574981, était jetée par « x > t » plus bas : « jamais », et l'attente sautait trop loin.)
+                c.append(math.ceil(g.cur_end))
             q = g.cmds
             if q:
                 n = gfx_card.longueurs_etape(g.etape).get(q[0][1] >> 8, 1)
                 if len(q) >= n:
-                    c.append(int(max(g.eng_t, q[n - 1][0])))
+                    c.append(math.ceil(max(g.eng_t, q[n - 1][0])))
         if autotest and g.etape >= 3:
             if t < g.st_end:
                 c.append(g.st_end)
