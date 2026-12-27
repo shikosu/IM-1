@@ -229,6 +229,7 @@ final class ConvertTests {
                     var opt = [o.nom: e]
                     if o.nom == "melange" || o.nom == "couleurs" || o.nom == "seuil" { opt["mode"] = .texte("nb") }
                     if g == .video, ["fps", "palette_auto", "tramage_pixel", "stabilite_pixel", "double_tampon", "budget"].contains(o.nom) { opt["mode"] = .texte("pixel") }
+                    if g == .anim, o.nom == "definition" { opt["duree"] = .nombre(0.2) }     // en 1280 × 720, 2 s de vidéo ne tiennent pas en mémoire
                     do { _ = try await m.moteur.executer(Ordre(cmd: "apercu", fichier: f.path, vers: g == .anim ? "anim" : nil, options: opt, temps: 0)) }
                     catch { Issue.record("\(g) \(o.nom) = \(e) : \(error.localizedDescription)") }
                 }
@@ -318,7 +319,7 @@ final class ConvertTests {
         m.temps = 6
         m.prendreInstant("duree")
         await m.attendreApercu()
-        #expect(m.bornesAnim == (4, 6) && m.apercu.erreur == nil && m.apercu.rendu?.size == NSSize(width: 256, height: 144))
+        #expect(m.bornesAnim == (4, 6) && m.apercu.erreur == nil && m.apercu.rendu?.size == NSSize(width: 640, height: 360))
         m.temps = 5
         await m.attendreApercu()
         #expect(m.apercu.info == "Image 16 sur 30")
@@ -330,8 +331,12 @@ final class ConvertTests {
         m.convertir()
         await m.attendre()
         let r = try resultat()
-        #expect(r.commande == "run gif.imx etealame.ima" && r.details.contains("30 images") && contenu() == ["ETEALAME.IMA"])
-        #expect(try Data(contentsOf: r.fichier).count == 512 + 30 * 18432)
+        #expect(r.commande == "run gif.imx etealame.ima" && r.details.contains("30 images de 640 × 360") && contenu() == ["ETEALAME.IMA"])
+        #expect(try Data(contentsOf: r.fichier).prefix(4) == Data("IMA2".utf8) && m.resume.hasPrefix("Jusqu'à 1280 × 720, 65 536 couleurs"))
+        m.changer("definition", .texte("16"))                           // l'ancien format reste au choix
+        await m.attendreApercu()
+        #expect(m.apercu.rendu?.size == NSSize(width: 256, height: 144) && m.resume == "256 × 144, 16 couleurs, lu en boucle, sans son")
+        m.changer("definition", .texte("auto"))
         m.changer("duree", .nombre(0))                                  // 16 s à 15 images/s : trop
         await m.attendreApercu()
         #expect(m.apercu.erreur?.contains("224 images au plus, soit 14,9 s") == true)

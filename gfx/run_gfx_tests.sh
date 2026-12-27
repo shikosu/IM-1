@@ -142,6 +142,10 @@ for t in test_gfx_tex_emu test_gfx_tex_demo_emu; do
     out=$(python3 outils/$t.py 2>&1 | tail -1); echo "$out"
     case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 done
+# animations .IMA en 65 536 couleurs : gif.asm + anim.asm, images exactes, cadence, double tampon, erreurs (rapport 14 §7 ; ≈ 4 min)
+printf '%-21s ' test_anim_emu
+out=$(python3 outils/test_anim_emu.py 2>&1 | tail -1); echo "$out"
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 # --- Étape 11 : carte CPU allégée, CPU_VIDEO = 0 (rapport 16 §16) ---
 # chaque banc met côte à côte une carte CPU CPU_VIDEO = 1 (référence) et une CPU_VIDEO = 0 : mêmes VID_FRAME / balayage (et une référence
 # indépendante), show_l au même instant, TMDS = 0, lecture d'un attribut = 0 sans blocage (carte absente) ou relue par la carte (card)

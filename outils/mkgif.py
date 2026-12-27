@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """mkgif.py : GIF animé, ou extrait de vidéo, -> fichier .IMA pour le lecteur GIF.IMX de l'IM-1 (rapport 14).
 
-Un .IMA contient TOUTES les images du GIF, brutes (4 bits par pixel, 256 x 144, une palette de 16 couleurs commune).
-Le lecteur les charge une fois dans la SDRAM puis les rejoue en boucle sans plus toucher à la carte.
+Deux sortes de .IMA, que GIF.IMX lit toutes les deux :
+  - 65 536 couleurs, jusqu'à 1280 x 720, pour la carte graphique (--definition auto, 1280, 640 ou 320) : format et calcul dans mkanim.py ;
+  - 16 couleurs, 256 x 144, sans carte graphique (--definition 16) : c'est ce qui est décrit ci-dessous. Toutes les images sont brutes
+    (4 bits par pixel, une palette commune). Le lecteur les charge une fois dans la SDRAM puis les rejoue en boucle sans plus toucher à la carte.
 
 Ce que fait l'outil, dans l'ordre :
   1. lit les images du GIF (Pillow) ; une image transparente est posée sur la couleur de fond. Pour une vidéo, ffmpeg donne
@@ -41,6 +43,7 @@ import subprocess
 import sys
 
 import numpy as np
+import mkanim
 from PIL import Image, UnidentifiedImageError
 
 W, H = 256, 144
@@ -139,8 +142,9 @@ def fenetre(imgs, fond, cadrage, marge):
     return int(round(cx - cw / 2)), int(round(cy - ch / 2)), int(round(cw)), int(round(ch))
 
 
-def decouper(img, fen, fond, reduc):
-    """Découpe la fenêtre (le fond complète ce qui sort de l'image) puis réduit à 256 x 144."""
+def decouper(img, fen, fond, reduc, taille=None):
+    """Découpe la fenêtre (le fond complète ce qui sort de l'image) puis réduit à 256 x 144, ou à `taille` (largeur, hauteur) :
+    là, une image plus petite est agrandie en douceur, sauf avec « pixels » (pixels nets, pour le pixel art)."""
     x0, y0, cw, ch = fen
     h, w = img.shape[:2]
     canvas = np.empty((ch, cw, 3), np.uint8)
@@ -148,8 +152,10 @@ def decouper(img, fen, fond, reduc):
     sx0, sy0, sx1, sy1 = max(x0, 0), max(y0, 0), min(x0 + cw, w), min(y0 + ch, h)
     if sx1 > sx0 and sy1 > sy0:
         canvas[sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0] = img[sy0:sy1, sx0:sx1]
-    filt = {'boite': Image.BOX, 'lanczos': Image.LANCZOS, 'bilineaire': Image.BILINEAR}[reduc]
-    return np.array(Image.fromarray(canvas).resize((W, H), filt))
+    filt = {'boite': Image.BOX, 'lanczos': Image.LANCZOS, 'bilineaire': Image.BILINEAR, 'pixels': Image.BOX}[reduc]
+    if taille and cw < taille[0] and reduc == 'boite':
+        filt = Image.BICUBIC
+    return np.array(Image.fromarray(canvas).resize(taille or (W, H), filt))
 
 
 # ------------------------------------------------------------------------------------------------ palette
@@ -279,8 +285,10 @@ def rendre_rgb(idx, pal):
 
 
 # ------------------------------------------------------------------------------------------------ programme
-def calculer(src, cadrage='zoom', marge=0.03, reduc='boite', fond=None, say=lambda *a: None, video=None, progres=None):
+def calculer(src, cadrage='zoom', marge=0.03, reduc='boite', fond=None, say=lambda *a: None, video=None, progres=None,
+             definition='16'):
     """Tout le calcul, sans rien écrire -> dict(n, pal, bord, scans, frames (indices), fen, reduites (images avant palette)).
+    definition autre que '16' : 65 536 couleurs -> le dict de mkanim.calculer, plus fen, fond et garde.
     video : None pour un GIF, sinon dict(debut, duree, fps). progres(fait, total) est appelé pendant le calcul d'une vidéo."""
     if video:
         prevu = min(MAXN, max(1, round(video['duree'] * video['fps']))) if video['duree'] else MAXN
@@ -293,6 +301,12 @@ def calculer(src, cadrage='zoom', marge=0.03, reduc='boite', fond=None, say=lamb
         raise SystemExit(f'{n} images : trop (maximum {MAXN})')
     say(f'{src} : {imgs[0].shape[1]} x {imgs[0].shape[0]}, {n} images, {sum(dur):g} ms, fond {fond}')
     fen = fenetre(imgs, fond, cadrage, marge)
+    if definition != '16':
+        say(f'cadrage {cadrage} : fenêtre {fen[2]} x {fen[3]} à partir de ({fen[0]}, {fen[1]})')
+        scans = durees_balayages(dur)
+        c = mkanim.calculer(lambda k, w, h: decouper(imgs[k], fen, fond, reduc, (w, h)), n, scans, fen[2], definition,
+                            progres=(lambda fait, total: progres(total + fait, 2 * total)) if progres else None)
+        return dict(c, fen=fen, fond=fond, garde=mkanim.grouper(scans)[0])
     say(f'cadrage {cadrage} : fenêtre {fen[2]} x {fen[3]} à partir de ({fen[0]}, {fen[1]}), réduction x{fen[3] / H:.2f}')
     frames = np.array([decouper(im, fen, fond, reduc) for im in imgs])
     q = choisir_palette(frames, fond)
@@ -305,11 +319,33 @@ def calculer(src, cadrage='zoom', marge=0.03, reduc='boite', fond=None, say=lamb
     return dict(n=n, pal=pal, bord=bord, scans=durees_balayages(dur), frames=idx, fen=fen, fond=fond, reduites=frames)
 
 
-def convertir(src, dst, cadrage='zoom', marge=0.03, reduc='boite', fond=None, apercu=None, verifier=False, quiet=False, video=None):
+def planche(images, sortie, cols=6):
+    h, w = images[0].shape[:2]
+    sheet = np.full((-(-len(images) // cols) * h, cols * w, 3), 128, np.uint8)
+    for k, im in enumerate(images):
+        sheet[k // cols * h:(k // cols + 1) * h, k % cols * w:(k % cols + 1) * w] = im
+    Image.fromarray(sheet).save(sortie)
+
+
+def convertir(src, dst, cadrage='zoom', marge=0.03, reduc='boite', fond=None, apercu=None, verifier=False, quiet=False, video=None,
+              definition='16'):
     def say(*a):
         if not quiet:
             print(*a)
-    c = calculer(src, cadrage, marge, reduc, fond, say, video)
+    c = calculer(src, cadrage, marge, reduc, fond, say, video, definition=definition)
+    if definition != '16':
+        size = mkanim.ecrire(dst, c)
+        say(f"{dst} : {size} octets, {c['n']} images de {c['w']} x {c['h']} en 65 536 couleurs, boucle de {sum(c['scans']) * 1000 / 60:.0f} ms")
+        say(f"réserve : {c['blocs']} blocs sur {mkanim.MODES[c['definition']]['bandes'] * mkanim.LARGE}, seuil {c['seuil']}"
+            + (f", {len(dur_sautees)} images d'un seul balayage sautées" if (dur_sautees := range(c['garde'][-1] + 1 - c['n'])) else ''))
+        if verifier:
+            d = mkanim.lire(dst)
+            assert d['scans'] == c['scans'] and all((a == b).all() for a, b in zip(d['images'], c['images'], strict=True))
+            say('vérification : relecture du fichier identique aux images calculées')
+        if apercu:
+            planche([mkanim.rvb(i) for i in c['images']], apercu)
+            say(f"aperçu (planche des {c['n']} images telles que l'IM-1 les affichera) : {apercu}")
+        return c
     n, pal, bord, scans, idx, frames = c['n'], c['pal'], c['bord'], c['scans'], c['frames'], c['reduites']
     size = ecrire_ima(dst, idx, pal, bord, scans)
     say(f'{dst} : {size} octets, {n} images, durées en balayages {scans} (boucle de {sum(scans)} balayages = {sum(scans) * 1000 / 60:.0f} ms)')
@@ -323,13 +359,7 @@ def convertir(src, dst, cadrage='zoom', marge=0.03, reduc='boite', fond=None, ap
         assert all((d['frames'][k] == idx[k]).all() for k in range(n))
         say('vérification : relecture du fichier identique aux images calculées')
     if apercu:
-        cols = 6
-        rows = (n + cols - 1) // cols
-        sheet = np.empty((rows * H, cols * W, 3), np.uint8)
-        sheet[:] = 128
-        for k in range(n):
-            sheet[(k // cols) * H:(k // cols + 1) * H, (k % cols) * W:(k % cols + 1) * W] = rendre_rgb(idx[k], pal)
-        Image.fromarray(sheet).save(apercu)
+        planche([rendre_rgb(i, pal) for i in idx], apercu)
         say(f'aperçu (planche des {n} images telles que l\'IM-1 les affichera) : {apercu}')
     return dict(n=n, pal=pal, bord=bord, scans=scans, frames=idx, fen=c['fen'])
 
@@ -340,7 +370,10 @@ def main():
     ap.add_argument('ima')
     ap.add_argument('--cadrage', choices=['zoom', 'entier'], default='zoom', help='zoom (défaut) : fenêtre 16:9 fixe autour du mouvement')
     ap.add_argument('--marge', type=float, default=0.03, help='marge autour du dessin en cadrage zoom, en part de sa hauteur (défaut 0,03)')
-    ap.add_argument('--reduction', choices=['boite', 'lanczos', 'bilineaire'], default='boite')
+    ap.add_argument('--reduction', choices=['boite', 'lanczos', 'bilineaire', 'pixels'], default='boite',
+                    help='pixels : agrandir une petite image sans la lisser (pixel art)')
+    ap.add_argument('--definition', choices=['auto', *mkanim.MODES, '16'], default='auto',
+                    help='auto (défaut) : la plus fine qui tient en mémoire, en 65 536 couleurs, avec la carte graphique ; 16 : 256 x 144 en 16 couleurs')
     ap.add_argument('--fond', help='couleur de fond R,V,B (défaut : la couleur des bords du GIF)')
     ap.add_argument('--debut', type=float, default=0.0, help='vidéo : début de l\'extrait, en secondes')
     ap.add_argument('--duree', type=float, default=5.0, help='vidéo : durée de l\'extrait, en secondes (0 = jusqu\'à la fin ; 224 images au plus)')
@@ -354,7 +387,7 @@ def main():
             video = None
     except UnidentifiedImageError:
         video = dict(debut=a.debut, duree=a.duree, fps=a.fps)
-    convertir(a.gif, a.ima, a.cadrage, a.marge, a.reduction, fond, a.apercu, a.verifier, video=video)
+    convertir(a.gif, a.ima, a.cadrage, a.marge, a.reduction, fond, a.apercu, a.verifier, video=video, definition=a.definition)
 
 
 if __name__ == '__main__':
