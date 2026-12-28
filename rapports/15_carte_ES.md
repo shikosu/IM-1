@@ -1,7 +1,7 @@
 # Rapport 15 — La carte d'entrées/sorties (« panel control »)
 
 > Une **deuxième Tang Nano 20K** prend en charge le clavier, la clé USB, l'UART vers le Mac, l'audio, les LEDs et les boutons. Le CPU la voit à travers un **pont de bus** : les adresses `0xF0xx` ne changent pas, donc **tous les programmes existants marchent sans modification**.
-> Statut : **v1.1 — 21/12/2026**. Conception décidée avec Téo ; **étape 1 validée sur les vraies cartes** (§13.5) ; **étape 2 (UART sur la carte E/S) validée en simulation et sur les vraies cartes** (§14.6) ; **étape 3 (clavier USB sur la carte E/S) validée en simulation et sur les vraies cartes** (§15.7) ; **étape 4 (son sur la carte E/S) validée en simulation et sur les vraies cartes** (§16.7) : Bad Apple fonctionne, image et son. **étape 5 (deux ports USB, low-speed et full-speed) validée en simulation et sur les vraies cartes pour le port 1** (clavier low-speed `0015`, clé full-speed `001B`, §17.7) ; le port 2 reste à essayer (pas de 2e connecteur pour l'instant). **étape 6 (lecture de secteurs d'une clé USB : BOT + SCSI, registres `DSK_*`) validée en simulation (14 bancs dédiés, §18) et sur les vraies cartes** (§18.8) ; **étape 7 (programme `usb` : `ls` et `cp /usb/… /sd/…`, lecture FAT32 de la clé) validée en simulation (émulateur + banc RTL, §19) ; validée sur les vraies cartes** (§19.8) ; **étape 8 (écriture sur la clé : `cp /sd/NOM /usb/NOM`, `WRITE(10)` + mise à jour de la FAT32 de la clé) validée en simulation (11 scénarios USB, banc RTL avec `fsck.fat`, émulateur avec injection d'erreurs, §20) et relue le 21/12/2026 ; à essayer sur les vraies cartes avec une clé de TEST** (§20.5). Les points encore ouverts sont marqués **[À VÉRIFIER]** (§12).
+> Statut : **v1.1 — 21/12/2026**. Conception décidée avec Téo ; **étape 1 validée sur les vraies cartes** (§13.5) ; **étape 2 (UART sur la carte E/S) validée en simulation et sur les vraies cartes** (§14.6) ; **étape 3 (clavier USB sur la carte E/S) validée en simulation et sur les vraies cartes** (§15.7) ; **étape 4 (son sur la carte E/S) validée en simulation et sur les vraies cartes** (§16.7) : Bad Apple fonctionne, image et son. **étape 5 (deux ports USB, low-speed et full-speed) validée en simulation et sur les vraies cartes** (port 1 : clavier low-speed `0015`, clé full-speed `001B` ; port 2 : appareil reconnu en même temps que celui du port 1, 21/12/2026 ; §17.7). **étape 6 (lecture de secteurs d'une clé USB : BOT + SCSI, registres `DSK_*`) validée en simulation (14 bancs dédiés, §18) et sur les vraies cartes** (§18.8) ; **étape 7 (programme `usb` : `ls` et `cp /usb/… /sd/…`, lecture FAT32 de la clé) validée en simulation (émulateur + banc RTL, §19) ; validée sur les vraies cartes** (§19.8) ; **étape 8 (écriture sur la clé : `cp /sd/NOM /usb/NOM`, `WRITE(10)` + mise à jour de la FAT32 de la clé) validée en simulation (11 scénarios USB, banc RTL avec `fsck.fat`, émulateur avec injection d'erreurs, §20) et sur les vraies cartes le 21/12/2026** (§20.9). Les points encore ouverts sont marqués **[À VÉRIFIER]** (§12).
 
 ---
 
@@ -408,7 +408,7 @@ Fini quand : copie de 100 Ko dans les deux sens, `cmp` identique sur le Mac, et 
 | 2 ✅ cartes | UART vers le Mac déplacé | `im1send.py` charge un programme par l'USB-C de la **carte E/S** (§14) ; `hello`, `link_test`, cube et `play` essayés le 12/12/2026 (§14.6) |
 | 3 ✅ cartes | Clavier low-speed déplacé (port 1) | on tape au clavier branché sur la carte E/S ; `link_test`, `tone`, `play` comme avant (12/12/2026, §15.7) |
 | 4 ✅ cartes | Audio déplacé | Bad Apple de bout en bout : **0 coupure**, son toujours synchrone. Simulation : flux continu de 1 400 mots sans un trou, trames espacées de 1 600 cycles exactement (§16) ; essayé sur les cartes le 12/12/2026 : Bad Apple joué, image et son (§16.7) |
-| 5 ✅ cartes (port 1) | PHY full-speed + détection de vitesse, 2 ports | `USB_PORTS` juste ; clavier qui marche **sur les 2 ports**. Simulation : 9 scénarios `tb_usb5_*` (§17.2) ; essayé sur les cartes le 13/12/2026 : clavier LS `0015` et clé FS `001B` sur le port 1 (§17.7) ; port 2 non câblé |
+| 5 ✅ cartes | PHY full-speed + détection de vitesse, 2 ports | `USB_PORTS` juste ; clavier qui marche **sur les 2 ports**. Simulation : 9 scénarios `tb_usb5_*` (§17.2) ; essayé sur les cartes le 13/12/2026 : clavier LS `0015` et clé FS `001B` sur le port 1 ; le 21/12/2026 : port 2 câblé, les deux appareils reconnus ensemble (§17.7) |
 | 6 ✅ cartes (port 1) | Clé : énumération, BOT, SCSI | lire le secteur 0 de la clé et l'afficher, taille de la clé juste. Simulation : 9 bancs `tb_usb6u_s*` (hôte seul) + 5 bancs `tb_usb6_*` (CPU + carte E/S), §18.4 ; essayé sur les cartes le 13/12/2026 (§18.8) |
 | 7 ✅ cartes | Pilote disque `/usb` + commande `cp`, **lecture** (programme `usb.imx`, §19) | §9 « fini quand » (sens clé → SD) ; copie d'un `.txt` réussie sur les cartes le 13/12/2026 (§19.8) ; gros fichier et `cmp` sur le Mac encore à faire |
 | 8 ✅ cartes (port 1) | **Écriture** sur la clé : `WRITE(10)` + FAT32 (`cp /sd/… /usb/…` dans `usb.imx`, §20) | §9 « fini quand » (sens SD → clé) ; essayé sur les cartes le 21/12/2026 (§20.9) |
@@ -802,16 +802,18 @@ Aussi : `tb_kbd_sys` (clavier low-speed sur le nouvel hôte à 48 MHz) et tous l
 - Le **timing de Gowin** pour l'horloge 48 MHz (rapport de PnR) : estimation Yosys seulement ici.
 - L'**adresse de l'endpoint du clavier** : le clavier est scruté en `IN` adresse 1, endpoint 1 (hypothèse v1, comme à l'étape 3).
 
-### 17.7 Résultat sur les vraies cartes (13/12/2026)
+### 17.7 Résultat sur les vraies cartes (13/12/2026, port 2 le 21/12/2026)
 
-Essai de Téo sur le **port 1 seul** (il n'a pas de 2e connecteur USB-A pour l'instant) :
+Essai de Téo le 13/12/2026 sur le **port 1 seul** (il n'avait pas encore de 2e connecteur USB-A) :
 
 | Appareil sur le port 1 | `R F080` | Lecture |
 |---|---|---|
 | clavier low-speed | `0015` | connecté, low-speed, type clavier, prêt : la PLL 48 MHz, le nouvel hôte et le registre à travers le pont marchent |
 | **clé USB** | **`001B`** | connecté, **full-speed**, type **clé (classe 8/6/0x50)**, configurée : la voie full-speed (PHY à 4 coups d'horloge par bit, SOF, énumération) marche sur matériel |
 
-Non essayé sur les cartes : le **port 2** (broches 72 / 71, mêmes modules que le port 1, validé en simulation seulement), l'arbitre avec deux appareils réels, les débranchements à chaud. Organisation retenue pour la suite : **la clé sur le port 1, les commandes tapées par l'UART (câble USB-C de la carte E/S)**, puisque le clavier USB et la clé ne peuvent pas partager l'unique connecteur.
+**Port 2 (21/12/2026)** : 2e connecteur USB-A câblé sur les broches 72 / 71 de la carte E/S. Essai proposé : clé sur le port 1, clavier sur le port 2, puis `r f080` (attendu : `151B`, ou `171B` pour un clavier full-speed). Retour de Téo : « **tout est reconnu** ». La valeur exacte lue n'a pas été notée. Le port 2 et l'énumération de deux appareils réels en même temps marchent donc sur matériel, sans resynthèse de la carte E/S.
+
+Pas encore confirmé sur les cartes : la frappe au clavier du port 2 pendant une copie avec la clé, une clé sur le port 2, les débranchements à chaud. (Du 13 au 21/12, avec un seul connecteur, la clé était sur le port 1 et les commandes étaient tapées par l'UART.)
 
 ---
 
@@ -935,7 +937,7 @@ R F08A          -> débogage (état du moteur : ...11 au repos)
 
 - Le comportement de **vraies clés** : délai avant « prête », `STALL` sur des commandes que le modèle accepte, clés qui veulent un `GET_MAX_LUN`, lecteurs multi-LUN.
 - L'inférence du **tampon en BSRAM** et le timing du double domaine d'horloge (rapport de Gowin).
-- Le **port 2** avec une vraie clé (non essayé : pas de 2e connecteur).
+- Le **port 2** avec une vraie clé (non essayé ; le port 2 lui-même marche sur les cartes depuis le 21/12/2026, §17.7).
 - L'**écriture** : faite à l'étape 8 (§20) : `DSK_CMD = 2` = `WRITE(10)`.
 
 ### 18.8 Résultat sur les vraies cartes (13/12/2026)
@@ -1134,7 +1136,7 @@ Essais de Téo du 21/12/2026, clé SanDisk Cruzer Blade 15,7 Go (FAT32, clusters
 | `fsck_msdos -n` sur le Mac après cette écriture | les 3 phases passent ; seul message : `Free space in FSInfo block is unset`, voulu (§20.1) |
 | suite de la fiche d'essai (100 Ko et 2 Mo dans les deux sens, nom existant refusé, source absente) | « tout marche » (Téo) ; durées et sommes SHA-256 **non relevées** |
 
-Pas encore essayé : port 2, clé retirée pendant une écriture.
+Pas encore essayé : clé sur le port 2 (le port 2 lui-même est reconnu depuis le 21/12/2026, §17.7), clé retirée pendant une écriture.
 
 ---
 
