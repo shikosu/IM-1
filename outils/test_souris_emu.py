@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Souris et état des touches dans l'émulateur (rapport Irchystem 01 v1.1, §1 et §3) : registres 0xF003-0xF00F, bit 5 de USB_PORTS,
+"""Souris et état des touches dans l'émulateur (rapport Irchystem 01 v1.2, §1 et §3) : registres 0xF003-0xF00F, bit 5 de USB_PORTS,
 méthodes IM1.souris() et IM1.touche().
 
 Chaque vérification passe par un PROGRAMME assemblé (outils/im1asm.py) qui lit les registres avec LW, comme le ferait la démo :
@@ -36,13 +36,13 @@ def raises(f, *a):
 
 # ---- le programme « relevé » : ce qu'il range, à partir de 0x0F80 ----
 T = 0x0F80
-IDX = {'etat': 0, 'x': 1, 'y': 2, 'r6': 3, 'r7': 4, 'touches': 5,       # touches : 8 mots (5 à 12)
+IDX = {'etat': 0, 'x': 1, 'y': 2, 'z': 3, 'rap': 4, 'touches': 5,       # touches : 8 mots (5 à 12)
        'etat2': 13, 'kbd_stat': 14, 'kbd_data': 15, 'usb': 16, 'fin': 17}
 
 
 def releve_src():
     s = ['.org 0', f'        LI   R2, 0x{T:04X}', '        LI   R3, 0xF003']
-    for i in range(13):                              # 0xF003 … 0xF00F : SOU_ETAT, SOU_X, SOU_Y, 2 réservés, 8 mots TOUCHES
+    for i in range(13):                              # 0xF003 … 0xF00F : SOU_ETAT, SOU_X, SOU_Y, SOU_Z, SOU_RAP, 8 mots TOUCHES
         s += [f'        LW   R1, {i}(R3)', f'        SW   R1, {i}(R2)']
     s += ['        LW   R1, 0(R3)', '        SW   R1, 13(R2)']                           # SOU_ETAT une 2e fois
     s += ['        LI   R3, 0xF000', '        LW   R1, 0(R3)', '        SW   R1, 14(R2)',  # KBD_STATUS
@@ -83,7 +83,7 @@ def nouveau(cle=False):
 c = nouveau()
 r = releve(c)
 check('programme de relevé arrivé au bout', r['fin'] == 0x600D)
-check('reset : SOU_ETAT, SOU_X, SOU_Y, réservés à 0', [r[k] for k in ('etat', 'x', 'y', 'r6', 'r7', 'etat2')] == [0] * 6, r)
+check('reset : SOU_ETAT, SOU_X, SOU_Y, SOU_Z, SOU_RAP à 0', [r[k] for k in ('etat', 'x', 'y', 'z', 'rap', 'etat2')] == [0] * 6, r)
 check('reset : TOUCHES (0xF008-0xF00F) à 0', r['touches'] == [0] * 8, r['touches'])
 check('reset : KBD_STATUS = 0 et USB_PORTS = 0 (rien d\'émulé)', r['kbd_stat'] == 0 and r['usb'] == 0, r)
 c = nouveau(cle=True)
@@ -155,6 +155,41 @@ c.souris(0, 0, 1)
 c.souris_retire()
 c.souris(0, 0, 1)
 check('un bouton tenu au débranchement compte un nouvel appui au rebranchement', releve(c)['etat'] == 0x0111)
+
+# ---- 4b. molette : SOU_Z et SOU_RAP (contrat v1.2) ----
+c = nouveau()
+c.souris(3, 4, 0)
+r = releve(c)
+check('rapport sans dz (3 octets) : SOU_Z = 0, SOU_RAP = 0x0003', (r['z'], r['rap']) == (0, 0x0003), r)
+for dz, z, rap in ((1, 0x0001, 0x0104), (-1, 0x0000, 0xFF04), (-128, 0xFF80, 0x8004), (127, 0xFFFF, 0x7F04), (1, 0x0000, 0x0104), (0, 0x0000, 0x0004)):
+    c.souris(0, 0, 0, dz)
+    r = releve(c)
+    check(f'dz = {dz} : SOU_Z = {z:04X}, SOU_RAP = {rap:04X}', (r['z'], r['rap']) == (z, rap), (hex(r['z']), hex(r['rap'])))
+check('la molette ne change ni SOU_X, ni SOU_Y, ni SOU_ETAT', (r['x'], r['y'], r['etat']) == (3, 4, 0x0100), r)
+c.souris(10, -20, 1, dz=-5)
+r = releve(c)
+check('déplacement, bouton et molette dans le même rapport', (r['x'], r['y'], r['etat'], r['z'], r['rap']) == (13, 0xFFF0, 0x0111, 0xFFFB, 0xFB04), r)
+c.souris(1, 0, 1)
+r = releve(c)
+check('puis un rapport de 3 octets : SOU_Z inchangé, SOU_RAP = 0x0003', (r['x'], r['z'], r['rap']) == (14, 0xFFFB, 0x0003), r)
+r = releve(c)
+check('une lecture ne change ni SOU_Z ni SOU_RAP', (r['z'], r['rap']) == (0xFFFB, 0x0003), r)
+check('dz hors de -128…127 refusé, sans rien changer', raises(c.souris, 1, 1, 0, 128) and raises(c.souris, 1, 1, 0, -129)
+      and (lambda q: (q['x'], q['z'], q['rap'], q['etat']))(releve(c)) == (14, 0xFFFB, 0x0003, 0x0101))
+c.souris(0, 0, 0, 2)
+c.souris_retire()
+r = releve(c)
+check('souris retirée : SOU_Z garde sa valeur, SOU_RAP = 0', (r['z'], r['rap'], r['etat']) == (0xFFFD, 0, 0), r)
+c.souris(0, 0, 0, 1)
+r = releve(c)
+check('rebranchée : SOU_Z poursuit', (r['z'], r['rap']) == (0xFFFE, 0x0104), r)
+c = nouveau()
+for i in range(600):
+    c.souris(0, 0, 0, 127)
+check('600 rapports de dz = 127 : SOU_Z = 76 200 mod 65 536 = 10 664', releve(c)['z'] == 10664)
+c.touche(0x04, True)
+r = releve(c)
+check('une touche du clavier ne change ni SOU_Z ni SOU_RAP', (r['z'], r['rap']) == (10664, 0x7F04), r)
 
 # ---- 5. TOUCHES et KBD_DATA ----
 c = nouveau()
@@ -309,7 +344,9 @@ c = IM1()
 c.io_write(0x03, 0xFFFF)
 c.io_write(0x08, 0xFFFF)
 c.io_write(0x04, 0xFFFF)
-check('registres en lecture seule : une écriture ne change rien', (c.io_read(3), c.io_read(4), c.io_read(8)) == (0, 0, 0))
+c.io_write(0x06, 0xFFFF)
+c.io_write(0x07, 0xFFFF)
+check('registres en lecture seule : une écriture ne change rien', (c.io_read(3), c.io_read(4), c.io_read(6), c.io_read(7), c.io_read(8)) == (0,) * 5)
 
 print('ECHECS :', fails)
 sys.exit(1 if fails else 0)

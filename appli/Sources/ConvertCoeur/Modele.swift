@@ -232,7 +232,7 @@ public final class Modele {
                 }
                 var t = "Copié sur \(carte.nom)"
                 if let l = rep.lecteur, rep.lecteurEtat == "copie" { t += ", avec \(l)" }
-                if let l = rep.lecteur, rep.lecteurEtat == "different" { t += ". Attention, son \(l) n'est pas celui du projet" }
+                if let l = rep.lecteur, rep.lecteurEtat == "different" { t += ". Attention, son \(l) n'est pas celui du projet : remplace-le si la lecture échoue" }
                 copie = .fait(t)
             } catch {
                 copie = .aucun
@@ -426,8 +426,15 @@ public final class Modele {
             default: "256 × 144, 16 couleurs" + (option("palette_auto")?.booleen == true ? " choisies d'après la vidéo" : " de base")
             }
             return image + (analyse.son && option("son")?.booleen == true ? ", avec le son" : ", sans son")
-        case .gif: return "256 × 144, 16 couleurs, lu en boucle"
-        case .anim: return "256 × 144, 16 couleurs, lu en boucle, sans son"
+        case .gif, .anim:
+            let image = switch option("definition")?.texte {
+            case "16": "256 × 144, 16 couleurs"
+            case "1280": "1280 × 720, 65 536 couleurs, pour la carte graphique"
+            case "640": "640 × 360, 65 536 couleurs, pour la carte graphique"
+            case "320": "320 × 180, 65 536 couleurs, pour la carte graphique"
+            default: "Jusqu'à 1280 × 720, 65 536 couleurs, pour la carte graphique"
+            }
+            return image + ", lu en boucle" + (analyse.genre == .anim ? ", sans son" : "")
         case .image: return "\(Int(option("largeur")?.nombre ?? 0)) × \(Int(option("hauteur")?.nombre ?? 0)), 65 536 couleurs, pour la carte graphique"
         case .asm: return "Assemblé, prêt pour la commande run"
         }
@@ -502,7 +509,7 @@ public final class Modele {
     private static func decrireResultat(_ r: Reponse) -> String {
         var t: [String] = []
         if let o = r.octets { t.append(Int64(o).formatted(.byteCount(style: .file).locale(fr))) }
-        if let n = r.images { t.append("\(n.formatted(.number.locale(fr))) images") }
+        if let n = r.images { t.append("\(n.formatted(.number.locale(fr))) images" + (r.largeur.map { " de \($0) × \(r.hauteur ?? 0)" } ?? "")) }
         if let m = r.mots { t.append("\(m.formatted(.number.locale(fr))) mots") }
         return t.joined(separator: ", ")
     }

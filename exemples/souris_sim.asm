@@ -6,7 +6,7 @@
 ;    0x0F81  KBD_STATUS (0xF000)
 ;    0x0F82  adresse du prochain evenement clavier a ranger (0x0FA0 au depart : evenements = 0x0F82 - 0x0FA0)
 ;    0x0F83  derniere valeur de USB_PORTS vue (sert au journal)
-;    0x0F84  SOU_X (0xF004)      0x0F85  SOU_Y (0xF005)      0x0F86, 0x0F87  reserves (0xF006, 0xF007)
+;    0x0F84  SOU_X (0xF004)      0x0F85  SOU_Y (0xF005)      0x0F86  SOU_Z (0xF006)      0x0F87  SOU_RAP (0xF007)
 ;    0x0F88 .. 0x0F8F  TOUCHES (0xF008 .. 0xF00F)           (recopie permanente : RAM[0x0F80 + k] = registre 0xF000 + k, k = 4 .. 15)
 ;
 ;  SOU_ETAT (0xF003) n'est PAS lu en permanence (sa lecture remet a 0 les appuis [6:4]) : le banc le fait lire a la demande.
@@ -64,9 +64,9 @@ norq:   LW   R1, 4(R3)            ; SOU_X
         LW   R1, 5(R3)            ; SOU_Y
         SW   R1, 5(R2)
         CALL plog
-        LW   R1, 6(R3)            ; reserve
+        LW   R1, 6(R3)            ; SOU_Z (molette)
         SW   R1, 6(R2)
-        LW   R1, 7(R3)            ; reserve
+        LW   R1, 7(R3)            ; SOU_RAP (dernier rapport)
         SW   R1, 7(R2)
         LW   R1, 8(R3)            ; TOUCHES
         SW   R1, 8(R2)

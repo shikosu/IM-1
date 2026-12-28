@@ -9,6 +9,9 @@
 //    TB_TOP     sommet sdt_top complet (PLL et CLKDIV remplacés par sim_stubs.v), 1 passage sur 256 mots
 //    TB_FAULT   le modèle de la puce inverse des bits à une adresse : l'auto-test doit les trouver,
 //               avec la bonne adresse, la bonne valeur attendue et la bonne valeur lue
+//    TB_MODELE_ANCIEN   le modèle d'avant le 22/12/2026 (FICHE = 0, TENUE = 0 : donnée un cycle plus tard, bus en
+//               l'air) ; la calibration y choisit rd_extra = 0. Avec le modèle corrigé (défaut), elle choisit 1,
+//               comme la carte (README, « Résultats sur la carte » : masque 0007, choix 1).
 // =============================================================================
 `timescale 1ns/1ps
 module tb_sdt_ref;
@@ -33,7 +36,14 @@ module tb_sdt_ref;
 `else
     localparam integer F_EN = 0;
 `endif
-    em638325_model #(.FAULT_EN(F_EN), .FAULT_IDX(21'h080052), .FAULT_MASK(32'h0001_0001)) model (
+`ifdef TB_MODELE_ANCIEN
+    localparam integer M_FICHE = 0, M_TENUE = 0;
+`else
+    localparam integer M_FICHE = 1, M_TENUE = 1;
+`endif
+    localparam integer D_ATTENDU = (M_FICHE != 0) ? 1 : 0;   // rd_extra que la calibration doit choisir
+    em638325_model #(.FAULT_EN(F_EN), .FAULT_IDX(21'h080052), .FAULT_MASK(32'h0001_0001),
+                     .FICHE(M_FICHE), .TENUE(M_TENUE)) model (
         .clk(s_clk), .cke(s_cke), .cs_n(s_cs_n), .ras_n(s_ras_n), .cas_n(s_cas_n), .we_n(s_we_n),
         .dqm(s_dqm), .ba(s_ba), .a(s_addr), .dq(dq)
     );
@@ -129,7 +139,10 @@ module tb_sdt_ref;
                 if (!(lab0 == "C" && lab1 == "A")) fail("la 1re ligne doit etre CA");
                 $display("      calibration : masque %04h, rd_extra choisi %0d", p_val, dsel);
                 if (p_val[0] !== 1'b1) fail("calibration : rd_extra = 0 devrait marcher dans le modele");
-                if (dsel !== 0)        fail("calibration : rd_extra choisi devrait etre 0 dans le modele");
+                if (dsel !== D_ATTENDU) begin
+                    fail("calibration : rd_extra choisi inattendu dans le modele");
+                    $display("      attendu %0d (FICHE = %0d)", D_ATTENDU, M_FICHE);
+                end
             end else begin
                 exp_sweep = (nlines - 2) % 6;
                 case (exp_sweep)
@@ -157,7 +170,7 @@ module tb_sdt_ref;
                     if (rmin < 5 || rmax > 24 || rmin > rmax) fail("latence de lecture R hors de 5..24");
                 end
                 if (exp_sweep >= 1) if (wmin < 4 || wmax > 24 || wmin > wmax) fail("latence d'ecriture W hors de 4..24");
-                if (dsel !== 0) fail("D : rd_extra devrait rester 0");
+                if (dsel !== D_ATTENDU) fail("D : rd_extra devrait rester celui de la calibration");
             end
         end
     endtask

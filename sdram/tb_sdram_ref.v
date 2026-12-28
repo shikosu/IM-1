@@ -2,7 +2,9 @@
 //  tb_sdram_ref.v : banc de test du contrôleur im1r_sdram contre le modèle de la puce EM638325
 // =============================================================================
 //  Lancer :  ./run_sdram_tests.sh        (ou à la main : voir ce script)
-//  Variantes de compilation (-D) :  TB_CLK_HZ=25200000  TB_CL=2  TB_SDCLK_INV=1  TB_QUICK=1
+//  Variantes de compilation (-D) :  TB_CLK_HZ=25200000  TB_CL=2  TB_SDCLK_INV=1  TB_QUICK=1  TB_MODELE_ANCIEN
+//    TB_MODELE_ANCIEN : le modèle d'avant le 22/12/2026 (FICHE = 0, TENUE = 0) : donnée un cycle plus tard et bus en
+//    l'air, le plus strict sur l'instant d'échantillonnage (les mutants tournent avec lui : voir mutants.py).
 //
 //  Ce qui est vérifié (le modèle em638325_model contrôle en plus TOUS les délais de la fiche) :
 //   T0  initialisation : requête envoyée PENDANT l'initialisation, registre de mode, init_done
@@ -77,7 +79,11 @@ module tb_sdram_ref;
     assign sd_dq_i = dq;
     wire #(CLKDLY) sdclk = (`TB_SDCLK_INV != 0) ? ~clk : clk;
 
+`ifdef TB_MODELE_ANCIEN
+    em638325_model #(.FICHE(0), .TENUE(0)) model (
+`else
     em638325_model model (
+`endif
         .clk(sdclk), .cke(p_cke), .cs_n(p_cs_n), .ras_n(p_ras_n), .cas_n(p_cas_n), .we_n(p_we_n),
         .dqm(p_dqm), .ba(p_ba), .a(p_addr), .dq(dq)
     );

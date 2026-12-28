@@ -11,6 +11,8 @@ Syntaxe :
 Instructions : ADD SUB AND OR XOR SLL SRL SRA, ADDI, LW, SW, LLI, LUI,
   B BEQ BNE BLT BGE BLTU BGEU BGT, JAL, JALR, HALT,
   MUL MULHU MULH DIVU REMU DIV REM (ISA v1.1, opcode 0xA, format R : OP rd, rs1, rs2)
+  LWX SWX (ISA v1.2, opcode 0xD, format R : LWX rd, rs1, rs2 = rd <- mem[rs1+rs2] ; SWX rd, rs1, rs2 = mem[rs1+rs2] <- rd)
+  SLLI SRLI SRAI (ISA v1.2, opcode 0xE : OP rd, rs1, n avec n de 0 à 15) — nouveau cœur seulement
 Pseudo : NOP MOV CMP TST NEG INC DEC LI(2 mots) J(=B) CALL(=JAL) RET JR PUSH(2) POP(2)
 """
 import os, re, sys, unicodedata
@@ -18,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 ALU = {'ADD': 0, 'SUB': 1, 'AND': 2, 'OR': 3, 'XOR': 4, 'SLL': 5, 'SRL': 6, 'SRA': 7}
 MULDIV = {'MUL': 0, 'MULHU': 1, 'MULH': 2, 'DIVU': 4, 'REMU': 5, 'DIV': 6, 'REM': 7}   # ISA v1.1 : opcode 0xA, fn
+SHIFTI = {'SLLI': 0, 'SRLI': 1, 'SRAI': 2}                                          # ISA v1.2 : opcode 0xE, [5:4]
 COND = {'B': 0, 'BEQ': 1, 'BNE': 2, 'BLT': 3, 'BGE': 4, 'BLTU': 5, 'BGEU': 6, 'BGT': 7}
 SIZE2 = {'LI', 'PUSH', 'POP'}
 
@@ -180,6 +183,10 @@ class Asm:
             return [ALU[mn] | reg(o[0]) << 9 | reg(o[1]) << 6 | reg(o[2]) << 3]
         if mn in MULDIV:
             return [0xA000 | reg(o[0]) << 9 | reg(o[1]) << 6 | reg(o[2]) << 3 | MULDIV[mn]]
+        if mn in ('LWX', 'SWX'):
+            return [0xD000 | reg(o[0]) << 9 | reg(o[1]) << 6 | reg(o[2]) << 3 | (mn == 'SWX')]
+        if mn in SHIFTI:
+            return [0xE000 | reg(o[0]) << 9 | reg(o[1]) << 6 | SHIFTI[mn] << 4 | imm(self.value(o[2]), 4, False)]
         if mn == 'ADDI':
             return [0x1000 | reg(o[0]) << 9 | reg(o[1]) << 6 | imm(self.value(o[2]), 6)]
         if mn in ('LW', 'SW'):

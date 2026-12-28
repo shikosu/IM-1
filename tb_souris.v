@@ -1,11 +1,11 @@
 // =============================================================================
 //  IM-1 / Irchystem — bancs de test de la SOURIS USB et de l'état des touches de la carte E/S
-//  (rapport 01 d'Irchystem, §1 et §2 : registres SOU_ETAT 0xF003, SOU_X 0xF004, SOU_Y 0xF005, TOUCHES 0xF008..0xF00F, bit [5] de USB_PORTS)
+//  (rapport 01 d'Irchystem, §1 et §2 : registres SOU_ETAT 0xF003, SOU_X 0xF004, SOU_Y 0xF005, SOU_Z 0xF006, SOU_RAP 0xF007, TOUCHES 0xF008..0xF00F, bit [5] de USB_PORTS)
 // =============================================================================
 //  Écrits d'après le CONTRAT seulement (rapports/01_souris_et_touches.md) : leur auteur n'a pas lu es_ref.v ni usb_host_es.v.
 //
 //  Le CPU exécute exemples/souris_sim.asm : il recopie les registres de la carte E/S en RAM (USB_PORTS, KBD_STATUS, SOU_X, SOU_Y,
-//  réservés, TOUCHES, événements clavier, journal des valeurs de USB_PORTS) ; SOU_ETAT, dont la lecture est destructive, n'est lu
+//  SOU_Z, SOU_RAP, TOUCHES, événements clavier, journal des valeurs de USB_PORTS) ; SOU_ETAT, dont la lecture est destructive, n'est lu
 //  que SUR DEMANDE du banc (deux lectures de suite). La carte E/S est la vraie (im1es_top), à deux ports USB. Les appareils sont
 //  des modèles de simulation écrits avec des délais, indépendants de l'hôte :
 //     souris_dev    ma souris (ce fichier) : descripteurs réalistes (configuration de 34 octets 9+9+9+7, ou de 59 octets avec 2 interfaces),
@@ -35,7 +35,11 @@
 //                      rafale de lectures de SOU_ETAT : aucun appui perdu ni compté deux fois
 //    ---- doublons, rapports courts
 //    tb_souris_dup     ACK perdu (le même rapport revient avec la même bascule) compté une fois ; NAK ; rapport de moins de 3 octets ignoré (low-speed)
-//    tb_souris_dup_fs  idem full-speed, rapports de 5 octets, octets de molette non nuls ignorés
+//    tb_souris_dup_fs  idem full-speed, rapports de 5 octets (l'octet 3 s'ajoute à SOU_Z, les suivants sont ignorés)
+//    ---- molette (contrat v1.2). Tous les bancs comparent SOU_Z et SOU_RAP en même temps que SOU_X et SOU_Y (chk_xy)
+//    tb_souris_mol     full-speed, port 2, rapports de 4 octets : dz +1 −1 −128 127, débordement, rapports de 2 à 20 octets mélangés, ACK perdus,
+//                      SOU_RAP (longueur, octet 3), débranchement et rebranchement
+//    tb_souris_mol_ls  idem en low-speed, port 1, rapports de 5 octets (moins de rapports, pas de débordement par le haut)
 //    ---- plusieurs appareils
 //    tb_souris_mixa    clavier LS port 1 + souris FS port 2, souris branchée en premier                USB_PORTS = 3F15
 //    tb_souris_mixb    souris LS port 1 + clavier FS port 2, clavier branché en premier                USB_PORTS = 173D
@@ -177,7 +181,7 @@ module souris_dev (inout wire dp, inout wire dm);
     reg        sent_flag = 1'b0;                // le rapport en tête de file a déjà été envoyé une fois
     function integer qn; input dummy; qn = (qt - qh + 2048) % 2048; endfunction
 
-    task q_raw;                                 // un rapport de len octets (0 à 8)
+    task q_raw;                                 // un rapport de len octets (0 à 64 ; au-delà de 8 : octets 5A)
         input integer len; input [7:0] b0, b1, b2, b3, b4, b5, b6, b7;
         begin
             qb[qt*8+0] = b0; qb[qt*8+1] = b1; qb[qt*8+2] = b2; qb[qt*8+3] = b3;
@@ -384,7 +388,7 @@ module souris_dev (inout wire dp, inout wire dm);
             else if (qh == qt) begin n_nak = n_nak + 1; tx_hs(P_NAK); end              // rien ne bouge : NAK
             else begin
                 len = ql[qh];
-                for (k = 0; k < len; k = k + 1) tp[1+k] = qb[qh*8 + k];
+                for (k = 0; k < len; k = k + 1) tp[1+k] = (k < 8) ? qb[qh*8 + k] : 8'h5A;   // rapports de plus de 8 octets : la suite vaut 5A
                 if (sent_flag) n_resend = n_resend + 1;
                 sent_flag = 1'b1;
                 tx_data(tog ? P_D1 : P_D0, len);
@@ -649,13 +653,27 @@ module souris_sys #(
 
     // ---- pilotage des appareils (p = 1 ou 2) ----
     reg [15:0] ex_x = 16'h0000, ex_y = 16'h0000;     // compteurs attendus
+    reg [15:0] ex_z = 16'h0000, ex_rap = 16'h0000;   // SOU_Z et SOU_RAP attendus
+    integer    sum_z = 0;
     integer    sum_x = 0, sum_y = 0;                 // sommes sans modulo (pour vérifier que le banc déborde bien)
     task mv;                                         // un rapport normal de la souris : boutons, dx, dy
         input integer p, b, dx, dy;
         begin
             if (p == 1) m1.move(b, dx, dy); else m2.move(b, dx, dy);
             ex_x = ex_x + dx; ex_y = ex_y + dy; sum_x = sum_x + dx; sum_y = sum_y + dy;
+            if (p == 1) ex_mol(P1RL, m1.w3); else ex_mol(P2RL, m2.w3);
         end
+    endtask
+    task ex_mol;                                     // molette attendue après un rapport accepté de len octets dont l'octet 3 vaut b3
+        input integer len; input signed [7:0] b3;
+        begin
+            if (len >= 4) begin ex_z = ex_z + {{8{b3[7]}}, b3}; sum_z = sum_z + b3; end
+            ex_rap = {(len >= 4) ? b3 : 8'h00, 4'h0, (len > 15) ? 4'd15 : len[3:0]};
+        end
+    endtask
+    task mz;                                         // un rapport normal sans bouton : dx, dy et dz (octet 3)
+        input integer p, dx, dy, dz;
+        begin if (p == 1) m1.w3 = dz; else m2.w3 = dz; mv(p, 0, dx, dy); end
     endtask
     task mraw;                                       // un rapport de len octets, IGNORÉ (ne change pas les compteurs attendus)
         input integer p, len; input [7:0] b0, b1, b2, b3, b4, b5, b6, b7;
@@ -682,7 +700,7 @@ module souris_sys #(
         integer t;
         begin
             t = 0;
-            while ((ram(A_X) !== ex_x || ram(A_Y) !== ex_y) && t < tmax_us) begin #1000; t = t + 1; end
+            while ((ram(A_X) !== ex_x || ram(A_Y) !== ex_y || ram(A_R6) !== ex_z || ram(A_R7) !== ex_rap) && t < tmax_us) begin #1000; t = t + 1; end
         end
     endtask
     task chk_xy; input [8*110-1:0] what;
@@ -692,6 +710,7 @@ module souris_sys #(
             if (ram(A_X) !== ex_x || ram(A_Y) !== ex_y) begin
                 ebump; $display("  ERREUR %0s : SOU_X = %h, SOU_Y = %h, attendu %h, %h", what, ram(A_X), ram(A_Y), ex_x, ex_y);
             end else $display("  %0s : SOU_X = %h, SOU_Y = %h", what, ram(A_X), ram(A_Y));
+            chk_zr;
         end
     endtask
     task kq;                                         // un rapport de clavier (8 octets : modificateurs, 0, 6 codes)
@@ -711,6 +730,7 @@ module souris_sys #(
     task plug;                                       // brancher (1) / débrancher (0) l'appareil de type kind (1 souris, 2 clavier) du port p
         input integer p, kind, on;
         begin
+            if (kind == 1) ex_rap = 16'h0000;        // contrat : SOU_RAP = 0 sans souris, puis « aucun rapport »
             if (p == 1) begin if (kind == 1) m1.connected = on; else k1.connected = on; end
             else        begin if (kind == 1) m2.connected = on; else k2.connected = on; end
         end
@@ -813,11 +833,11 @@ module souris_sys #(
         end
     endtask
 
-    // ---- état de repos : registres réservés, KBD_STATUS ----
-    task chk_reserves;
+    // ---- molette : SOU_Z et SOU_RAP valent ce que les rapports livrés demandent (0 au départ) ----
+    task chk_zr;
         begin
-            chk(ram(A_R6), 16'h0000, "0xF006 (reserve)");
-            chk(ram(A_R7), 16'h0000, "0xF007 (reserve)");
+            chk(ram(A_R6), ex_z, "SOU_Z (0xF006)");
+            chk(ram(A_R7), ex_rap, "SOU_RAP (0xF007)");
         end
     endtask
 
@@ -883,6 +903,7 @@ module souris_sys #(
     localparam MP = (P1K == 1) ? 1 : 2;              // port de la souris (scénarios à une souris)
     localparam MFS = (MP == 1) ? P1FS : P2FS;
     localparam MSTP = (MP == 1) ? P1STP : P2STP;
+    localparam [15:0] RLM = (MP == 1) ? P1RL : P2RL; // taille de ses rapports normaux
     localparam KP = (P1K == 2) ? 1 : 2;              // port du clavier
     integer i, j, base_ev, nak0, c_l, c_r, c_m, rnd;
     reg [31:0] lfsr;
@@ -899,7 +920,7 @@ module souris_sys #(
             chkn(nev(0), 0, "evenements clavier");
             chk(ram(A_X), 16'h0000, "SOU_X au depart");
             chk(ram(A_Y), 16'h0000, "SOU_Y au depart");
-            chk_reserves;
+            chk_zr;
             for (i = 0; i < 8; i = i + 1) chk(ram(A_T0 + i), 16'h0000, "TOUCHES (sans clavier)");
             snapchk(16'h0100, 16'h0100, "souris prete, rien d'enfonce");
             us(1500);
@@ -915,7 +936,7 @@ module souris_sys #(
             snapchk(16'h0100, 16'h0100, "apres les deplacements (aucun bouton)");
             chk(ram(A_KST), 16'h0000, "KBD_STATUS apres les mouvements");
             chkn(nev(0), 0, "evenements clavier apres les mouvements");
-            chk_reserves;
+            chk_zr;
             chk_enum(MP, MFS, MSTP);
             fin;
         end
@@ -935,11 +956,11 @@ module souris_sys #(
             // gros test : le CPU ne lit PLUS X ni Y pendant ce temps (mode rafale : il ne lit que SOU_ETAT), puis lit une seule fois
             w.dut.u_ram.mem[A_MODE] = 1;
             us(200);
-            for (i = 0; i < NBULK; i = i + 1) mv(MP, 0, 127, -128);
+            for (i = 0; i < NBULK; i = i + 1) mz(MP, 127, -128, -128);
             lfsr = 32'hACE1_2468;
             for (i = 0; i < 110; i = i + 1) begin
                 lfsr = {lfsr[30:0], lfsr[31] ^ lfsr[21] ^ lfsr[1] ^ lfsr[0]};
-                mv(MP, 0, lfsr[7:0] - ((lfsr[7:0] > 127) ? 256 : 0), lfsr[15:8] - ((lfsr[15:8] > 127) ? 256 : 0));
+                mz(MP, lfsr[7:0] - ((lfsr[7:0] > 127) ? 256 : 0), lfsr[15:8] - ((lfsr[15:8] > 127) ? 256 : 0), lfsr[23:16]);
             end
             drain(MP, 400000);
             w.dut.u_ram.mem[A_MODE] = 0;                   // retour au mode normal : une seule lecture de SOU_X / SOU_Y
@@ -947,6 +968,7 @@ module souris_sys #(
             if (WRAPREQ) begin
                 chkt(sum_x > 65535, "le banc fait deborder SOU_X vers le haut (somme > 65535)");
                 chkt(sum_y < -65536, "le banc fait deborder SOU_Y vers le bas (somme < -65536)");
+                chkt(sum_z < -65536, "le banc fait deborder SOU_Z vers le bas (somme < -65536)");
             end
             chk_xy("somme exacte modulo 65536 apres tous les rapports");
             chkn(ram(A_C0) + ram(A_C0 + 1) + ram(A_C0 + 2), 0, "appuis vus pendant le gros test (aucun bouton)");
@@ -993,7 +1015,7 @@ module souris_sys #(
             mv(MP, 0, 0, 0);  drain(MP, 20000);
             snapchk(16'h0100, 16'h0100, "relache");
             chk_xy("SOU_X / SOU_Y apres toutes ces lectures de SOU_ETAT");
-            chk_reserves;
+            chk_zr;
             // rafale : le CPU lit SOU_ETAT en boucle serree, chaque appui doit etre vu UNE fois, ni perdu ni double
             w.dut.u_ram.mem[A_C0] = 0; w.dut.u_ram.mem[A_C0 + 1] = 0; w.dut.u_ram.mem[A_C0 + 2] = 0;
             w.dut.u_ram.mem[A_MODE] = 1;
@@ -1068,15 +1090,15 @@ module souris_sys #(
             drain(MP, 20000);
             chk_xy("rapports de 2, 1 et 0 octet ignores ; le suivant compte (+1, +2)");
             snapchk(16'h0100, 16'h0100, "boutons des rapports courts ignores");
-            // rapport plus long que le rapport normal : octets de rang >= 3 ignorés
+            // rapport plus long que le rapport normal : octets de rang >= 4 ignorés, l'octet 3 (FF) compte -1 sur la molette
             mraw(MP, 8, 8'h00, 8'h02, 8'h03, 8'hFF, 8'h80, 8'h7F, 8'h01, 8'hAA);
-            ex_x = ex_x + 2; ex_y = ex_y + 3;
+            ex_x = ex_x + 2; ex_y = ex_y + 3; ex_mol(8, 8'hFF);
             drain(MP, 20000);
-            chk_xy("rapport de 8 octets : seuls les 3 premiers comptent (+2, +3)");
+            chk_xy("rapport de 8 octets : seuls les 4 premiers comptent (+2, +3, molette -1)");
             snapchk(16'h0100, 16'h0100, "boutons apres le rapport de 8 octets");
             chk(ram(A_KST), 16'h0000, "KBD_STATUS");
             chkn(nev(0), 0, "evenements clavier");
-            chk_reserves;
+            chk_zr;
             chk_enum(MP, MFS, MSTP);
             fin;
         end
@@ -1130,7 +1152,7 @@ module souris_sys #(
             et_set(8'h00, 0, 0, 0, 0, 0, 0);  chk_touches("touches relachees");
             ev_none("aucun autre evenement clavier (la souris n'en fait pas)");
             chk(ram(A_KST) & 16'h0007, 16'h0002, "KBD_STATUS a la fin");
-            chk_reserves;
+            chk_zr;
             chk_enum(MP, MFS, MSTP);
             fin;
         end
@@ -1178,7 +1200,7 @@ module souris_sys #(
             chkn(nev(0), base_ev + 1, "un seul evenement pour la touche d");
             chk(ram(A_EV + base_ev), 16'h0107, "evenement de la touche d (Ctrl)");
             chk_log_mouse(1, P1FS, 0);
-            chk_reserves;
+            chk_zr;
             fin;
         end
         // ---------------------------------------------------------------- 6 : TOUCHES (clavier seul)
@@ -1186,7 +1208,7 @@ module souris_sys #(
             need_ports(EXP, EXP, TCONF_US);
             chkn(ram(A_KST) & 2, 2, "KBD_STATUS[1] : clavier pret");
             et_clear;  chk_touches("clavier pret, rien d'enfonce");
-            chk_reserves;
+            chk_zr;
             snapchk(16'h0000, 16'h0000, "sans souris : SOU_ETAT = 0");
             chk(ram(A_X), 16'h0000, "SOU_X sans souris");
             chk(ram(A_Y), 16'h0000, "SOU_Y sans souris");
@@ -1260,7 +1282,7 @@ module souris_sys #(
             et_clear;  chk_touches("clavier rebranche : TOUCHES = 0 tant qu'aucun rapport n'est arrive");
             kq(KP, 8'h01, 8'h07, 0, 0, 0, 0, 0);  kdrain(KP);
             et_set(8'h01, 8'h07, 0, 0, 0, 0, 0);  chk_touches("touche d + Ctrl apres le rebranchement");
-            chk_reserves;
+            chk_zr;
             fin;
         end
         // ---------------------------------------------------------------- 7 : reset du bus
@@ -1273,6 +1295,8 @@ module souris_sys #(
             chk_xy("avant le reset : SOU_X, SOU_Y non nuls");
             chkt(ram(A_X) !== 16'h0000 && ram(A_T0) !== 16'h0000, "l'etat de depart est bien non nul");
             // reset de tout le système (carte CPU et carte E/S)
+            chkt(ram(A_R6) !== 16'h0000 && ram(A_R7) !== 16'h0000, "molette : SOU_Z et SOU_RAP non nuls avant le reset");
+            ex_z = 16'h0000; ex_rap = 16'h0000;
             for (i = 0; i < 16; i = i + 1) w.dut.u_ram.mem[A_PORTS + i] = 16'hDEAD;
             w.dut.u_ram.mem[A_REQ] = 0;  w.dut.u_ram.mem[A_ACK] = 0;
             rst_n = 0;  #5000;  rst_n = 1;
@@ -1282,7 +1306,7 @@ module souris_sys #(
             chk(ram(A_X), 16'h0000, "apres le reset : SOU_X = 0");
             chk(ram(A_Y), 16'h0000, "apres le reset : SOU_Y = 0");
             for (i = 0; i < 8; i = i + 1) chk(ram(A_T0 + i), 16'h0000, "apres le reset : TOUCHES = 0");
-            chk_reserves;
+            chk_zr;
             snap;
             chkt((s1 & 16'hFEFF) === 16'h0000 && (s2 & 16'hFEFF) === 16'h0000, "apres le reset : SOU_ETAT sans bouton ni appui");
             ex_x = 16'h0000; ex_y = 16'h0000;
@@ -1310,7 +1334,7 @@ module souris_sys #(
             chk(ram(A_KST), 16'h0000, "KBD_STATUS sans carte E/S");
             chk(ram(A_X), 16'h0000, "SOU_X sans carte E/S");
             chk(ram(A_Y), 16'h0000, "SOU_Y sans carte E/S");
-            chk_reserves;
+            chk_zr;
             for (i = 0; i < 8; i = i + 1) chk(ram(A_T0 + i), 16'h0000, "TOUCHES sans carte E/S");
             chkn(nev(0), 0, "evenements clavier sans carte E/S");
             fin;
@@ -1369,6 +1393,88 @@ module souris_sys #(
             exp_ev(16'h0128, "evenement 3 (entree avec Ctrl)");
             ev_none("pas d'autre evenement");
             grab(MP);  chkn(dv_lost, 1, "ACK perdu");  chkt(dv_resend >= 1, "rapport renvoye");
+            fin;
+        end
+        // ---------------------------------------------------------------- 12 : molette (SOU_Z, SOU_RAP)
+        12: begin
+            need_ports(EXP, EXP, TCONF_US);
+            chk(ram(A_R6), 16'h0000, "SOU_Z au depart");
+            chk(ram(A_R7), 16'h0000, "SOU_RAP au depart : aucun rapport");
+            junk(MP);                                      // octets 4 et suivants non nuls : ils ne doivent rien changer
+            mz(MP, 0, 0, 1);      drain(MP, 20000); chk_xy("molette +1");
+            chk(ram(A_R6), 16'h0001, "SOU_Z = 1");
+            chk(ram(A_R7), 16'h0100 | RLM, "SOU_RAP : octet 3 = 01 et la longueur");
+            mz(MP, 0, 0, -1);     drain(MP, 20000); chk_xy("molette -1");
+            chk(ram(A_R6), 16'h0000, "SOU_Z revient a 0");
+            chk(ram(A_R7), 16'hFF00 | RLM, "SOU_RAP : octet 3 = FF");
+            mz(MP, 0, 0, -128);   drain(MP, 20000); chk_xy("molette -128 (deborde sous 0)");
+            chk(ram(A_R6), 16'hFF80, "SOU_Z = FF80");
+            mz(MP, 0, 0, 127);    drain(MP, 20000); chk_xy("molette +127");
+            chk(ram(A_R6), 16'hFFFF, "SOU_Z = FFFF");
+            chk(ram(A_R7), 16'h7F00 | RLM, "SOU_RAP : octet 3 = 7F");
+            mz(MP, 0, 0, 1);      drain(MP, 20000); chk_xy("molette +1 (deborde de FFFF a 0000)");
+            chk(ram(A_R6), 16'h0000, "SOU_Z = 0000");
+            mz(MP, 5, -6, 0);     drain(MP, 20000); chk_xy("deplacement sans molette");
+            mz(MP, -7, 8, 2);     drain(MP, 20000); chk_xy("deplacement et molette dans le meme rapport");
+            // longueurs melangees. 3 octets : la molette ne bouge pas, meme juste apres un rapport qui en avait une
+            mraw(MP, 3, 8'h00, 8'h01, 8'h02, 8'h33, 8'h44, 0, 0, 0);   ex_x = ex_x + 1; ex_y = ex_y + 2; ex_mol(3, 8'h33);
+            drain(MP, 20000); chk_xy("3 octets : pas de molette");
+            chk(ram(A_R7), 16'h0003, "SOU_RAP = 0003");
+            mraw(MP, 4, 8'h00, 8'h01, 8'h02, 8'h05, 8'h44, 0, 0, 0);   ex_x = ex_x + 1; ex_y = ex_y + 2; ex_mol(4, 8'h05);
+            drain(MP, 20000); chk_xy("4 octets : +5");
+            chk(ram(A_R7), 16'h0504, "SOU_RAP = 0504");
+            mraw(MP, 5, 8'h00, 8'h00, 8'h00, 8'hFD, 8'h44, 0, 0, 0);   ex_mol(5, 8'hFD);
+            drain(MP, 20000); chk_xy("5 octets : -3, l'octet 4 est ignore");
+            chk(ram(A_R7), 16'hFD05, "SOU_RAP = FD05");
+            mraw(MP, 8, 8'h00, 8'h00, 8'h00, 8'h02, 8'h44, 8'h55, 8'h66, 8'h77);   ex_mol(8, 8'h02);
+            drain(MP, 20000); chk_xy("8 octets : +2");
+            chk(ram(A_R7), 16'h0208, "SOU_RAP = 0208");
+            mraw(MP, 2, 8'h07, 8'h37, 8'h11, 8'h22, 0, 0, 0, 0);       // 2 octets : ignore, SOU_RAP garde le dernier rapport accepte
+            drain(MP, 20000); chk_xy("2 octets : ignore");
+            chk(ram(A_R7), 16'h0208, "SOU_RAP inchange apres un rapport trop court");
+            if (MFS) begin                                             // plus de 8 octets : full-speed seulement
+                mraw(MP, 15, 8'h00, 8'h00, 8'h00, 8'h03, 0, 0, 0, 0);  ex_mol(15, 8'h03);
+                drain(MP, 20000); chk_xy("15 octets : +3");
+                chk(ram(A_R7), 16'h030F, "SOU_RAP = 030F");
+                mraw(MP, 16, 8'h00, 8'h00, 8'h00, 8'h04, 0, 0, 0, 0);  ex_mol(16, 8'h04);
+                drain(MP, 20000); chk_xy("16 octets : +4");
+                chk(ram(A_R7), 16'h040F, "SOU_RAP = 040F (la longueur s'arrete a 15)");
+                mraw(MP, 20, 8'h00, 8'h01, 8'h00, 8'hFC, 0, 0, 0, 0);  ex_x = ex_x + 1; ex_mol(20, 8'hFC);
+                drain(MP, 20000); chk_xy("20 octets : -4");
+                chk(ram(A_R7), 16'hFC0F, "SOU_RAP = FC0F");
+            end
+            // doublons : le meme rapport renvoye ne compte qu'une fois
+            grab(MP); nak0 = dv_resend;
+            lose(MP, 1);  mz(MP, 0, 0, 1);  drain(MP, 20000); chk_xy("ACK perdu : +1 une seule fois");
+            lose(MP, 3);  mz(MP, 0, 0, -2); drain(MP, 20000); chk_xy("3 ACK perdus : -2 une seule fois");
+            grab(MP); chkt(dv_resend >= nak0 + 4, "les rapports ont bien ete renvoyes");
+            // rafale : le CPU ne lit que SOU_ETAT pendant ce temps, puis lit SOU_Z une fois
+            w.dut.u_ram.mem[A_MODE] = 1;  us(200);
+            sum_z = 0;
+            for (i = 0; i < NBULK; i = i + 1) mz(MP, 1, -1, 127);
+            for (i = 0; i < 60; i = i + 1) mz(MP, 0, 0, (i * 37) % 256);
+            drain(MP, 400000);
+            w.dut.u_ram.mem[A_MODE] = 0;
+            $display("  somme des dz sans modulo de la rafale : %0d", sum_z);
+            if (WRAPREQ) chkt(sum_z > 65535, "le banc fait deborder SOU_Z vers le haut (somme > 65535)");
+            chk_xy("rafale : somme exacte modulo 65536");
+            // debranchement : SOU_Z garde sa valeur, SOU_RAP = 0 ; rebranchement : aucun rapport tant que rien ne bouge
+            mz(MP, 0, 0, 9);  drain(MP, 20000);  chk_xy("avant le debranchement");
+            chkt(ram(A_R6) !== 16'h0000 && ram(A_R7) !== 16'h0000, "SOU_Z et SOU_RAP non nuls avant le debranchement");
+            r16 = ram(A_R6);
+            plug(MP, 1, 0);
+            need_ports(16'h0000, 16'h0000, TCONF_US);
+            chk_xy("souris debranchee");
+            chk(ram(A_R6), r16, "debranchee : SOU_Z garde sa valeur");
+            chk(ram(A_R7), 16'h0000, "debranchee : SOU_RAP = 0");
+            plug(MP, 1, 1);
+            need_ports(EXP, EXP, TCONF_US);
+            us(1000);
+            chk_xy("souris rebranchee");
+            chk(ram(A_R7), 16'h0000, "rebranchee : SOU_RAP = 0, aucun rapport");
+            mz(MP, 0, 0, -1);  drain(MP, 20000);  chk_xy("rebranchee : -1 s'ajoute");
+            chk(ram(A_R6), r16 - 16'h0001, "SOU_Z poursuit apres le rebranchement");
+            snapchk(16'h0100, 16'h0100, "aucun bouton pendant tout le banc");
             fin;
         end
         default: begin #1_000_000; fin; end
@@ -1683,6 +1789,9 @@ module tb_souris_bout;    souris_sys #(.NAME("tb_souris_bout"), .SCEN(2), .P1K(0
 // ---- doublons, NAK, rapports courts ----
 module tb_souris_dup;     souris_sys #(.NAME("tb_souris_dup"), .SCEN(3), .P1K(1), .P1FS(0), .P1EP(2), .P1RL(4), .EXP(16'h003D)) s (); endmodule
 module tb_souris_dup_fs;  souris_sys #(.NAME("tb_souris_dup_fs"), .SCEN(3), .P1K(0), .P2K(1), .P2FS(1), .P2EP(1), .P2RL(5), .EXP(16'h3F00)) s (); endmodule
+// ---- molette ----
+module tb_souris_mol;     souris_sys #(.NAME("tb_souris_mol"), .SCEN(12), .P1K(0), .P2K(1), .P2FS(1), .P2EP(1), .P2RL(4), .EXP(16'h3F00), .NBULK(540), .WRAPREQ(1), .TLIM_MS(900)) s (); endmodule
+module tb_souris_mol_ls;  souris_sys #(.NAME("tb_souris_mol_ls"), .SCEN(12), .P1K(1), .P1FS(0), .P1EP(2), .P1RL(5), .EXP(16'h003D), .NBULK(60), .WRAPREQ(0), .TLIM_MS(900)) s (); endmodule
 // ---- souris + clavier : (ordre de branchement, ports) ----
 module tb_souris_mixa;    // clavier LS port 1 + souris FS port 2, souris branchée en premier
     souris_sys #(.NAME("tb_souris_mixa"), .SCEN(4), .P1K(2), .P1FS(0), .P1ON(0), .P2K(1), .P2FS(1), .P2EP(2), .P2RL(4), .EXPA(16'h3F00), .EXP(16'h3F15)) s (); endmodule
@@ -1700,7 +1809,7 @@ module tb_souris_plug;    // souris LS port 1 + clavier FS port 2
 module tb_souris_touches;    souris_sys #(.NAME("tb_souris_touches"), .SCEN(6), .P1K(2), .P1FS(0), .P2K(0), .EXP(16'h0015)) s (); endmodule
 module tb_souris_touches_fs; souris_sys #(.NAME("tb_souris_touches_fs"), .SCEN(6), .P1K(0), .P2K(2), .P2FS(1), .EXP(16'h1700)) s (); endmodule
 // ---- reset, carte absente ----
-module tb_souris_reset;   souris_sys #(.NAME("tb_souris_reset"), .SCEN(7), .P1K(1), .P1FS(0), .P1EP(1), .P1RL(3), .P2K(2), .P2FS(1), .EXP(16'h173D)) s (); endmodule
+module tb_souris_reset;   souris_sys #(.NAME("tb_souris_reset"), .SCEN(7), .P1K(1), .P1FS(0), .P1EP(1), .P1RL(4), .P2K(2), .P2FS(1), .EXP(16'h173D)) s (); endmodule
 module tb_souris_absent;  souris_sys #(.NAME("tb_souris_absent"), .SCEN(8), .ES_PRESENT(0), .P1K(0), .P2K(0)) s (); endmodule
 // ---- mon modèle de souris en clavier, face à la vraie carte E/S ----
 module tb_souris_modele_kbd;   souris_sys #(.NAME("tb_souris_modele_kbd"), .SCEN(11), .P1K(1), .P1FS(0), .P1EP(1), .P1RL(8), .P1PR(1), .EXP(16'h0015)) s (); endmodule

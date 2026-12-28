@@ -358,9 +358,10 @@ mo_1:   LI   R2, AUD
         BEQ  mo_t
         LLI  R1, PVOL
         SW   R1, 0(R2)
-        LI   R1, 700              ; le drapeau « coupure » ment au départ : le circuit le lève si PLAY arrive entre ses 2 temps
-mo_z:   ADDI R1, R1, -1           ; (1 cas sur 4), et vider la FIFO n'efface pas celui d'un film précédent. On attend plus de
-        BNE  mo_z                 ; 2 échantillons (4 200 cycles), puis on l'efface en le lisant.
+        LI   R1, 180              ; le drapeau « coupure » ment au départ : le circuit le lève si PLAY arrive entre ses 2 temps
+mo_z:   DIVU R3, R1, R1           ; (1 cas sur 4), et vider la FIFO n'efface pas celui d'un film précédent. On attend plus de
+        ADDI R1, R1, -1           ; 2 échantillons (3 200 cycles), puis on l'efface en le lisant : 180 tours de 26 cycles
+        BNE  mo_z                 ; (ancien cœur : 4 680) ou de 20 (nouveau : 3 600), la division dure presque autant sur les deux
         LW   R1, 2(R2)
         J    mo_t
 mo_st:  LW   R1, 2(R2)            ; AUD_STAT : la FIFO s'est-elle vidée depuis la dernière image ?
@@ -393,18 +394,24 @@ done:   LW   R1, STOPK(R4)
         LW   R1, ERR(R4)
         TST  R1
         BNE  dn_s
-        LI   R3, 0x7FFF           ; fin normale : on laisse finir le son (garde-fou ≈ 1 s)
+        LI   R2, SS_TMS           ; fin normale : on laisse finir le son, tant que la FIFO n'est pas vide
+        LW   R3, 0(R2)            ; R3 = heure du début ; garde-fou 300 ms (TIMER_MS) : une FIFO pleine (2 048 mots) dure 260 ms
 dn_w:   LI   R2, AUD
         LW   R1, 2(R2)
         LI   R2, 0x07FF
         AND  R1, R1, R2
         BEQ  dn_last
-        ADDI R3, R3, -1
-        BNE  dn_w
+        LI   R2, SS_TMS
+        LW   R2, 0(R2)
+        SUB  R2, R2, R3
+        LI   R1, 300
+        CMP  R2, R1
+        BLTU dn_w
 dn_last:
-        LI   R3, 700              ; le dernier mot sorti de la FIFO a encore 2 échantillons à jouer :
-dn_l2:  ADDI R3, R3, -1           ; on attend 700 × 6 cycles ≈ 2,6 périodes d'échantillon
-        BNE  dn_l2
+        LI   R3, 180              ; le dernier mot sorti de la FIFO a encore 2 échantillons à jouer (3 200 cycles) : on attend
+dn_l2:  DIVU R2, R3, R3           ; 180 tours de 26 cycles (ancien cœur : 4 680) ou de 20 (nouveau : 3 600) ; la division
+        ADDI R3, R3, -1           ; (16 étapes) dure presque autant sur les deux cœurs, la boucle aussi ; elle ne touche
+        BNE  dn_l2                ; pas aux drapeaux
 dn_s:   LW   R1, ACTIVE(R4)
         TST  R1
         BEQ  dn_c

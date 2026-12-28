@@ -13,7 +13,7 @@ sys.path.insert(0, ICI)
 import numpy as np
 from PIL import Image
 import mkfilm
-import im1send, mkgfximg, mkgif, mkimv, mkimx
+import im1send, mkanim, mkgfximg, mkgif, mkimv, mkimx
 from test_im1send import FakeMonitor
 
 CUBE = os.path.join(os.path.dirname(ICI), 'exemples', 'cube.asm')
@@ -195,14 +195,26 @@ with tempfile.TemporaryDirectory() as tmp:
     a.faire('convertir', fichier=film, sortie=S('C.IMV'), options=dict(mode='nb', melange='0.5,0.4,0.1', couleurs='1:e', clair=True))
     subprocess.run([sys.executable, os.path.join(ICI, 'mkimv.py'), film, S('REF.IMV'), '--trame', 'bayer', '--melange', '0.5,0.4,0.1', '--couleurs', '1:e', '--clair'], check=True, capture_output=True)
     ok(octets(S('C.IMV')) == octets(S('REF.IMV')), 'vidéo noir et blanc, son clair = mkimv.py')
-    a.faire('convertir', fichier=gif, sortie=S('A.IMA'), options=dict(cadrage='entier'))
+    a.faire('convertir', fichier=gif, sortie=S('A.IMA'), options=dict(cadrage='entier', definition='16'))
     mkgif.convertir(gif, S('REF.IMA'), cadrage='entier', quiet=True)
-    ok(octets(S('A.IMA')) == octets(S('REF.IMA')), 'GIF = mkgif.py')
+    ok(octets(S('A.IMA')) == octets(S('REF.IMA')), 'GIF en 16 couleurs = mkgif.py')
+    r = a.faire('convertir', fichier=gif, sortie=S('A2.IMA'), options=dict(cadrage='entier'))
+    mkgif.convertir(gif, S('REF2.IMA'), cadrage='entier', definition='auto', quiet=True, verifier=True)
+    ok(octets(S('A2.IMA')) == octets(S('REF2.IMA')) and (r['largeur'], r['hauteur'], r['images']) == (640, 360, 20), 'GIF en 65 536 couleurs = mkgif.py')
     # une vidéo convertie comme un GIF
     base = a.faire('analyser', fichier=film)['anim']
     opt = dict(debut=0.5, duree=1.0, fps=12)
+    a.faire('convertir', fichier=film, vers='anim', sortie=S('V2.IMA'), options=opt)
+    mkgif.convertir(film, S('V2REF.IMA'), cadrage='entier', fond=(0, 0, 0), definition='auto', quiet=True, verifier=True, video=opt)
+    d = mkanim.lire(S('V2.IMA'))
+    ok(octets(S('V2.IMA')) == octets(S('V2REF.IMA')) and d['scans'] == [5] * 12, 'vidéo -> .IMA en 65 536 couleurs = mkgif.py, durées justes')
+    r = a.faire('apercu', fichier=film, vers='anim', options=opt, temps=1.0)
+    ok(r['image'] == 6 and (image(r) == mkanim.rvb(d['images'][6])).all(), "aperçu de l'animation en 65 536 couleurs = image du .IMA")
+    r = a.faire('apercu', fichier=film, vers='anim', options=opt, temps=1e5)
+    ok(r['type'] == 'fini' and 'image' not in r and image(r).shape == (d['h'], d['w'], 3), 'aperçu hors de l\'extrait, en 65 536 couleurs')
+    video, opt = opt, dict(opt, definition='16')
     r = a.faire('convertir', fichier=film, vers='anim', sortie=S('V.IMA'), options=opt)
-    mkgif.convertir(film, S('VREF.IMA'), cadrage='entier', fond=(0, 0, 0), quiet=True, verifier=True, video=opt)
+    mkgif.convertir(film, S('VREF.IMA'), cadrage='entier', fond=(0, 0, 0), quiet=True, verifier=True, video=video)
     d = mkgif.lire_ima(S('V.IMA'))
     ok(octets(S('V.IMA')) == octets(S('VREF.IMA')) and d['scans'] == [5] * 12 and r['commande'] == 'run gif.imx v.ima', 'vidéo -> .IMA = mkgif.py, durées justes')
     r = a.faire('apercu', fichier=film, vers='anim', options=opt, temps=1.0)
@@ -240,9 +252,11 @@ with tempfile.TemporaryDirectory() as tmp:
         ok((image(r) == vu).all(), f'aperçu (mode {mode}) = image du .IMV')
     r = a.faire('apercu', fichier=film, temps=999)
     ok(r['type'] == 'fini' and 3.4 < r['temps'] <= 4.1, 'aperçu après la fin : dernière image', r.get('temps'))
-    r = a.faire('apercu', fichier=gif, temps=1.05, options=dict(cadrage='entier'))
+    r = a.faire('apercu', fichier=gif, temps=1.05, options=dict(cadrage='entier', definition='16'))
     d = mkgif.lire_ima(S('A.IMA'))
     ok(r['image'] == 10 and (image(r) == mkgif.rendre_rgb(d['frames'][10], d['palette'])).all(), 'aperçu du GIF = image du .IMA')
+    r = a.faire('apercu', fichier=gif, temps=1.05, options=dict(cadrage='entier'))
+    ok(r['image'] == 10 and (image(r) == mkanim.rvb(mkanim.lire(S('A2.IMA'))['images'][10])).all(), 'aperçu du GIF en 65 536 couleurs = image du .IMA')
     r = a.faire('apercu', fichier=S('テイカー.png'), options=dict(tramage='floyd'))
     ok((image(r) == mkgfximg.expand565(mkgfximg.unpack(octets(S('A.F16'))))).all(), 'aperçu de la photo = .F16')
     r = a.faire('apercu', fichier=S('photo.jpg'), options=dict(cadrage='entier'))
@@ -289,6 +303,9 @@ with tempfile.TemporaryDirectory() as tmp:
     ok(r['type'] == 'fini' and abs(r['debut'] - 7) < 0.05 and abs(r['secondes'] - 3) < 0.05, 'extrait à la fin : recule', (r['debut'], r['secondes']))
     ancien = r['video']
     r = a.faire('extrait', fichier=gif, options=dict(cadrage='entier'))
+    vus, d = film_en_images(r['video'], 640, 360), mkanim.lire(S('A2.IMA'))
+    ok(len(vus) == 120 and np.abs(vus[63] - mkanim.rvb(d['images'][10]).astype(int)).mean() < 3, "extrait d'un GIF en 65 536 couleurs", r['secondes'])
+    r = a.faire('extrait', fichier=gif, options=dict(cadrage='entier', definition='16'))
     vus = film_en_images(r['video'], 256, 144)
     d = mkgif.lire_ima(S('A.IMA'))
     ok(len(vus) == sum(d['scans']) == 120 and (np.abs(vus[63] - mkgif.rendre_rgb(d['frames'][10], d['palette'])).max(-1) > 24).mean() < 0.002,

@@ -28,39 +28,51 @@
         LI   R4, 0xF000           ; KBD_STATUS ; +1 = KBD_DATA, +2 = KBD_LEDS (distants)
         LI   R3, 0xF0F0           ; LINK_STAT
 
-; ---- attendre que la carte E/S soit prete (LINK_STAT bit 0), 2000 essais au plus ----
-        LI   R6, 2000
+; ---- attendre que la carte E/S soit prete (LINK_STAT bit 0), 3 ms au plus (TIMER_MS : meme duree sur les deux coeurs) ----
         LLI  R7, 1
+        LI   R6, 0xF020
+        LW   R6, 0(R6)            ; R6 = TIMER_MS au depart : garde-fou de 3 ms (l'ancien coeur faisait 2000 essais = 1,4 ms)
 w_rdy:  LW   R1, 0(R3)
         AND  R1, R1, R7
         BNE  w_ok
-        DEC  R6
-        BNE  w_rdy
+        LI   R1, 0xF020
+        LW   R1, 0(R1)
+        SUB  R1, R1, R6           ; ms ecoulees
+        ADDI R1, R1, -3
+        BLT  w_rdy
 w_ok:   LW   R1, 0(R3)
         SW   R1, 0(R2)            ; 0x0F80 : LINK_STAT
 
-; ---- attendre que le clavier soit enumere (KBD_STATUS bit 1), 20000 essais au plus ----
+; ---- attendre que le clavier soit enumere (KBD_STATUS bit 1), 24 ms au plus ----
         LLI  R7, 2
-        LI   R6, 20000
-w_en:   LW   R1, 0(R4)
+        LI   R6, 0xF020
+        LW   R6, 0(R6)            ; R6 = TIMER_MS au depart : garde-fou de 24 ms (l'ancien coeur faisait 20000 essais = 22 ms)
+w_en:  LW   R1, 0(R4)
         AND  R1, R1, R7
         BNE  g_en
-        DEC  R6
-        BNE  w_en
+        LI   R1, 0xF020
+        LW   R1, 0(R1)
+        SUB  R1, R1, R6           ; ms ecoulees
+        ADDI R1, R1, -24
+        BLT  w_en
 g_en:   LW   R1, 0(R4)
         SW   R1, 1(R2)            ; 0x0F81 : KBD_STATUS (enumere, vide)
         LI   R5, 0x0F90
         LLI  R1, 1
         SW   R1, 0(R5)            ; 0x0F90 = 1 : le banc peut taper
 
-; ---- attendre que le banc ait tape 3 touches (drapeau 0x0F91), 30000 essais au plus ----
+; ---- attendre que le banc ait tape 3 touches (drapeau 0x0F91), 22 ms au plus ----
         LLI  R7, 1
-        LI   R6, 30000
-w_a:    LW   R1, 1(R5)
+        LI   R6, 0xF020
+        LW   R6, 0(R6)            ; R6 = TIMER_MS au depart : garde-fou de 22 ms (l'ancien coeur faisait 30000 essais = 20 ms)
+w_a:   LW   R1, 1(R5)
         AND  R1, R1, R7
         BNE  g_a
-        DEC  R6
-        BNE  w_a
+        LI   R1, 0xF020
+        LW   R1, 0(R1)
+        SUB  R1, R1, R6           ; ms ecoulees
+        ADDI R1, R1, -22
+        BLT  w_a
 g_a:    LW   R1, 0(R4)
         SW   R1, 2(R2)            ; 0x0F82 : KBD_STATUS, 3 touches
         LW   R1, 1(R4)
@@ -74,13 +86,17 @@ g_a:    LW   R1, 0(R4)
         LLI  R1, 1
         SW   R1, 2(R5)            ; 0x0F92 = 1 : le banc peut taper 20 touches
 
-; ---- attendre que le banc ait tape 20 touches (drapeau 0x0F93) ----
-        LI   R6, 30000
-w_b:    LW   R1, 3(R5)
+; ---- attendre que le banc ait tape 20 touches (drapeau 0x0F93), 22 ms au plus ----
+        LI   R6, 0xF020
+        LW   R6, 0(R6)            ; R6 = TIMER_MS au depart : garde-fou de 22 ms (l'ancien coeur faisait 30000 essais = 20 ms)
+w_b:   LW   R1, 3(R5)
         AND  R1, R1, R7
         BNE  g_b
-        DEC  R6
-        BNE  w_b
+        LI   R1, 0xF020
+        LW   R1, 0(R1)
+        SUB  R1, R1, R6           ; ms ecoulees
+        ADDI R1, R1, -22
+        BLT  w_b
 g_b:    LW   R1, 0(R4)
         SW   R1, 7(R2)            ; 0x0F87 : KBD_STATUS (la lecture remet le bit 2 a 0)
         LW   R1, 0(R4)

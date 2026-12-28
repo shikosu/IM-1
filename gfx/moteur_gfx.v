@@ -28,6 +28,11 @@
 //     moy(source alignée, destination) = ((a & 0xF7DE) >> 1) + ((b & 0xF7DE) >> 1) pour chaque moitié (bx_tr), le test de KEY étant fait sur la
 //     SOURCE ; ordre des lignes et des segments inchangé (R7) : un pixel de destination n'est écrit que par son propre pixel, donc il est lu
 //     avec sa valeur d'avant le BLIT. Le mot de destination j du tampon est lu en même temps que le mot j écrit (compteur dp). p[1] = 0 : inchangé.
+//     LINE_V (0x1F, 2 mots : {0x1F, i0} puis {i1, i2} ; Irchystem, rapport 04 §2) : envoyé à la géométrie comme un TRI (S_G1, S_G2) ; pour
+//     chaque ligne acceptée la géométrie rend un flux de 6 mots (0x1000, puis x0 y0 couleur x1 y1 : pixels du cache, voir geo_gfx.v 7.) que
+//     S_G2 range dans pr0 pr1 pr4 pr2 pr3, puis le trait est EXACTEMENT celui de LINE (S_LN0 … S_LP3) ; à la fin du trait, S_LVW
+//     (= S_WD) revient en S_G2 (la ligne 2 éventuelle, ou la fin de la commande quand la géométrie n'est plus occupée). Ligne rejetée par le
+//     cache : geo_rej, comme un TRI. SET_STATE est ignoré (comme LINE) ; GFX_PIX compte comme LINE.
 //     Tout autre code : en-tête seul sauté, cmd_unknown (GFX_CERR + 1).
 //
 //  3. RÈGLES CHOISIES (le rapport ne les écrit pas) :
@@ -170,8 +175,9 @@ module im1gfx_moteur #(
         S_T0   = 49, S_T1   = 50, S_T2  = 51,       // TRI_2D : départ, attente de busy, attente de la fin
         S_G1   = 52, S_G2   = 53,                   // 3D (étape 7) : envoi d'un mot à la géométrie, attente de la fin de la commande
         S_LT0  = 54, S_LT1  = 55,                   // LOAD_TEX (étape 9b) : départ de la lecture, attente de la fin
-        S_BS7  = 56;                                // BLIT transparent (étape 9e) : lecture du segment de destination
-    localparam NS = 57;
+        S_BS7  = 56,                                // BLIT transparent (étape 9e) : lecture du segment de destination
+        S_LVW  = 57;                                // LINE_V : fin du trait d'une ligne (comme S_WD), puis retour en S_G2
+    localparam NS = 58;
 
 
     reg  [NS-1:0] sh;                             // état : un bit par état (one-hot : décodage nul, timing)
@@ -204,10 +210,12 @@ module im1gfx_moteur #(
             5'd12: txmap = 5'd8;   5'd13: txmap = 5'd9;   5'd14: txmap = 5'd10;  5'd15: txmap = 5'd11;  5'd16: txmap = 5'd16;  default: txmap = 5'd17;
         endcase
     endfunction
-    function is3d;
+    localparam [7:0] C_LINE_V = 8'h1F;            // LINE_V (Irchystem, rapport 04 ; 0x17-0x1E sont réservés par le rapport 17 §5)
+    function is3d;                                // codes passés à la géométrie : 0x11-0x14 et LINE_V
         input [7:0] c;
-        is3d = (c >= 8'h11) && (c <= 8'h14);
+        is3d = ((c >= 8'h11) && (c <= 8'h14)) || (c == C_LINE_V);
     endfunction
+    reg         lvc;                              // commande en cours : LINE_V (en-tête C_LINE_V)
     im1gfx_geo u_geo (
         .clk(clk), .rst_n(rst_n),
         .in_valid(sh[S_G1]), .in_ready(g_in_ready), .in_data(gd),
@@ -222,13 +230,13 @@ module im1gfx_moteur #(
             8'h04: plen = 5'd5;   8'h05: plen = 5'd6;   8'h06: plen = 5'd1;   8'h07: plen = 5'd2;
             8'h08: plen = 5'd0;   8'h09: plen = 5'd1;
             8'h10: plen = 5'd12;  8'h11: plen = 5'd12;  8'h12: plen = 5'd5;   8'h13: plen = 5'd4;   8'h14: plen = 5'd1;
-            8'h15: plen = 5'd2;   8'h16: plen = 5'd18;
+            8'h15: plen = 5'd2;   8'h16: plen = 5'd18;  C_LINE_V: plen = 5'd1;
             default: plen = 5'd0;
         endcase
     endfunction
     function known;
         input [7:0] c;
-        known = (c <= 8'h09) || (c >= 8'h10 && c <= 8'h16);
+        known = (c <= 8'h09) || (c >= 8'h10 && c <= 8'h16) || (c == C_LINE_V);
     endfunction
     function [6:0] dispatch;
         input [7:0] c;
@@ -298,8 +306,8 @@ module im1gfx_moteur #(
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            sh <= (57'd1 << S_IDLE); gd <= 16'd0; oc <= 4'd0; g_tri <= 1'b0; mw_ret <= S_IDLE; ishdr <= 1'b1; hdr <= 16'd0; fidx <= 4'd0; fnum <= 4'd0;
-            pr0 <= 16'd0; pr1 <= 16'd0; pr2 <= 16'd0; pr3 <= 16'd0; pr4 <= 16'd0; pr5 <= 16'd0; unk_r <= 1'b0;
+            sh <= (58'd1 << S_IDLE); gd <= 16'd0; oc <= 4'd0; g_tri <= 1'b0; mw_ret <= S_IDLE; ishdr <= 1'b1; hdr <= 16'd0; fidx <= 4'd0; fnum <= 4'd0;
+            pr0 <= 16'd0; pr1 <= 16'd0; pr2 <= 16'd0; pr3 <= 16'd0; pr4 <= 16'd0; pr5 <= 16'd0; unk_r <= 1'b0; lvc <= 1'b0;
             tb <= 22'd0; zb <= 22'd0; sb <= 22'd0; tW <= 16'd0; tH <= 16'd0; sW <= 16'd0; sH <= 16'd0;
             st_state <= 16'h0003; st_key <= 16'd0;
             swap_wr <= 1'b0; swap_h <= 6'd0; swap_l <= 16'd0; tw_we <= 1'b0; tw_i <= 5'd0; tw_d <= 16'd0; tri_tx <= 1'b0; tri_go <= 1'b0;
@@ -322,7 +330,7 @@ module im1gfx_moteur #(
                 if (sh[S_FQ]) if (fcnt != 11'd0) `GO(S_FQ, S_FG)
                 if (sh[S_FG]) begin                                          // fq = mot en tête, sorti de la FIFO à ce front
                     if (ishdr) begin
-                        hdr <= fq; fidx <= 5'd0; fnum <= plen(fq[15:8]);
+                        hdr <= fq; fidx <= 5'd0; fnum <= plen(fq[15:8]); lvc <= (fq[15:8] == C_LINE_V);
                         if (!known(fq[15:8])) begin unk_r <= 1'b1; `GO(S_FG, S_IDLE) end
                         else if (is3d(fq[15:8])) begin gd <= fq; ishdr <= 1'b0; `GO(S_FG, S_G1) end        // 3D : en-tête → géométrie
                         else if (plen(fq[15:8]) == 4'd0) `GO(S_FG, dispatch(fq[15:8]))
@@ -351,7 +359,14 @@ module im1gfx_moteur #(
                 if (sh[S_G2]) begin
                     if (g_out_valid) begin                                    // mot transféré à ce front (out_ready = 1)
                         if (oc == 4'd0) oc <= 4'd1;                           // en-tête 0x1000 : rien à garder
-                        else begin
+                        else if (lvc) begin                                   // LINE_V : x0 y0 couleur x1 y1 → paramètres d'un LINE
+                            case (oc[2:0])
+                                3'd1: pr0 <= g_out_data;  3'd2: pr1 <= g_out_data;  3'd3: pr4 <= g_out_data;  3'd4: pr2 <= g_out_data;
+                                default: pr3 <= g_out_data;
+                            endcase
+                            if (oc == 4'd5) begin oc <= 4'd0; `GO(S_G2, S_LN0) end      // le trait de LINE
+                            else oc <= oc + 4'd1;
+                        end else begin
                             tw_we <= 1'b1; tw_i <= {1'b0, oc - 4'd1}; tw_d <= g_out_data;    // mots 1 à 12 : comme un 0x10 lu dans la FIFO
                             if (oc == 4'd12) begin oc <= 4'd0; g_tri <= 1'b1; end
                             else oc <= oc + 4'd1;
@@ -362,6 +377,7 @@ module im1gfx_moteur #(
                 end
                 if (sh[S_MW]) if (!mu_go && !mu_busy) `GO(S_MW, mw_ret)           // attente d'une multiplication
                 if (sh[S_WD]) if (bx_idle) `GO(S_WD, S_IDLE)                      // attente de la fin du dernier transfert
+                if (sh[S_LVW]) if (bx_idle) `GO(S_LVW, S_G2)                      // LINE_V : idem, puis ligne suivante ou fin de la commande
 
                 // ---------------- commandes simples ----------------
                 if (sh[S_TG]) begin                                           // SET_TARGET
@@ -475,7 +491,9 @@ module im1gfx_moteur #(
                     end
                 end
                 if (sh[S_LP1]) begin
-                    if (lx == pr2 && ly == pr3) `GO(S_LP1, S_WD)
+                    if (lx == pr2 && ly == pr3) begin
+                        if (lvc) `GO(S_LP1, S_LVW) else `GO(S_LP1, S_WD)               // LINE_V : retour à la géométrie (S_LVW → S_G2)
+                    end
                     else begin
                         fxs <= (le2 >= ldy21);               // e2 >= dy : err += dy ; x += sx
                         fys <= (le2 <= ldx21);               // e2 <= dx : err += dx ; y += sy

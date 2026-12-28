@@ -5,7 +5,14 @@
 ;  les N images (256 × 144, 16 couleurs par pixel, palette programmable) sont d'abord chargées UNE FOIS dans la SDRAM,
 ;  puis jouées EN BOUCLE sans plus toucher à la carte, jusqu'à une touche.
 ;
+;  Deux sortes de .IMA : 16 couleurs (décrit ici, sans carte graphique) et 65 536 couleurs jusqu'à 1280 × 720 pour la carte graphique
+;  (« IMA2 » : outils/anim.asm, inclus à la fin ; la suite de cet en-tête ne parle que des 16 couleurs).
+;
 ;  Lancement :  gif femme.ima   ou   run gif.imx femme.ima        (une touche = arrêt ; à la fin, un bilan s'affiche)
+;  Un nombre après le nom (« gif femme.ima 128 ») : la 1re banque de SDRAM des images, si elle est plus grande que celle de irch_b
+;  (32 avec le moniteur). Trop d'images pour les banques jusqu'à 503 : refusé, erreur 200A.
+;  Sous Irchystem (son rapport 09 §10), le noyau reconnaît ce programme à irch_m, et écrit dans irch_b et irch_p, avant de le lancer,
+;  ce qu'il ne faut pas écraser : ses banques, et ce que ses fenêtres occupent dans la mémoire de la carte graphique.
 ;  La commande « gif » du moniteur (extension 0x9000) lance simplement « run gif.imx » : GIF.IMX doit être sur la carte.
 ;  Fabriquer GIF.IMX :  python3 outils/mkimx.py exemples/gif.asm exemples/GIF.IMX
 ;
@@ -23,7 +30,7 @@
 ;  Registres : R4 = VB (variables, jamais modifié), R5 = 0xF050 (carte SD, jamais modifié), R6 = pile.
 ;  Après un appel au moniteur (api, putc, puts, phex), R4 et R5 sont rechargés par ces routines.
 ;
-;  Mémoire :  0x1000-…  ce programme        0x6000  variables (48 mots, R4 = 0x6010)
+;  Mémoire :  0x1000-…  ce programme        0x6000  variables (64 mots de 0x5FF0 à 0x602F, R4 = 0x6010)
 ;             0x6100    tampon d'un secteur de FAT     0x6200  en-tête du .IMA (256 mots)
 ;             0x6300    table des morceaux (4 mots chacun)      0x6400  nom du fichier (1 caractère par mot)
 ;  SDRAM : banques GB à GB + 2N - 1 (images du GIF), 504 à 507 (les 2 images affichables) ; BANK0 / BANK1 remises à 0 / 1 à la fin.
@@ -44,7 +51,7 @@
 .equ WIN1,    0xC000          ; fenêtre SDRAM 1 (BANK1)
 .equ BANKR,   0xF060          ; +0 BANK0, +1 BANK1
 .equ FBBANK,  504             ; 1re banque de l'image affichable 0 (FB_BANK0 du cœur) ; l'image 1 est en 506
-.equ GB,      32              ; 1re banque des images du GIF
+.equ GB,      32              ; 1re banque des images du GIF (sauf si la ligne en donne une autre : GBV)
 .equ IO,      0xF000          ; +0x00 KBD_STATUS, +0x01 KBD_DATA, +0x12 VID_MODE, +0x13 VID_COLORS, +0x14 VID_FRAME, +0x15 FB_SHOW, +0x16/0x17 palette
 .equ UART_ST, 0xF040
 .equ LINKST,  0xF0F0          ; LINK_STAT (local) : [2] = carte graphique présente (rapport 16 §5.5)
@@ -57,7 +64,7 @@
 .equ FS_CL,   0x7EC8
 .equ MAXN,    224
 
-; ---- variables : décalages par rapport à R4 (de -32 à 31) ----
+; ---- variables : décalages par rapport à R4 (de -32 à 31 ; les négatifs sont à anim.asm) ----
 .equ WLEFT,  0                ; (flux) mots restant à lire dans le secteur en cours
 .equ ACTIVE, 1                ; (flux) 1 = une lecture CMD18 est en cours
 .equ EN,     2                ; (flux) (2) secteurs du morceau en cours pas encore commencés
@@ -84,6 +91,7 @@
 .equ LDF,    28               ; chargement : numéro de l'image en cours
 .equ SZL,    29               ; taille du fichier en octets, poids faible
 .equ SZH,    30               ; taille du fichier en octets, poids fort
+.equ GBV,    31               ; 1re banque des images (ou des listes) : irch_b, ou le nombre donné après le nom s'il est plus grand
 
 ; ---- codes d'erreur (affichés en hexadécimal) ----
 .equ E_C17,  0x2001           ; CMD17 refusée (lecture de la FAT)
@@ -92,13 +100,20 @@
 .equ E_FRAG, 0x2004           ; fichier en plus de 62 morceaux
 .equ E_FAT,  0x2005           ; chaîne de clusters incohérente
 .equ E_HDR,  0x2006           ; ce n'est pas un .IMA 256 × 144
+.equ E_BIG,  0x200A           ; plus d'images que de banques libres (65 536 couleurs : listes et mémoire à garder)
 .equ E_SIZE, 0x2008           ; fichier plus court que ce que dit l'en-tête
+
+; ---- l'accord avec Irchystem (son rapport 09 §10.1) : ces 5 mots restent à ces adresses ----
+        J    start                ; 0x1000
+irch_m: .word 0x4952, 1           ; 0x1001 : « IR », ce programme sait respecter Irchystem ; version de l'accord
+irch_b: .word GB                  ; 0x1003 : 1re banque de SDRAM du CPU permise
+irch_p: .word 0                   ; 0x1004 : 1re page de la carte graphique au-dessus de laquelle rien n'est à garder ; 0 : rien à garder du tout
 
 start:  PUSH R7
         LI   R4, VB
         LI   R5, SDB
-        ADDI R1, R4, -16          ; variables à 0 : de VB-16 à VB+31
-        LLI  R2, 47               ; 48 variables
+        ADDI R1, R4, -32          ; variables à 0 : de VB-32 à VB+31
+        LLI  R2, 63               ; 64 variables
 st_z:   SW   R0, 0(R1)
         ADDI R1, R1, 1
         ADDI R2, R2, -1
@@ -140,6 +155,32 @@ nm_lp:  LW   R1, 0(R3)
         ADDI R3, R3, 1
         J    nm_lp
 nm_end: SW   R0, 0(R2)
+        ; ---- 1re banque : la plus grande de irch_b et du nombre écrit après le nom ----
+nb_sp:  LW   R1, 0(R3)
+        BNEI R1, 32, R7, nb_c
+        ADDI R3, R3, 1
+        J    nb_sp
+nb_c:   MOV  R2, R0
+nb_lp:  LW   R1, 0(R3)
+        LLI  R7, 48
+        SUB  R1, R1, R7
+        LLI  R7, 10
+        CMP  R1, R7
+        BGEU nb_f
+        MUL  R2, R2, R7
+        ADD  R2, R2, R1
+        LI   R1, FBBANK           ; au-delà de 503, tout nombre est aussi mauvais (et le calcul ne déborde pas)
+        CMP  R2, R1
+        BLTU nb_n
+        MOV  R2, R1
+nb_n:   ADDI R3, R3, 1
+        J    nb_lp
+nb_f:   LI   R1, irch_b
+        LW   R1, 0(R1)
+        CMP  R2, R1
+        BGEU nb_ok
+        MOV  R2, R1
+nb_ok:  SW   R2, GBV(R4)
         ; ---- le moniteur trouve le fichier : monter, nom, taille ----
         MOV  R1, R0
         CALL api
@@ -188,38 +229,56 @@ hd_lp:  CALL getw
         CMP  R1, R2
         BNE  go_hdr
         LW   R1, 1(R3)
+        BEQI R1, 0x4132, R2, hd_n ; 'A2' : 65 536 couleurs
         LI   R2, 0x4131           ; 'A1'
         CMP  R1, R2
-        BNE  go_hdr
+        BNE  go_hdr2
         LW   R1, 3(R3)
         LI   R2, 256
         CMP  R1, R2
-        BNE  go_hdr
+        BNE  go_hdr2
         LW   R1, 4(R3)
         LLI  R2, 144
         CMP  R1, R2
-        BNE  go_hdr
-        LW   R1, 5(R3)            ; nombre d'images : 1 à MAXN
+        BNE  go_hdr2
+hd_n:   LW   R1, 5(R3)            ; nombre d'images : 1 à MAXN
         TST  R1
-        BEQ  go_hdr
+        BEQ  go_hdr2
         LI   R2, MAXN+1
         CMP  R1, R2
         BGEU go_hdr
         SW   R1, NF(R4)
+        LW   R2, 1(R3)
+        BEQI R2, 0x4132, R7, big_ok   ; 'A2' : anim.asm fera ce compte
+        ADD  R2, R1, R1           ; les 2 N banques doivent finir avant l'image affichable (FBBANK)
+        LW   R3, GBV(R4)
+        ADD  R2, R2, R3
+        LI   R3, FBBANK+1
+        CMP  R2, R3
+        BLTU big_ok
+        LI   R1, E_BIG
+        SW   R1, ERR(R4)
+        J    done
+big_ok:
         ; ---- chaque durée : 1 à 255 balayages ----
         LI   R2, HDR+32
         ADD  R7, R2, R1           ; fin = HDR + 32 + N (R1 = N)
 du_lp:  LW   R1, 0(R2)
         TST  R1
-        BEQ  go_hdr
+        BEQ  go_hdr2
         LI   R3, 256
         CMP  R1, R3
         BGEU go_hdr
         ADDI R2, R2, 1
         CMP  R2, R7
         BNE  du_lp
+        LI   R3, HDR
+        LW   R1, 1(R3)
+        BNEI R1, 0x4132, R2, sz_1
+        JAL  a2                   ; 65 536 couleurs : la suite est dans anim.asm
+go_hdr2: JAL e_hdr
         ; ---- le fichier est-il assez long ? taille ≥ 512 + N × 18 432 octets ----
-        LW   R1, NF(R4)
+sz_1:   LW   R1, NF(R4)
         LI   R2, 18432
         MUL  R3, R1, R2           ; produit, mot bas
         MULHU R1, R1, R2          ; produit, mot haut
@@ -244,7 +303,7 @@ sz_ok:
         SW   R0, LDF(R4)          ; image n° 0
 ld_f:   LW   R1, LDF(R4)
         ADD  R1, R1, R1
-        LLI  R2, GB
+        LW   R2, GBV(R4)
         ADD  R1, R1, R2           ; banque = GB + 2 × image
         PUSH R1
         LI   R2, 8192
@@ -389,6 +448,7 @@ lp_nw:  SW   R1, CURF(R4)
 
 ; ============================================================ fin
 done:   CALL sdoff                ; (au cas où : erreur pendant le chargement)
+        CALL a_rend               ; ce que l'animation a recouvert dans la carte graphique (anim.asm)
         LI   R2, BANKR            ; fenêtres SDRAM remises comme au reset : BANK0 = 0, BANK1 = 1
         SW   R0, 0(R2)
         ADDI R1, R0, 1
@@ -425,6 +485,12 @@ dn_e:   LW   R1, ERR(R4)
         CALL puts
         LW   R1, ERR(R4)
         CALL phex
+        LW   R1, ERR(R4)
+        LI   R2, E_BIG
+        CMP  R1, R2
+        BNE  dn_nl
+        LI   R1, m_big
+        CALL puts
 dn_nl:  LLI  R1, 13
         CALL putc
         POP  R7
@@ -482,7 +548,7 @@ ls_lp:  CALL getw                 ; R1 = mot (R2 détruit, R3 préservé)
 ;   Boucle déroulée 16 fois : 16 LW + 16 SW ≈ 330 cycles pour 16 mots, soit ≈ 8 ms l'image. Détruit R1-R3 (R7 est sauvé).
 cpf:    PUSH R7
         ADD  R1, R1, R1
-        LLI  R3, GB
+        LW   R3, GBV(R4)
         ADD  R1, R1, R3
         SW   R1, CSRC(R4)         ; banque source
         ADD  R2, R2, R2
@@ -554,6 +620,7 @@ cp_end: POP  R7
         RET
 
 ; ============================================================ lecture du flux, appels au moniteur
+.include "../outils/anim.asm"
 .include "../outils/sdstream.asm"
 
 ; ---- messages (ASCII : ils passent aussi par le terminal série) ----
@@ -566,3 +633,4 @@ m_res3: .string " tour(s), "
 m_res4: .string " en retard"
 m_stop: .string " (arrete)"
 m_err:  .string " - erreur "
+m_big:  .string " : trop d'images"

@@ -6,12 +6,12 @@
 6053    // 9000 : J    x_api              ; 0x9000
 6076    // 9001 : J    x_bk               ; 0x9001
 60A9    // 9002 : J    x_mt               ; 0x9002
-7592    // 9003 : JAL  x_gif              ; 0x9003 (JAL : x_gif est a la fin de la ROM, trop loin pour un J ; R7 ecrase sans importance)
+75E1    // 9003 : JAL  x_gif              ; 0x9003 (JAL : x_gif est a la fin de la ROM, trop loin pour un J ; R7 ecrase sans importance)
 6028    // 9004 : J    x_pnup             ; 0x9004 EXT_PNUP (R7 = retour dans fs_pname : surtout pas de JAL)
 0046    // 9005 : x_tab:  .string "FS"
 0053    // 9006 :   (suite)
 0000    // 9007 :   (suite)
-0B78    // 9008 : .word M_cmd_fs
+0B7F    // 9008 : .word M_cmd_fs
 004C    // 9009 : .string "LS"
 0053    // 900A :   (suite)
 0000    // 900B :   (suite)
@@ -20,16 +20,16 @@
 0041    // 900E :   (suite)
 0054    // 900F :   (suite)
 0000    // 9010 :   (suite)
-0BDF    // 9011 : .word M_cmd_cat
+0BE6    // 9011 : .word M_cmd_cat
 0052    // 9012 : .string "RM"
 004D    // 9013 :   (suite)
 0000    // 9014 :   (suite)
-0C05    // 9015 : .word M_cmd_rm
+0C0C    // 9015 : .word M_cmd_rm
 0052    // 9016 : .string "RUN"
 0055    // 9017 :   (suite)
 004E    // 9018 :   (suite)
 0000    // 9019 :   (suite)
-0C0B    // 901A : .word M_cmd_run
+0C12    // 901A : .word M_cmd_run
 0043    // 901B : .string "CP"
 0050    // 901C :   (suite)
 0000    // 901D :   (suite)
@@ -46,7 +46,7 @@
 0049    // 9028 :   (suite)
 0046    // 9029 :   (suite)
 0000    // 902A :   (suite)
-9596    // 902B : .word x_gif
+95E5    // 902B : .word x_gif
 0000    // 902C : .word 0
 4461    // 902D : x_pnup: LLI  R2, 0x61
 0051    // 902E : CMP  R1, R2
@@ -68,7 +68,7 @@
 1481    // 903E : ADDI R2, R2, 1
 61F9    // 903F : J    x_pn_l
 81C0    // 9040 : x_pn_r: RET
-468D    // 9041 : x_pn_b: LI   R3, M_pn_bad
+4694    // 9041 : x_pn_b: LI   R3, M_pn_bad
 5607    // 9042 :   (suite)
 80C0    // 9043 : JALR R0, R3, 0
 0022    // 9044 : x_pn_t: .word 0x22, 0x2A, 0x2B, 0x2C, 0x2F, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x5B, 0x5C, 0x5D, 0x7C, 0
@@ -120,11 +120,11 @@
 8080    // 9072 : JALR R0, R2, 0
 4413    // 9073 : x_hex:  LLI  R2, 0x13
 8080    // 9074 : JALR R0, R2, 0
-4687    // 9075 : x_main: LI   R3, M_main         ; retour au prompt (la pile est remise a neuf par main)
+468A    // 9075 : x_main: LI   R3, M_main         ; retour au prompt (la pile est remise a neuf par main)
 5601    // 9076 :   (suite)
 80C0    // 9077 : JALR R0, R3, 0
 0300    // 9078 : x_bk:   MOV  R1, R4
-7557    // 9079 : CALL rl_parse_hex          ; R1 = valeur, R2 = pointeur apres le nombre, R3 = 0 si un nombre a ete lu
+75A6    // 9079 : CALL rl_parse_hex          ; R1 = valeur, R2 = pointeur apres le nombre, R3 = 0 si un nombre a ete lu
 00C3    // 907A : TST  R3
 6204    // 907B : BEQ  x_bk_a
 2280    // 907C : LW   R1, 0(R2)          ; pas de nombre : soit la ligne est finie (on affiche), soit c'est du texte ( ? )
@@ -140,7 +140,7 @@
 54F0    // 9086 :   (suite)
 3280    // 9087 : SW   R1, 0(R2)
 0300    // 9088 : MOV  R1, R4
-7547    // 9089 : CALL rl_parse_hex
+7596    // 9089 : CALL rl_parse_hex
 00C3    // 908A : TST  R3
 6204    // 908B : BEQ  x_bk_b
 2280    // 908C : LW   R1, 0(R2)
@@ -171,7 +171,7 @@
 420D    // 90A5 : LLI  R1, 13
 7FC8    // 90A6 : CALL x_putc
 61CD    // 90A7 : J    x_main
-42A8    // 90A8 : x_bk_e: LI   R1, M_msg_err      ;  ? 
+42AE    // 90A8 : x_bk_e: LI   R1, M_msg_err      ;  ? 
 520D    // 90A9 :   (suite)
 7FC6    // 90AA : CALL x_puts
 61C9    // 90AB : J    x_main
@@ -185,7 +185,7 @@
 547E    // 90B3 :   (suite)
 3280    // 90B4 : SW   R1, 0(R2)
 0300    // 90B5 : MOV  R1, R4
-751A    // 90B6 : CALL rl_parse_hex
+7569    // 90B6 : CALL rl_parse_hex
 00C3    // 90B7 : TST  R3
 6204    // 90B8 : BEQ  x_mt_a
 2280    // 90B9 : LW   R1, 0(R2)          ; pas de nombre : ligne finie (valeurs par defaut) ou du texte ( ? )
@@ -203,7 +203,7 @@
 547E    // 90C5 :   (suite)
 3280    // 90C6 : SW   R1, 0(R2)
 0300    // 90C7 : MOV  R1, R4
-7508    // 90C8 : CALL rl_parse_hex
+7557    // 90C8 : CALL rl_parse_hex
 00C3    // 90C9 : TST  R3
 6204    // 90CA : BEQ  x_mt_b
 2280    // 90CB : LW   R1, 0(R2)
@@ -275,7 +275,7 @@
 420D    // 910D : LLI  R1, 13
 7F60    // 910E : CALL x_putc
 6165    // 910F : J    x_main
-42A8    // 9110 : x_mt_e: LI   R1, M_msg_err
+42AE    // 9110 : x_mt_e: LI   R1, M_msg_err
 520D    // 9111 :   (suite)
 7F5E    // 9112 : CALL x_puts
 6161    // 9113 : J    x_main
@@ -608,10 +608,10 @@ A650    // 9150 : MUL  R3, R1, R2
 4480    // 925A : LI   R2, X_RON   ; STV  R0, X_RON, R2      ; ferme tant que l'ouverture n'a pas reussi
 547E    // 925B :   (suite)
 3080    // 925C : SW   R0, 0(R2)
-7352    // 925D : CALL rl_fs_ens
+73A1    // 925D : CALL rl_fs_ens
 0043    // 925E : TST  R1
 6421    // 925F : BNE  x_ro_r
-7352    // 9260 : CALL rl_fs_find
+73A1    // 9260 : CALL rl_fs_find
 0043    // 9261 : TST  R1
 641E    // 9262 : BNE  x_ro_r
 42CA    // 9263 : LI   R1, FS_ATTR   ; LDV  R1, FS_ATTR
@@ -627,12 +627,12 @@ A650    // 9150 : MUL  R3, R1, R2
 527E    // 926D :   (suite)
 44C6    // 926E : LI   R2, FS_SIZE
 547E    // 926F :   (suite)
-7357    // 9270 : CALL rl_m32cp
+73A6    // 9270 : CALL rl_m32cp
 4281    // 9271 : LI   R1, X_RCL   ; CP32 X_RCL, FS_CL
 527E    // 9272 :   (suite)
 44C8    // 9273 : LI   R2, FS_CL
 547E    // 9274 :   (suite)
-7352    // 9275 : CALL rl_m32cp
+73A1    // 9275 : CALL rl_m32cp
 4483    // 9276 : LI   R2, X_RSEC   ; STV  R0, X_RSEC, R2
 547E    // 9277 :   (suite)
 3080    // 9278 : SW   R0, 0(R2)
@@ -726,7 +726,7 @@ A650    // 9150 : MUL  R3, R1, R2
 4285    // 92D0 : LI   R1, X_RREM   ; SUBK X_RREM, 1
 527E    // 92D1 :   (suite)
 4401    // 92D2 : LLI  R2, 1
-72F7    // 92D3 : CALL rl_m32subk
+7346    // 92D3 : CALL rl_m32subk
 4284    // 92D4 : LI   R1, X_ROFF   ; LDV  R1, X_ROFF
 527E    // 92D5 :   (suite)
 2240    // 92D6 : LW   R1, 0(R1)
@@ -849,18 +849,18 @@ A650    // 9150 : MUL  R3, R1, R2
 527E    // 934B :   (suite)
 4481    // 934C : LI   R2, X_RCL
 547E    // 934D :   (suite)
-7279    // 934E : CALL rl_m32cp
-725A    // 934F : CALL rl_fat_get
+72C8    // 934E : CALL rl_m32cp
+72A9    // 934F : CALL rl_fat_get
 0043    // 9350 : TST  R1
 642D    // 9351 : BNE  x_rl_r
-727B    // 9352 : CALL rl_nxt_end
+72CA    // 9352 : CALL rl_nxt_end
 0043    // 9353 : TST  R1
 6428    // 9354 : BNE  x_rl_cor           ; la chaine s'arrete alors qu'il reste des octets
 4281    // 9355 : LI   R1, X_RCL   ; CP32 X_RCL, NXT
 527E    // 9356 :   (suite)
 44B9    // 9357 : LI   R2, NXT
 547E    // 9358 :   (suite)
-726E    // 9359 : CALL rl_m32cp
+72BD    // 9359 : CALL rl_m32cp
 4483    // 935A : LI   R2, X_RSEC   ; STV  R0, X_RSEC, R2
 547E    // 935B :   (suite)
 3080    // 935C : SW   R0, 0(R2)
@@ -877,17 +877,17 @@ A650    // 9150 : MUL  R3, R1, R2
 527E    // 9367 :   (suite)
 4481    // 9368 : LI   R2, X_RCL
 547E    // 9369 :   (suite)
-725D    // 936A : CALL rl_m32cp
-723B    // 936B : CALL rl_clu2lba
+72AC    // 936A : CALL rl_m32cp
+728A    // 936B : CALL rl_clu2lba
 4483    // 936C : LI   R2, X_RSEC   ; LDV  R2, X_RSEC
 547E    // 936D :   (suite)
 2480    // 936E : LW   R2, 0(R2)
 42B5    // 936F : LI   R1, LBA
 527E    // 9370 :   (suite)
-7253    // 9371 : CALL rl_m32addk
+72A2    // 9371 : CALL rl_m32addk
 4400    // 9372 : LI   R2, SECBUF
 547C    // 9373 :   (suite)
-724A    // 9374 : CALL rl_lba_rd
+7299    // 9374 : CALL rl_lba_rd
 0043    // 9375 : TST  R1
 6408    // 9376 : BNE  x_rl_r
 4201    // 9377 : LLI  R1, 1
@@ -910,20 +910,20 @@ A650    // 9150 : MUL  R3, R1, R2
 4487    // 9388 : LI   R2, X_WON   ; STV  R0, X_WON, R2
 547E    // 9389 :   (suite)
 3080    // 938A : SW   R0, 0(R2)
-7224    // 938B : CALL rl_fs_ens
+7273    // 938B : CALL rl_fs_ens
 0043    // 938C : TST  R1
 6450    // 938D : BNE  x_wo_r
-722D    // 938E : CALL rl_fsi_inv
+727C    // 938E : CALL rl_fsi_inv
 0043    // 938F : TST  R1
 644D    // 9390 : BNE  x_wo_r
-7221    // 9391 : CALL rl_fs_find
+7270    // 9391 : CALL rl_fs_find
 0043    // 9392 : TST  R1
 6210    // 9393 : BEQ  x_wo_ex
 4402    // 9394 : LI   R2, E_NOTF
 5410    // 9395 :   (suite)
 0051    // 9396 : CMP  R1, R2
 6446    // 9397 : BNE  x_wo_r
-7220    // 9398 : CALL rl_fs_slot            ; nouveau fichier : une entree libre
+726F    // 9398 : CALL rl_fs_slot            ; nouveau fichier : une entree libre
 0043    // 9399 : TST  R1
 6443    // 939A : BNE  x_wo_r
 42D4    // 939B : LI   R1, W_OCL   ; CLR32 W_OCL
@@ -948,7 +948,7 @@ A650    // 9150 : MUL  R3, R1, R2
 527E    // 93AE :   (suite)
 44C8    // 93AF : LI   R2, FS_CL
 547E    // 93B0 :   (suite)
-7216    // 93B1 : CALL rl_m32cp
+7265    // 93B1 : CALL rl_m32cp
 44FB    // 93B2 : LI   R2, W_NEW   ; STV  R0, W_NEW, R2
 547E    // 93B3 :   (suite)
 3080    // 93B4 : SW   R0, 0(R2)
@@ -956,7 +956,7 @@ A650    // 9150 : MUL  R3, R1, R2
 527E    // 93B6 :   (suite)
 44C4    // 93B7 : LI   R2, DLBA
 547E    // 93B8 :   (suite)
-720E    // 93B9 : CALL rl_m32cp
+725D    // 93B9 : CALL rl_m32cp
 42C3    // 93BA : LI   R1, DOFF   ; LDV  R1, DOFF
 527E    // 93BB :   (suite)
 2240    // 93BC : LW   R1, 0(R1)
@@ -1056,14 +1056,14 @@ A650    // 9150 : MUL  R3, R1, R2
 704C    // 941A : CALL x_wlba
 4400    // 941B : LI   R2, SECBUF
 547C    // 941C :   (suite)
-71A1    // 941D : CALL rl_lba_rd
+71F0    // 941D : CALL rl_lba_rd
 0043    // 941E : TST  R1
 641C    // 941F : BNE  x_wa_r
 7091    // 9420 : CALL x_wfill
 7045    // 9421 : CALL x_wlba
 4400    // 9422 : LI   R2, SECBUF
 547C    // 9423 :   (suite)
-719D    // 9424 : CALL rl_lba_wr
+71EC    // 9424 : CALL rl_lba_wr
 0043    // 9425 : TST  R1
 6415    // 9426 : BNE  x_wa_r
 42D8    // 9427 : LI   R1, FS_LEN         ; taille += X_C
@@ -1071,7 +1071,7 @@ A650    // 9150 : MUL  R3, R1, R2
 4499    // 9429 : LI   R2, X_C   ; LDV  R2, X_C
 547E    // 942A :   (suite)
 2480    // 942B : LW   R2, 0(R2)
-7198    // 942C : CALL rl_m32addk
+71E7    // 942C : CALL rl_m32addk
 4298    // 942D : LI   R1, X_N   ; LDV  R1, X_N
 527E    // 942E :   (suite)
 2240    // 942F : LW   R1, 0(R1)
@@ -1136,14 +1136,14 @@ A650    // 9150 : MUL  R3, R1, R2
 527E    // 946A :   (suite)
 44DF    // 946B : LI   R2, PREV
 547E    // 946C :   (suite)
-715A    // 946D : CALL rl_m32cp
-7138    // 946E : CALL rl_clu2lba
+71A9    // 946D : CALL rl_m32cp
+7187    // 946E : CALL rl_clu2lba
 449B    // 946F : LI   R2, X_POS   ; LDV  R2, X_POS
 547E    // 9470 :   (suite)
 2480    // 9471 : LW   R2, 0(R2)
 42B5    // 9472 : LI   R1, LBA
 527E    // 9473 :   (suite)
-7150    // 9474 : CALL rl_m32addk
+719F    // 9474 : CALL rl_m32addk
 2F80    // 9475 : POP  R7
 1D81    // 9476 :   (suite)
 81C0    // 9477 : RET
@@ -1158,7 +1158,7 @@ A650    // 9150 : MUL  R3, R1, R2
 81C0    // 9480 : RET
 1DBF    // 9481 : x_wnew: PUSH R7
 3F80    // 9482 :   (suite)
-7120    // 9483 : CALL rl_alloc_one          ; CLU = cluster neuf, deja marque  fin de chaine 
+716F    // 9483 : CALL rl_alloc_one          ; CLU = cluster neuf, deja marque  fin de chaine 
 0043    // 9484 : TST  R1
 6429    // 9485 : BNE  x_wn_r
 42DF    // 9486 : LI   R1, PREV
@@ -1171,36 +1171,36 @@ A650    // 9150 : MUL  R3, R1, R2
 527E    // 948D :   (suite)
 44B7    // 948E : LI   R2, CLU
 547E    // 948F :   (suite)
-7137    // 9490 : CALL rl_m32cp
+7186    // 9490 : CALL rl_m32cp
 6017    // 9491 : J    x_wn_set
 42BB    // 9492 : LI   R1, T1   ; CP32 T1, CLU            ; l'ancien dernier cluster pointe vers le neuf
 527E    // 9493 :   (suite)
 44B7    // 9494 : LI   R2, CLU
 547E    // 9495 :   (suite)
-7131    // 9496 : CALL rl_m32cp
+7180    // 9496 : CALL rl_m32cp
 42B7    // 9497 : LI   R1, CLU   ; CP32 CLU, PREV
 527E    // 9498 :   (suite)
 44DF    // 9499 : LI   R2, PREV
 547E    // 949A :   (suite)
-712C    // 949B : CALL rl_m32cp
+717B    // 949B : CALL rl_m32cp
 42B9    // 949C : LI   R1, NXT   ; CP32 NXT, T1
 527E    // 949D :   (suite)
 44BB    // 949E : LI   R2, T1
 547E    // 949F :   (suite)
-7127    // 94A0 : CALL rl_m32cp
-710B    // 94A1 : CALL rl_fat_set
+7176    // 94A0 : CALL rl_m32cp
+715A    // 94A1 : CALL rl_fat_set
 0043    // 94A2 : TST  R1
 640B    // 94A3 : BNE  x_wn_r
 42B7    // 94A4 : LI   R1, CLU   ; CP32 CLU, T1
 527E    // 94A5 :   (suite)
 44BB    // 94A6 : LI   R2, T1
 547E    // 94A7 :   (suite)
-711F    // 94A8 : CALL rl_m32cp
+716E    // 94A8 : CALL rl_m32cp
 42DF    // 94A9 : LI   R1, PREV   ; CP32 PREV, CLU
 527E    // 94AA :   (suite)
 44B7    // 94AB : LI   R2, CLU
 547E    // 94AC :   (suite)
-711A    // 94AD : CALL rl_m32cp
+7169    // 94AD : CALL rl_m32cp
 0200    // 94AE : MOV  R1, R0
 2F80    // 94AF : x_wn_r: POP  R7
 1D81    // 94B0 :   (suite)
@@ -1316,7 +1316,7 @@ A650    // 9150 : MUL  R3, R1, R2
 4406    // 951E : LLI  R2, 6
 0111    // 951F : CMP  R4, R2
 65F4    // 9520 : BNE  x_wcl_n
-4677    // 9521 : LI   R3, M_fw_ent       ; la fin de fs_wr : met a jour le dossier (nom, taille, 1er cluster), libere l'ancien contenu, rend R1
+467E    // 9521 : LI   R3, M_fw_ent       ; la fin de fs_wr : met a jour le dossier (nom, taille, 1er cluster), libere l'ancien contenu, rend R1
 560A    // 9522 :   (suite)
 80C0    // 9523 : JALR R0, R3, 0
 4209    // 9524 : LI   R1, E_STATE
@@ -1351,7 +1351,7 @@ A650    // 9150 : MUL  R3, R1, R2
 1D81    // 9541 :   (suite)
 0069    // 9542 : CMP  R1, R5
 63F2    // 9543 : BEQ  x_ls_l
-467D    // 9544 : x_ls_d: LI   R3, M_cmd_ls       ; autre chose : la carte SD
+4684    // 9544 : x_ls_d: LI   R3, M_cmd_ls       ; autre chose : la carte SD
 560B    // 9545 :   (suite)
 80C0    // 9546 : JALR R0, R3, 0
 2280    // 9547 : x_ls_e: LW   R1, 0(R2)          ; apres  /usb  : fin, espace ou  / 
@@ -1365,11 +1365,11 @@ A650    // 9150 : MUL  R3, R1, R2
 65F4    // 954F : BNE  x_ls_d
 426C    // 9550 : x_usb:  LI   R1, x_usb_n
 5295    // 9551 :   (suite)
-7063    // 9552 : CALL rl_fs_pname
-705C    // 9553 : CALL rl_fs_ens
+70B2    // 9552 : CALL rl_fs_pname
+70AB    // 9553 : CALL rl_fs_ens
 0043    // 9554 : TST  R1
 6409    // 9555 : BNE  x_us_g
-705C    // 9556 : CALL rl_fs_find
+70AB    // 9556 : CALL rl_fs_find
 4402    // 9557 : LI   R2, E_NOTF
 5410    // 9558 :   (suite)
 0051    // 9559 : CMP  R1, R2
@@ -1380,10 +1380,10 @@ A650    // 9150 : MUL  R3, R1, R2
 6005    // 955E : J    x_us_m
 486C    // 955F : x_us_g: LI   R4, x_usb_n
 5895    // 9560 :   (suite)
-460B    // 9561 : LI   R3, M_cmd_run
+4612    // 9561 : LI   R3, M_cmd_run
 560C    // 9562 :   (suite)
 80C0    // 9563 : JALR R0, R3, 0
-4687    // 9564 : x_us_m: LI   R3, M_main
+468A    // 9564 : x_us_m: LI   R3, M_main
 5601    // 9565 :   (suite)
 80C0    // 9566 : JALR R0, R3, 0
 002F    // 9567 : x_ls_t:  .string "/usb"
@@ -1433,65 +1433,148 @@ A650    // 9150 : MUL  R3, R1, R2
 0044    // 9593 :   (suite)
 000D    // 9594 :   (suite)
 0000    // 9595 :   (suite)
-489B    // 9596 : x_gif:  LI   R4, x_gif_n
-5895    // 9597 :   (suite)
-460B    // 9598 : LI   R3, M_cmd_run
-560C    // 9599 :   (suite)
-80C0    // 959A : JALR R0, R3, 0
-0020    // 959B : x_gif_n: .string " gif.imx"
-0067    // 959C :   (suite)
-0069    // 959D :   (suite)
-0066    // 959E :   (suite)
-002E    // 959F :   (suite)
-0069    // 95A0 :   (suite)
-006D    // 95A1 :   (suite)
-0078    // 95A2 :   (suite)
-0000    // 95A3 :   (suite)
-46EA    // 95A4 : rl_alloc_one: LI   R3, M_alloc_one
-5608    // 95A5 :   (suite)
-80C0    // 95A6 : JALR R0, R3, 0
-46C5    // 95A7 : rl_clu2lba: LI   R3, M_clu2lba
-5605    // 95A8 :   (suite)
-80C0    // 95A9 : JALR R0, R3, 0
-460C    // 95AA : rl_fat_get: LI   R3, M_fat_get
-5606    // 95AB :   (suite)
-80C0    // 95AC : JALR R0, R3, 0
-4627    // 95AD : rl_fat_set: LI   R3, M_fat_set
-5606    // 95AE :   (suite)
-80C0    // 95AF : JALR R0, R3, 0
-46BB    // 95B0 : rl_fs_ens: LI   R3, M_fs_ens
-5605    // 95B1 :   (suite)
-80C0    // 95B2 : JALR R0, R3, 0
-469A    // 95B3 : rl_fs_find: LI   R3, M_fs_find
-5607    // 95B4 :   (suite)
-80C0    // 95B5 : JALR R0, R3, 0
-462E    // 95B6 : rl_fs_pname: LI   R3, M_fs_pname
-5607    // 95B7 :   (suite)
-80C0    // 95B8 : JALR R0, R3, 0
-46D4    // 95B9 : rl_fs_slot: LI   R3, M_fs_slot
-5607    // 95BA :   (suite)
-80C0    // 95BB : JALR R0, R3, 0
-46A1    // 95BC : rl_fsi_inv: LI   R3, M_fsi_inv
-5609    // 95BD :   (suite)
-80C0    // 95BE : JALR R0, R3, 0
-465E    // 95BF : rl_lba_rd: LI   R3, M_lba_rd
-5604    // 95C0 :   (suite)
-80C0    // 95C1 : JALR R0, R3, 0
-466D    // 95C2 : rl_lba_wr: LI   R3, M_lba_wr
-5604    // 95C3 :   (suite)
-80C0    // 95C4 : JALR R0, R3, 0
-46F6    // 95C5 : rl_m32addk: LI   R3, M_m32addk
-5603    // 95C6 :   (suite)
-80C0    // 95C7 : JALR R0, R3, 0
-46E1    // 95C8 : rl_m32cp: LI   R3, M_m32cp
-5603    // 95C9 :   (suite)
-80C0    // 95CA : JALR R0, R3, 0
-460E    // 95CB : rl_m32subk: LI   R3, M_m32subk
-5604    // 95CC :   (suite)
-80C0    // 95CD : JALR R0, R3, 0
-4659    // 95CE : rl_nxt_end: LI   R3, M_nxt_end
-5606    // 95CF :   (suite)
-80C0    // 95D0 : JALR R0, R3, 0
-4651    // 95D1 : rl_parse_hex: LI   R3, M_parse_hex
-5601    // 95D2 :   (suite)
-80C0    // 95D3 : JALR R0, R3, 0
+42A9    // 9596 : x_boot: LI   R1, M_msg_prompt
+520D    // 9597 :   (suite)
+7AD8    // 9598 : CALL x_puts
+4420    // 9599 : LI   R2, X_TMS
+54F0    // 959A :   (suite)
+2A80    // 959B : LW   R5, 0(R2)          ; R5 = heure du debut (x_puts est passe avant : il detruit R5)
+1601    // 959C : x_bt_l: ADDI R3, R0, 1
+4440    // 959D : LI   R2, UART_STATUS
+54F0    // 959E :   (suite)
+2280    // 959F : LW   R1, 0(R2)
+025A    // 95A0 : AND  R1, R1, R3
+6431    // 95A1 : BNE  x_bt_m             ; un octet attend sur l'UART : le moniteur garde la main (l'octet reste pour readline)
+4400    // 95A2 : LI   R2, KBD_STATUS
+54F0    // 95A3 :   (suite)
+2280    // 95A4 : LW   R1, 0(R2)
+025A    // 95A5 : AND  R1, R1, R3
+642C    // 95A6 : BNE  x_bt_m             ; une touche (Echap ou autre) : le moniteur garde la main, l'evenement reste pour readline
+440A    // 95A7 : LI   R2, X_TOUCH2
+54F0    // 95A8 :   (suite)
+2280    // 95A9 : LW   R1, 0(R2)
+4600    // 95AA : LI   R3, 0x0200
+5602    // 95AB :   (suite)
+025A    // 95AC : AND  R1, R1, R3
+6425    // 95AD : BNE  x_bt_m             ; Echap tenue
+4420    // 95AE : LI   R2, X_TMS
+54F0    // 95AF :   (suite)
+2280    // 95B0 : LW   R1, 0(R2)
+0269    // 95B1 : SUB  R1, R1, R5         ; millisecondes ecoulees
+46E8    // 95B2 : LI   R3, 1000
+5603    // 95B3 :   (suite)
+0059    // 95B4 : CMP  R1, R3
+6BE6    // 95B5 : BLTU x_bt_l
+42D9    // 95B6 : LI   R1, x_bt_r+3       ;  IRCHYS.IMX  est-il sur la carte ? (rien n'est ecrit a l'ecran)
+5295    // 95B7 :   (suite)
+704C    // 95B8 : CALL rl_fs_pname
+7045    // 95B9 : CALL rl_fs_ens
+0043    // 95BA : TST  R1
+6417    // 95BB : BNE  x_bt_m
+7045    // 95BC : CALL rl_fs_find
+0043    // 95BD : TST  R1
+6414    // 95BE : BNE  x_bt_m
+44D6    // 95BF : LI   R2, x_bt_r         ;  RUN IRCHYS.IMX  dans BUF, comme une ligne tapee
+5495    // 95C0 :   (suite)
+4610    // 95C1 : LI   R3, BUF
+560F    // 95C2 :   (suite)
+2280    // 95C3 : x_bt_c: LW   R1, 0(R2)
+32C0    // 95C4 : SW   R1, 0(R3)
+1481    // 95C5 : ADDI R2, R2, 1
+16C1    // 95C6 : ADDI R3, R3, 1
+0043    // 95C7 : TST  R1
+65FA    // 95C8 : BNE  x_bt_c
+42D6    // 95C9 : LI   R1, x_bt_r
+5295    // 95CA :   (suite)
+7AA5    // 95CB : CALL x_puts             ; et a l'ecran (et sur l'UART), a la suite de l'invite
+420D    // 95CC : LLI  R1, 13
+7AA1    // 95CD : CALL x_putc
+4813    // 95CE : LI   R4, BUF+3          ; reste de la ligne apres  RUN , comme main le passe a cmd_run
+580F    // 95CF :   (suite)
+4612    // 95D0 : LI   R3, M_cmd_run
+560C    // 95D1 :   (suite)
+80C0    // 95D2 : JALR R0, R3, 0
+468F    // 95D3 : x_bt_m: LI   R3, M_m_rl
+5601    // 95D4 :   (suite)
+80C0    // 95D5 : JALR R0, R3, 0
+0052    // 95D6 : x_bt_r: .string "RUN IRCHYS.IMX"
+0055    // 95D7 :   (suite)
+004E    // 95D8 :   (suite)
+0020    // 95D9 :   (suite)
+0049    // 95DA :   (suite)
+0052    // 95DB :   (suite)
+0043    // 95DC :   (suite)
+0048    // 95DD :   (suite)
+0059    // 95DE :   (suite)
+0053    // 95DF :   (suite)
+002E    // 95E0 :   (suite)
+0049    // 95E1 :   (suite)
+004D    // 95E2 :   (suite)
+0058    // 95E3 :   (suite)
+0000    // 95E4 :   (suite)
+48EA    // 95E5 : x_gif:  LI   R4, x_gif_n
+5895    // 95E6 :   (suite)
+4612    // 95E7 : LI   R3, M_cmd_run
+560C    // 95E8 :   (suite)
+80C0    // 95E9 : JALR R0, R3, 0
+0020    // 95EA : x_gif_n: .string " gif.imx"
+0067    // 95EB :   (suite)
+0069    // 95EC :   (suite)
+0066    // 95ED :   (suite)
+002E    // 95EE :   (suite)
+0069    // 95EF :   (suite)
+006D    // 95F0 :   (suite)
+0078    // 95F1 :   (suite)
+0000    // 95F2 :   (suite)
+46F1    // 95F3 : rl_alloc_one: LI   R3, M_alloc_one
+5608    // 95F4 :   (suite)
+80C0    // 95F5 : JALR R0, R3, 0
+46CC    // 95F6 : rl_clu2lba: LI   R3, M_clu2lba
+5605    // 95F7 :   (suite)
+80C0    // 95F8 : JALR R0, R3, 0
+4613    // 95F9 : rl_fat_get: LI   R3, M_fat_get
+5606    // 95FA :   (suite)
+80C0    // 95FB : JALR R0, R3, 0
+462E    // 95FC : rl_fat_set: LI   R3, M_fat_set
+5606    // 95FD :   (suite)
+80C0    // 95FE : JALR R0, R3, 0
+46C2    // 95FF : rl_fs_ens: LI   R3, M_fs_ens
+5605    // 9600 :   (suite)
+80C0    // 9601 : JALR R0, R3, 0
+46A1    // 9602 : rl_fs_find: LI   R3, M_fs_find
+5607    // 9603 :   (suite)
+80C0    // 9604 : JALR R0, R3, 0
+4635    // 9605 : rl_fs_pname: LI   R3, M_fs_pname
+5607    // 9606 :   (suite)
+80C0    // 9607 : JALR R0, R3, 0
+46DB    // 9608 : rl_fs_slot: LI   R3, M_fs_slot
+5607    // 9609 :   (suite)
+80C0    // 960A : JALR R0, R3, 0
+46A8    // 960B : rl_fsi_inv: LI   R3, M_fsi_inv
+5609    // 960C :   (suite)
+80C0    // 960D : JALR R0, R3, 0
+4665    // 960E : rl_lba_rd: LI   R3, M_lba_rd
+5604    // 960F :   (suite)
+80C0    // 9610 : JALR R0, R3, 0
+4674    // 9611 : rl_lba_wr: LI   R3, M_lba_wr
+5604    // 9612 :   (suite)
+80C0    // 9613 : JALR R0, R3, 0
+46FD    // 9614 : rl_m32addk: LI   R3, M_m32addk
+5603    // 9615 :   (suite)
+80C0    // 9616 : JALR R0, R3, 0
+46E8    // 9617 : rl_m32cp: LI   R3, M_m32cp
+5603    // 9618 :   (suite)
+80C0    // 9619 : JALR R0, R3, 0
+4615    // 961A : rl_m32subk: LI   R3, M_m32subk
+5604    // 961B :   (suite)
+80C0    // 961C : JALR R0, R3, 0
+4660    // 961D : rl_nxt_end: LI   R3, M_nxt_end
+5606    // 961E :   (suite)
+80C0    // 961F : JALR R0, R3, 0
+4651    // 9620 : rl_parse_hex: LI   R3, M_parse_hex
+5601    // 9621 :   (suite)
+80C0    // 9622 : JALR R0, R3, 0
+@97FD
+4A96    // 97FD : LI   R5, x_boot
+5A95    // 97FE :   (suite)
+8140    // 97FF : JALR R0, R5, 0

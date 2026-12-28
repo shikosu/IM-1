@@ -51,6 +51,17 @@
 //     adresse (ra_q), donc rien ne dépend de la façon dont l'outil de synthèse réalise la lecture retenue.
 //  Écarts au modèle (gfx_model.py) : aucun sur ce qui est visible (flux TRI_2D, rejets) ; seul le cache est plus étroit (xs, ys,
 //  zs d'un sommet « hors format » ne sont pas gardés exacts : le modèle les garde mais le TRI qui les utilise est rejeté).
+//
+//  7. LINE_V (0x1F, 2 mots : {0x1F, i0} puis {i1, i2} ; Irchystem, rapport 04 §2 ; 0x1F et pas 0x17 : rapport 17 §5). Mêmes états que TRI (S_TRI1, S_CHK, S_EMIT), drapeau lv.
+//     Une LIGNE = deux entrées du cache, A = ti0 puis B = ti1 : ligne 1 = (i0, i1), puis, si i2 ≠ i1 (numéros, lvp), ligne 2 = (i1, i2) : les
+//     numéros sont DÉCALÉS (ti0 ← ti1, ti1 ← ti2) et la ligne 2 refait le même chemin (adresses du cache de TRI inchangées : aucune logique de
+//     plus sur ce chemin). Pour chaque ligne : S_CHK lit le mot 3 de A et de B (3 cycles) ; un drapeau ≠ 00 (invalide, derrière,
+//     hors format) → rej_cache (GFX_REJ + 1), rien n'est émis, on passe à la ligne 2 ou on finit ; sinon le flux de LIGNE est émis : 0x1000
+//     (en-tête, rien à garder), puis xA >> 4, yA >> 4, cA, xB >> 4, yB >> 4 (décalage ARITHMÉTIQUE du S12.4 : le pixel qui contient le sommet ;
+//     cA = couleur de A, mot 3 sans le drapeau ; le mot 2 (zs) n'est pas lu). Le moteur range ces 5 mots comme les paramètres d'un LINE
+//     (x0 y0 x1 y1 couleur) et trace avec le traceur de LINE (aucun second traceur) ; il revient prendre la ligne 2 après le trait.
+//     Pendant le trait de la ligne 1, le module vérifie déjà la ligne 2 et attend avec son en-tête (out_valid = 1, out_ready = 0).
+//     TRI ne change pas (lv = 0 : mêmes adresses, mêmes cycles).
 // =============================================================================
 `timescale 1ns/1ps
 
@@ -118,6 +129,11 @@ module im1gfx_geo (
     reg  [15:0]  od;
     reg  [3:0]   ik;                   // numéro du mot du cache (0-11) à lire
     reg          s1v;                  // rdq contient un mot à sortir
+    // ---- LINE_V (7.) ----
+    localparam [7:0] C_LINE_V = 8'h1F;  // code de LINE_V (le même que dans moteur_gfx.v)
+    reg          lv;                   // la commande en cours est LINE_V (0 : TRI)
+    reg          lvp;                  // LINE_V : la ligne 2 (i1 → i2) reste à faire (i2 ≠ i1 ; toujours 0 pour TRI)
+    wire         chk_fin = lv ? (ck == 2'd2) : (ck == 2'd3);            // S_CHK : dernier drapeau dans rdq (2 sommets ou 3)
 
     // ---- mémoire du cache : 1 024 × 18, une écriture, une lecture synchrone ----
     reg  [17:0]  cache [0:1023];
@@ -199,8 +215,8 @@ module im1gfx_geo (
         // La lecture tourne TOUJOURS (pas de « clock enable » sur le BSRAM) ; pour retenir un mot quand la sortie bloque
         // (adv = 0), on relit la MÊME adresse que le cycle précédent (ra_q) : rdq ne change pas.
         ra = 10'd0;
-        if (st == S_CHK)
-            ra = (ck == 2'd3) ? {ti0, 2'd0} : {ti_ck, 2'd3};
+        if (st == S_CHK)                                   // drapeaux (mot 3), puis 1er mot du 1er sommet (LINE_V : 2 sommets)
+            ra = chk_fin ? {ti0, 2'd0} : {ti_ck, 2'd3};
         else if (st == S_EMIT)
             ra = adv ? {ti_ik, ik[1:0]} : ra_q;
     end
@@ -235,7 +251,8 @@ module im1gfx_geo (
                         8'h11: st <= S_MAT;
                         8'h12: st <= S_VIEW;
                         8'h13: begin st <= S_VTX; vn <= in_data[7:0]; end
-                        8'h14: begin st <= S_TRI1; ti0 <= in_data[7:0]; end
+                        8'h14: begin st <= S_TRI1; ti0 <= in_data[7:0]; lv <= 1'b0; end
+                        C_LINE_V: begin st <= S_TRI1; ti0 <= in_data[7:0]; lv <= 1'b1; end          // LINE_V (7.)
                         default: ;
                     endcase
                 end
@@ -260,7 +277,7 @@ module im1gfx_geo (
                 end
                 S_TRI1: if (in_acc) begin
                     ti1 <= in_data[15:8]; ti2 <= in_data[7:0];
-                    ck <= 2'd0; bad <= 1'b0; st <= S_CHK;
+                    ck <= 2'd0; bad <= 1'b0; lvp <= lv & (in_data[15:8] != in_data[7:0]); st <= S_CHK;
                 end
                 S_CALC: begin
                     case (ph)
@@ -316,13 +333,16 @@ module im1gfx_geo (
                         default: ph <= P_MUL;
                     endcase
                 end
-                S_CHK: begin                                          // drapeaux des 3 entrées (mot 3), puis rejet ou émission
+                S_CHK: begin                                          // drapeaux des 3 entrées (LINE_V : 2) (mot 3), puis rejet ou émission
                     ck <= ck + 2'd1;
                     if (ck == 2'd1)                          bad <= (rdq[17:16] != 2'b00);
-                    else if (ck == 2'd2)                     bad <= bad | (rdq[17:16] != 2'b00);
-                    else if (ck == 2'd3) begin
+                    else if (ck == 2'd2 && !lv)              bad <= bad | (rdq[17:16] != 2'b00);
+                    if (chk_fin) begin
                         if (bad | (rdq[17:16] != 2'b00)) begin
-                            rej_q <= 1'b1; st <= S_IDLE;
+                            rej_q <= 1'b1;
+                            if (lvp) begin                                                  // LINE_V : ligne 1 rejetée, reste la ligne 2
+                                ti0 <= ti1; ti1 <= ti2; lvp <= 1'b0; ck <= 2'd0;
+                            end else st <= S_IDLE;
                         end else begin
                             ov <= 1'b1; od <= 16'h1000; ik <= 4'd1; s1v <= 1'b1; st <= S_EMIT;   // 1re lecture déjà lancée (ra = {ti0, 0})
                         end
@@ -330,13 +350,18 @@ module im1gfx_geo (
                 end
                 S_EMIT: if (adv) begin
                     ov  <= s1v;
-                    od  <= rdq[15:0];
-                    if (ik != 4'd12) begin
-                        ik  <= ik + 4'd1;
+                    // LINE_V : mots 0 et 1 (xs, ys : ra_q[1] = 0) → pixel = décalage arithmétique de 4 ; mot 3 = couleur (sans drapeau)
+                    od  <= (lv & ~ra_q[1]) ? {{4{rdq[15]}}, rdq[15:4]} : rdq[15:0];
+                    if (ik != (lv ? 4'd6 : 4'd12)) begin                  // LINE_V : A0 A1 A3 B0 B1 (ik 0, 1, 3, 4, 5 : le mot 2 n'est pas lu)
+                        ik  <= ik + ((lv && ik == 4'd1) ? 4'd2 : 4'd1);
                         s1v <= 1'b1;
                     end else begin
                         s1v <= 1'b0;
-                        if (!s1v) st <= S_IDLE;
+                        if (!s1v) begin
+                            if (lvp) begin                                              // LINE_V : la ligne 2 (i1 → i2)
+                                ti0 <= ti1; ti1 <= ti2; lvp <= 1'b0; ck <= 2'd0; st <= S_CHK;
+                            end else st <= S_IDLE;
+                        end
                     end
                 end
                 default: st <= S_IDLE;

@@ -65,7 +65,7 @@ La carte CPU démarre aussi sans la carte graphique, avec son propre écran. La 
 | `outils/im1convert.py` | **Moteur de l'appli « IM-1 Convert »** : reste ouvert, reçoit des ordres JSON (analyser, aperçu, convertir, annuler) et appelle `mkimv.py`, `mkfilm.py`, `mkgif.py`, `mkgfximg.py` et `mkimx.py` ; protocole décrit en tête du fichier, test : `outils/test_im1convert.py` |
 | `outils/mkimv.py` | **Outil Mac : vidéo (.mp4…) → `.IMV`** (256 × 192, 1 bit ou **couleur par case de 8 × 8**, ou 256 × 144 en **16 couleurs par pixel** avec palette programmable et double tampon, son 15 750 Hz) avec ffmpeg ; `exemples/play.asm` = le lecteur, `exemples/PLAY.IMX` = déjà construit (voir « Vidéo et son ») |
 | `outils/mkfilm.py`, `exemples/film.asm` (+ `FILM.IMX`), `outils/test_film_emu.py` | **Film 320 × 180 en 65 536 couleurs** pour la carte graphique : `python3 outils/mkfilm.py video.mp4 FILM.IMV`, puis `run film.imx film.imv` ; format décrit en tête de `mkfilm.py` (24 à 30 images/s) ; test du lecteur dans l'émulateur. Ces `.IMV` ne se lisent pas avec `play.imx`, et inversement |
-| `outils/mkgif.py`, `outils/sdstream.asm`, `exemples/gif.asm` (+ `GIF.IMX`), `outils/test_gif_emu.py` | **GIF animé** (rapport 14) : `mkgif.py` convertit un GIF, ou un extrait de vidéo (`--debut`, `--duree`, `--fps`, 224 images au plus), en `.IMA` (256 × 144, 16 couleurs, palette, durées) ; `gif.asm` charge les images en SDRAM puis les boucle en double tampon ; `sdstream.asm` = lecture SD en flux copiée de `play.asm` ; test dans l'émulateur |
+| `outils/mkgif.py`, `outils/mkanim.py`, `outils/anim.asm`, `outils/sdstream.asm`, `exemples/gif.asm` (+ `GIF.IMX`), `outils/test_gif_emu.py` | **GIF animé** (rapport 14) : `mkgif.py` convertit un GIF, ou un extrait de vidéo (`--debut`, `--duree`, `--fps`, 224 images au plus), en `.IMA` (65 536 couleurs jusqu'à 1280 × 720 pour la carte graphique, ou 256 × 144 en 16 couleurs) ; `gif.asm` charge les images en SDRAM puis les boucle en double tampon ; `sdstream.asm` = lecture SD en flux copiée de `play.asm` ; test dans l'émulateur |
 | `outils/test_av_prog.py`, `outils/test_play_emu.py` | Registres vidéo/son (émulateur + programme pour le banc Verilog), lecteur vidéo en temps réel dans l'émulateur |
 | `outils/sd_fragment.asm` | Le code SD du moniteur (assembleur IM-1), inséré dans `monitor_uart.asm` par le générateur |
 | `outils/` | Scripts qui ont produit les moniteurs (`im1asm.py`, `gen_tables.py`, `mk_monitor_uart.py`) et la police (`mkfont.py`). Facultatifs. |
@@ -389,6 +389,8 @@ Test : `python3 outils/test_play_emu.py` (vidéo de synthèse, ≈ 1 min) ou `py
 
 ## GIF animé : `run gif.imx femme.ima` (rapport 14)
 
+**Avec la carte graphique : 65 536 couleurs, jusqu'à 1280 × 720.** C'est le choix par défaut de `mkgif.py` et de l'appli (`--definition auto` : la plus fine qui tient en mémoire entre `1280`, `640` et `320`). `--definition 16` donne l'ancien format, 256 × 144 en 16 couleurs, sans carte graphique : les durées de chargement et la taille citées plus bas parlent de lui. Le même `GIF.IMX` lit les deux, mais il faut recopier le nouveau sur la carte SD. Format : `outils/mkanim.py`, lecteur : `outils/anim.asm`, test : `python3 outils/test_anim_emu.py`. **Essayé sur la vraie IM-1 le 26 décembre 2026 : `FEMME.IMA` en 1280 × 720 marche** ; 640 × 360 et 320 × 180 : émulateur seulement.
+
 Le détail (format `.IMA`, fonctionnement du lecteur, tests, étape suivante) est dans `rapports/14_gif.md`.
 
 **Sur le Mac** :
@@ -398,7 +400,7 @@ python3 outils/mkgif.py ~/Downloads/FemmeSoule_Standby_C07.gif FEMME.IMA --aperc
 python3 outils/mkgif.py film.mp4 FILM.IMA --cadrage entier --fond 0,0,0 --debut 12 --duree 5 --fps 15   # extrait de vidéo, sans son
 ```
 
-Options : `--cadrage zoom|entier`, `--marge`, `--reduction`, `--fond R,V,B` ; pour une vidéo : `--debut`, `--duree`, `--fps` (1 à 30). Une animation a 224 images au plus (14,9 s à 15 images/s). Copie `FEMME.IMA` et `exemples/GIF.IMX` sur la carte FAT32.
+Options : `--cadrage zoom|entier`, `--definition`, `--marge`, `--reduction`, `--fond R,V,B` ; pour une vidéo : `--debut`, `--duree`, `--fps` (1 à 30). Une animation a 224 images au plus (14,9 s à 15 images/s). Copie `FEMME.IMA` et `exemples/GIF.IMX` sur la carte FAT32.
 
 **Sur l'IM-1** : `run gif.imx femme.ima`. Les 24 images sont chargées une fois en SDRAM (≈ 0,8 s) puis jouées en boucle, durées du GIF respectées (60 balayages = 1 s par tour). Une touche arrête ; le bilan indique le nombre de tours et d'images en retard (doit être 0). Aucune resynthèse nécessaire. Test : `python3 outils/test_gif_emu.py`. **Pas encore essayé sur la carte.** **Commande `gif nom.ima`** : équivaut à `run gif.imx nom.ima` (relais dans la ROM d'extension `0x9000` ; `GIF.IMX` reste sur la carte). Il faut resynthétiser dans Gowin (les `.hex` ont changé, pas le Verilog). **Ne pas mettre le lecteur dans la ROM** : au-delà de 2 048 mots, la ROM passe de 4 à 8 BSRAM et le placement échoue (rapport 14 §5). `GIF_CMD=1 python3 outils/test_gif_emu.py` teste la commande dans l'émulateur.
 

@@ -26,6 +26,57 @@ printf '%-21s ' test_sdram_prog_emu
 out=$(python3 outils/test_sdram_prog_emu.py 2>&1 | tail -1); echo "$out"   # sdram_test.asm : OK sur SDRAM juste, ECHEC sur 4 pannes (bit colle, banque repliee, mot 0x1FFF, registres 10 bits)
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 run tb_cpu_ref    tb_cpu_ref.v
+# Nouveau cœur (Irchystem, rapport 03) : tb_cpu_rapide.v + tb_cpu_rapide_gen.vh. Cœur seul, ISA v1.2 comprise :
+for tbm in dir alea attente iready mixte isa12 alea12 attente12 mixte12; do
+    printf '%-21s ' "tb_cpu_rapide_$tbm"
+    if ! iverilog -g2005 -DIM1_SIM -s "tb_cpu_rapide_$tbm" -o "build/tb_cpu_rapide_$tbm" tb_cpu_rapide.v im1_ref.v 2> "build/tb_cpu_rapide_$tbm.log"; then
+        echo "ECHEC de compilation (voir build/tb_cpu_rapide_$tbm.log)"; status=1; continue
+    fi
+    out=$(vvp -n "build/tb_cpu_rapide_$tbm" | tee -a "build/tb_cpu_rapide_$tbm.log" | grep -E '^(OK|ECHEC)' | tail -1); echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+done
+# Nouveau cœur dans im1r_core avec la puce SDRAM : deux écritures de suite, code et données en SDRAM, cache de données
+for tbm in sw2 sw2_es sdram_hit sdram_conf sdram_noconf sdram_bank sdram_ecr sdram_refresh sdram_alea1 sdram_alea2 sdram_alea3 dcache_hit dcache_hit_x dcache_coh dcache_coh_x dcache_bank dcache_code dcache_code_x dcache_alea1 dcache_alea2 dcache_alea_x; do
+    printf '%-21s ' "tb_cpu_rapide_$tbm"
+    if ! iverilog -g2005 -DIM1_SIM -s "tb_cpu_rapide_$tbm" -o "build/tb_cpu_rapide_$tbm" tb_cpu_rapide.v im1_ref.v sdram/sdram_model.v es/es_ref.v es/usb_host_es.v es/audio_es.v 2> "build/tb_cpu_rapide_$tbm.log"; then
+        echo "ECHEC de compilation (voir build/tb_cpu_rapide_$tbm.log)"; status=1; continue
+    fi
+    out=$(vvp -n "build/tb_cpu_rapide_$tbm" | tee -a "build/tb_cpu_rapide_$tbm.log" | grep -E '^(OK|ECHEC)' | tail -1); echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+done
+# Les mêmes bancs sur l'ANCIEN cœur : durées d'avant, codes de l'ISA v1.2 = HALT, deux écritures de suite
+for tbm in dir alea attente isa12 alea12 attente12 sw2 sw2_es; do
+    printf '%-21s ' "tb_cpu_rapide_${tbm}_old"
+    case $tbm in sw2*) d=-DSYS_ANCIEN; f="sdram/sdram_model.v es/es_ref.v es/usb_host_es.v es/audio_es.v" ;; *) d=-DCPU_OLD; f="" ;; esac
+    if ! iverilog -g2005 -DIM1_SIM $d -s "tb_cpu_rapide_$tbm" -o "build/tb_cpu_rapide_${tbm}_old" tb_cpu_rapide.v im1_ref.v $f 2> "build/tb_cpu_rapide_${tbm}_old.log"; then
+        echo "ECHEC de compilation (voir build/tb_cpu_rapide_${tbm}_old.log)"; status=1; continue
+    fi
+    out=$(vvp -n "build/tb_cpu_rapide_${tbm}_old" | tee -a "build/tb_cpu_rapide_${tbm}_old.log" | grep -E '^(OK|ECHEC)' | tail -1); echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+done
+# Nouveau cœur + cache de données, vidéo 4 bits en service (CPU_VIDEO = 1) : écritures en SDRAM en file pendant la lecture d'une ligne
+# vidéo, relues tout de suite puis à la fin, puce relue par le banc (exemples/dcache_sim.asm ; _x = réglage de lecture de la carte)
+python3 outils/im1asm.py exemples/dcache_sim.asm build/dcache_prog.hex > /dev/null
+for tbm in tb_dc_video tb_dc_video_x; do
+    printf '%-21s ' "$tbm"
+    if ! iverilog -g2005 -DIM1_SIM -s "$tbm" -o "build/$tbm" tb_dc_video.v sdram/sdram_model.v im1_ref.v 2> "build/$tbm.log"; then
+        echo "ECHEC de compilation (voir build/$tbm.log)"; status=1; continue
+    fi
+    out=$(vvp -n "build/$tbm" | tee -a "build/$tbm.log" | grep -E '^(OK|ECHEC)' | tail -1); echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+done
+# Nouveau cœur, écritures des BSRAM (Irchystem, correctif 3 du 22/12/2026, « as suivre.s » faux sur la carte) : boucle de
+# tassement de cherche() d'AS mot pour mot, pile en rangée haute puis basse ; chaque écriture à adresse et donnée tenues depuis
+# le front d'avant, jamais deux de suite ; LW juste derrière SW ; code qui se modifie (exemples/tassement_sim.asm ; _v0 = vid0)
+python3 outils/im1asm.py exemples/tassement_sim.asm build/tassement_prog.hex > /dev/null
+for tbm in tb_tassement tb_tassement_v0; do
+    printf '%-21s ' "$tbm"
+    if ! iverilog -g2005 -DIM1_SIM -s "$tbm" -o "build/$tbm" tb_tassement.v sdram/sdram_model.v im1_ref.v 2> "build/$tbm.log"; then
+        echo "ECHEC de compilation (voir build/$tbm.log)"; status=1; continue
+    fi
+    out=$(vvp -n "build/$tbm" | tee -a "build/$tbm.log" | grep -E '^(OK|ECHEC)' | tail -1); echo "$out"
+    case "$out" in OK*) ;; *) status=1 ;; esac
+done
 run tb_gfx_ref    tb_av_ref.v          # mode graphique 256x192 : image decodee pixel par pixel, VID_FRAME (rapport 09)
 run tb_gfx_fb4_ref tb_av_ref.v         # image 4 bits par pixel 256x144 lue en SDRAM (recuperateur de lignes, controleur factice occupe 25 %), 3 images, bascule FB_SHOW (rapport 12)
 run tb_gfx_attr_ref tb_av_ref.v        # mode graphique avec couleur par case 8x8 : image decodee pixel par pixel (rapport 11)
@@ -105,6 +156,15 @@ out=$(python3 outils/test_souris_asm_emu.py 2>&1 | tail -1); echo "$out"   # sou
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_fenetre_emu
 out=$(python3 outils/test_fenetre_emu.py 2>&1 | tail -1); echo "$out"   # fenetre du Mac : touches, conversion Swift, souris.asm par script (demande swiftc)
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+printf '%-21s ' test_gfx_ligne_v_emu
+out=$(python3 outils/test_gfx_ligne_v_emu.py 2>&1 | tail -1); echo "$out"   # LINE_V (0x17, rapport 04 d'Irchystem) : modele, carte, GFX_STAT[11], mutants (environ 1 min)
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+printf '%-21s ' test_gfx_fil_emu
+out=$(python3 outils/test_gfx_fil_emu.py 2>&1 | tail -1); echo "$out"   # gfx_fil.asm : cube et grille en fil de fer, ecran = image reconstruite independamment
+case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
+printf '%-21s ' test_rapide_emu
+out=$(python3 outils/test_rapide_emu.py 2>&1 | tail -1); echo "$out"   # coeur d'emulateur en C contre im1emu.py : ~1700 programmes aleatoires, moniteur, cube, gfx_2d, souris (5 a 25 min)
 case "$out" in "ECHECS : 0") ;; *) status=1 ;; esac
 printf '%-21s ' test_board_programs
 out=$(python3 outils/test_board_programs_emu.py 2>&1 | tail -1); echo "$out"   # programmes de test pour la carte : muldiv.asm (et panne detectee), couleurs.asm, clavier.asm
@@ -201,7 +261,7 @@ done
 # Irchystem etape 1 (rapport 01) : souris USB et etat des touches de la carte E/S (SOU_ETAT 0xF003, SOU_X/Y, TOUCHES 0xF008..0xF00F, bit [5] de USB_PORTS).
 # souris_sim.asm recopie les registres en RAM ; faux appareils ecrits a part (tb_souris.v : souris_dev + fake_keyboard de tb_system_ref.v). Durees simulees de 1 a 45 ms, 10 a 100 s chacun.
 python3 outils/im1asm.py exemples/souris_sim.asm build/souris_prog.hex > /dev/null
-for tbm in tb_souris_ls1 tb_souris_fs1 tb_souris_ls2 tb_souris_fs2 tb_souris_cfg2 tb_souris_cfg2ls tb_souris_stall tb_souris_stall2 tb_souris_hid0 tb_souris_depl tb_souris_depl_ls tb_souris_bout tb_souris_dup tb_souris_dup_fs tb_souris_mixa tb_souris_mixb tb_souris_mixc tb_souris_mixd tb_souris_2sou tb_souris_plug tb_souris_touches tb_souris_touches_fs tb_souris_reset tb_souris_absent tb_souris_modele tb_souris_modele_kbd tb_souris_modele_kbdfs; do
+for tbm in tb_souris_ls1 tb_souris_fs1 tb_souris_ls2 tb_souris_fs2 tb_souris_cfg2 tb_souris_cfg2ls tb_souris_stall tb_souris_stall2 tb_souris_hid0 tb_souris_depl tb_souris_depl_ls tb_souris_bout tb_souris_dup tb_souris_dup_fs tb_souris_mol tb_souris_mol_ls tb_souris_mixa tb_souris_mixb tb_souris_mixc tb_souris_mixd tb_souris_2sou tb_souris_plug tb_souris_touches tb_souris_touches_fs tb_souris_reset tb_souris_absent tb_souris_modele tb_souris_modele_kbd tb_souris_modele_kbdfs; do
     printf '%-21s ' "$tbm"
     if ! iverilog -g2005 -DIM1_SIM -s "$tbm" -o "build/$tbm" tb_souris.v tb_system_ref.v es/es_ref.v es/usb_host_es.v es/audio_es.v im1_ref.v 2> "build/$tbm.log"; then
         echo "ECHEC de compilation (voir build/$tbm.log)"; status=1; continue

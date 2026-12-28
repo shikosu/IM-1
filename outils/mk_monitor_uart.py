@@ -293,6 +293,25 @@ m_ni:   LLI  R2, 0x49           ; 'I'
 err:    LI   R1, msg_err""")
 # (aide : remplacée plus bas par une version compacte, voir pack_strings)
 
+# démarrage automatique (contrat 06 d'Irchystem §7) : après le message d'accueil, init saute dans l'extension (x_boot de
+# outils/monitor_ext.asm, adresse fixe EXT_BOOT) ; x_boot écrit l'invite, attend 1 s puis lance IRCHYS.IMX, ou revient dans
+# main à m_rl (lecture de la ligne, l'invite déjà écrite). Place : msg_ok et msg_colon passent en chaînes compactées.
+sub('''        LI   R1, msg_banner
+        CALL puts
+
+main:''', '''        LI   R1, msg_banner
+        CALL puts
+.equ EXT_BOOT, 0x97FD           ; extension : démarrage automatique (contrat 06 d'Irchystem §7)
+        LI   R5, EXT_BOOT       ; écrit l'invite, attend 1 s (une touche ou un octet UART : on reste ici) puis RUN IRCHYS.IMX ;
+        JALR R0, R5, 0          ; revient à m_rl si le moniteur garde la main
+
+main:''')
+sub('''        CALL readline
+        LI   R4, BUF
+m_sp:''', '''m_rl:   CALL readline
+        LI   R4, BUF
+m_sp:''')
+
 sub('msg_banner: .string "IM-1 Moniteur v0.1 - référence\\r"',
     'msg_banner: .string "IM-1 Moniteur v0.2 FAT32\\r"')
 
@@ -307,7 +326,7 @@ HELP = ("R a        lire un mot\\rW a v      écrire un mot\\rD a        64 mots
         "RM nom      supprimer\\rRUN nom [x] lancer un .IMX\\r"
         "LS /usb     clé USB\\rCP /usb/a [/sd/b] copier\\rCP /sd/a [/usb/b] copier\\r")
 src = re.sub(r'^msg_help:.*$', lambda m: 'msg_help:   .string "' + HELP + '"', src, flags=re.M)
-PACK = {'msg_help', 'msg_banner', 'msg_sderr', 'msg_dir'} | {f'fs_m{i}' for i in range(1, 9)}
+PACK = {'msg_help', 'msg_banner', 'msg_sderr', 'msg_dir', 'msg_ok', 'msg_colon'} | {f'fs_m{i}' for i in range(1, 9)}
 def pack_line(m):
     if m.group(1) not in PACK:
         return m.group(0)

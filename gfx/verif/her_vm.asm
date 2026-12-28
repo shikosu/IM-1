@@ -30,15 +30,19 @@ start:  LI   R5, 0x0F40           ; cellules de synchro et de resultats
         LI   R6, SCRIPT2
 go:     INC  R1
         SW   R1, 2(R5)
-        ; attendre GFX_STAT[8] (3000 essais au plus)
+        ; attendre GFX_STAT[8], 5 ms au plus (TIMER_MS : meme duree sur les deux coeurs ; l'ancien coeur faisait 3000 essais = 3,5 ms)
         LI   R7, 0xF0A1
-        LI   R4, 3000
+        LI   R4, 0xF020
+        LW   R4, 0(R4)            ; R4 = TIMER_MS au depart
         LI   R3, 0x0100
 w_st:   LW   R1, 0(R7)
         AND  R1, R1, R3
         BNE  next
-        DEC  R4
-        BNE  w_st
+        LI   R1, 0xF020
+        LW   R1, 0(R1)
+        SUB  R1, R1, R4           ; ms ecoulees
+        ADDI R1, R1, -5
+        BLT  w_st
 
 next:   LW   R1, 0(R6)            ; op
         LW   R2, 1(R6)            ; a
@@ -101,7 +105,7 @@ o_stat: LI   R7, 0xF0A1
         SW   R2, 0(R3)            ; FB_SHOW = a
         LW   R1, 0(R7)            ; GFX_STAT juste apres
         SW   R1, -30(R5)          ; 0x0F22
-        LI   R4, 25536            ; 40 000 essais au plus (une image de 480p = 25 000 essais)
+        MOV  R4, R0               ; 65 536 essais au plus (>= 1,2 M cycles sur les deux coeurs : 2,9 images de 480p au moins)
         LI   R3, 0x0080
 p_lp:   LW   R1, 0(R7)
         AND  R1, R1, R3

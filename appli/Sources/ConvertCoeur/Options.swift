@@ -100,6 +100,16 @@ extension Genre {
         ]),
     ]
 
+    private static let definition = OptionAvancee(
+        nom: "definition", titre: "Définition",
+        aide: "Automatique : la plus fine qui tient en mémoire. 65 536 couleurs, il faut la carte graphique. « 16 couleurs » : 256 × 144, sans elle.",
+        controle: .choix([("auto", "Automatique"), ("1280", "1280 × 720"), ("640", "640 × 360"),
+                          ("320", "320 × 180"), ("16", "16 couleurs")]))
+    private static let taille = OptionAvancee(
+        nom: "reduction", titre: "Mise à la taille",
+        aide: "Boîte : le plus régulier. Lanczos : plus net, avec parfois un liseré. Bilinéaire : plus doux. Pixels nets : pour agrandir du pixel art.",
+        controle: .choix([("boite", "Boîte"), ("lanczos", "Lanczos"), ("bilineaire", "Bilinéaire"), ("pixels", "Pixels nets")]))
+
     private static let groupesGif = [
         GroupeOptions(titre: "Cadrage", options: [
             OptionAvancee(nom: "cadrage", titre: "Cadrage", aide: "Zoom : une fenêtre fixe autour de ce qui bouge.",
@@ -108,8 +118,8 @@ extension Genre {
                           controle: .curseur(0...1, pas: 0.01), visible: si("cadrage", .texte("zoom"))),
         ]),
         GroupeOptions(titre: "Rendu", options: [
-            OptionAvancee(nom: "reduction", titre: "Réduction", aide: "Boîte : le plus régulier. Lanczos : plus net, avec parfois un liseré. Bilinéaire : plus doux.",
-                          controle: .choix([("boite", "Boîte"), ("lanczos", "Lanczos"), ("bilineaire", "Bilinéaire")])),
+            definition,
+            taille,
             OptionAvancee(nom: "fond", titre: "Couleur du fond", aide: "Remplit les zones transparentes et le tour de l'écran.",
                           controle: .couleur(auto: "Celle des bords du GIF")),
         ]),
@@ -119,7 +129,7 @@ extension Genre {
         GroupeOptions(titre: "Extrait à convertir", options: [
             OptionAvancee(nom: "debut", titre: "Début", aide: "Ce qui est avant n'est pas converti.",
                           controle: .instant(zero: "au début", ici: "Commencer ici")),
-            OptionAvancee(nom: "duree", titre: "Durée", aide: "Toute l'animation tient en mémoire : 224 images au plus, soit 14,9 s à 15 images par seconde.",
+            OptionAvancee(nom: "duree", titre: "Durée", aide: "Toute l'animation tient en mémoire : plus elle est courte, plus elle peut être fine. 224 images au plus, soit 14,9 s à 15 images par seconde.",
                           controle: .instant(zero: "jusqu'à la fin", ici: "Finir ici")),
             OptionAvancee(nom: "fps", titre: "Images par seconde", aide: "Plus : un mouvement plus fluide, mais une animation plus courte (7,4 s au plus à 30).",
                           controle: .entier(1...30)),
@@ -131,9 +141,9 @@ extension Genre {
                           controle: .curseur(0...1, pas: 0.01), visible: si("cadrage", .texte("zoom"))),
         ]),
         GroupeOptions(titre: "Rendu", options: [
-            OptionAvancee(nom: "reduction", titre: "Réduction", aide: "Boîte : le plus régulier. Lanczos : plus net, avec parfois un liseré. Bilinéaire : plus doux.",
-                          controle: .choix([("boite", "Boîte"), ("lanczos", "Lanczos"), ("bilineaire", "Bilinéaire")])),
-            OptionAvancee(nom: "fond", titre: "Couleur du fond", aide: "Remplit les bandes et le tour de l'écran. C'est aussi l'une des 16 couleurs.",
+            definition,
+            taille,
+            OptionAvancee(nom: "fond", titre: "Couleur du fond", aide: "Remplit les bandes. En 16 couleurs, c'est aussi l'une d'elles et le tour de l'écran.",
                           controle: .couleur(auto: "Celle des bords de la vidéo")),
         ]),
     ]

@@ -82,7 +82,7 @@ def expected_words(ima):
     return [mkgif.pack_frame(ima['frames'][k]).tolist() for k in range(ima['n'])]
 
 
-def run_gif(card, cmd, ima=None, stop_after=None, max_seconds=None):
+def run_gif(card, cmd, ima=None, stop_after=None, max_seconds=None, banque=GB):
     """Lance « cmd » au moniteur et suit GIF.IMX. stop_after : nombre d'images montrées après lequel on appuie sur une touche."""
     sess = im1emu.Session('monitor_uart.hex', card)
     cpu = sess.cpu
@@ -119,7 +119,7 @@ def run_gif(card, cmd, ima=None, stop_after=None, max_seconds=None):
             if ima:                                                    # 1. les images sont dans la SDRAM, mot pour mot
                 ok = True
                 for k in range(ima['n']):
-                    base = (GB + 2 * k) << 13
+                    base = (banque + 2 * k) << 13
                     if cpu.sdram_dump(base, 9216) != exp[k]:
                         ok = False
                         break
@@ -235,6 +235,13 @@ def main():
     check('erreur: pas un .IMA -> erreur 2006', 'erreur 2006' in r['out'] and r['cpu'].gfx_mode == 0 and r['cpu'].bank == [0, 1] and r['cpu'].sd_cs == 0, repr(r['out'][-80:]))
     r = run_gif(card, CMD + ' court.ima')
     check('erreur: fichier plus court que l\'en-tête -> erreur 2008', 'erreur 2008' in r['out'] and r['cpu'].gfx_mode == 0 and not r['shows'], repr(r['out'][-80:]))
+
+    print("== 1re banque donnée après le nom (Irchystem, son rapport 09)")
+    r = run_gif(card_with({'GIF.IMX': IMX, 'FEMME.IMA': data}, 'build/gif_b.img'), CMD + ' femme.ima 456', ima, stop_after=26, banque=456)
+    check_run('banque 456', r, ima, 26)                               # 456 + 48 = 504 : la dernière place possible
+    check('banque 456: rien d\'écrit dans les banques 32 à 79', not any(any(r['cpu'].sdram_dump(b << 13, 8192)) for b in range(32, 80)))
+    r = run_gif(card, CMD + ' femme.ima 457')
+    check('banque 457: une banque de trop -> erreur 200A et message, rien de montré', 'erreur 200A : trop d\'images' in r['out'] and not r['shows'] and r['cpu'].bank == [0, 1], repr(r['out'][-100:]))
 
     print('== cas limites : 1 image, 2 images, durées irrégulières (GIFs de synthèse)')
     for n, durs in ((1, [100]), (2, [40, 50]), (3, [40, 60, 30])):
