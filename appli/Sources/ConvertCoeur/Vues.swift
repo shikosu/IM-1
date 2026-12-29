@@ -157,7 +157,7 @@ struct Fiche: View {
             }
             if !a.genre.profils.isEmpty {
                 GridRow {
-                    Text(a.genre == .image ? "Rendu" : a.genre == .video ? "Couleurs" : "Cadrage").foregroundStyle(.secondary)
+                    Text(a.genre == .image ? "Rendu" : a.genre == .video ? "Format" : "Cadrage").foregroundStyle(.secondary)
                     Picker("Rendu", selection: $modele.profil) {
                         ForEach(a.genre.profils) { Text($0.nom).tag(Optional($0)) }
                     }
@@ -548,8 +548,10 @@ struct CarteResultat: View {
     /// « PLAY.IMX » pour « run play.imx film.imv » : le lecteur qui doit aussi être sur la carte SD.
     private var lecteur: String? {
         let m = resultat.commande.split(separator: " ")
-        return m.count == 3 ? m[1].uppercased() : nil
+        return m.count == 3 && m[0] == "run" ? m[1].uppercased() : nil
     }
+    /// « video film.imv & » : une commande d'Irchystem, dont le lecteur VIDEO.IRX fait partie.
+    private var pourIrchystem: Bool { resultat.commande.hasPrefix("video ") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -575,6 +577,10 @@ struct CarteResultat: View {
             }
             .padding(10)
             .background(.quinary, in: RoundedRectangle(cornerRadius: 6))
+            if pourIrchystem {
+                Text("Il faut une version d'Irchystem dont le lecteur VIDEO.IRX lit le 640 × 360. Tu peux aussi l'ouvrir dans « Médias ».")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(14)
         .background(.quinary, in: RoundedRectangle(cornerRadius: 10))

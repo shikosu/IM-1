@@ -64,9 +64,21 @@ final class ConvertTests {
         await m.attendre()
         let r = try resultat()
         #expect(m.resume.hasSuffix("sans son"))
-        #expect(r.commande == "run film.imx etealame.imv" && contenu() == ["ETEALAME.IMV"])
-        #expect(try Data(contentsOf: r.fichier).prefix(4) == Data("IMV2".utf8))
-        m.changer("fps", .nombre(30))
+        #expect(r.commande == "video etealame.imv &" && contenu() == ["ETEALAME.IMV"] && r.details.contains("48 images"))
+        #expect(try Data(contentsOf: r.fichier).prefix(4) == Data("IMV3".utf8))
+        let carte = Carte(url: tmp.appending(path: "carte"), nom: "IM1")            // le lecteur fait partie d'Irchystem : le film seul
+        try FileManager.default.createDirectory(at: carte.url, withIntermediateDirectories: true)
+        m.copier(vers: carte)
+        await m.attendre()
+        #expect(m.copie == .fait("Copié sur IM1"))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: carte.url.path) == ["ETEALAME.IMV"])
+        m.profil = Genre.video.profils[1]                               // 320 × 180
+        m.nom = "PETIT"
+        m.convertir()
+        await m.attendre()
+        let petit = try resultat()
+        #expect(petit.commande == "run film.imx petit.imv" && petit.details.contains("60 images") && m.resume.hasPrefix("320 × 180, 65 536 couleurs"))
+        #expect(try Data(contentsOf: petit.fichier).prefix(4) == Data("IMV2".utf8))
         m.profil = Genre.video.profils.last                             // l'ancien format, sans carte graphique
         m.nom = "SEIZE"
         m.convertir()
@@ -76,10 +88,24 @@ final class ConvertTests {
         #expect(try Data(contentsOf: ancien.fichier).prefix(4) == Data("IMV1".utf8))
         m.changer("fps", .nombre(10))
         m.profil = Genre.video.profils.first                            // 10 images par seconde : pas possible en 65 536 couleurs
-        #expect(m.option("fps") == .nombre(30) && m.resume.hasPrefix("320 × 180, 65 536 couleurs"))
+        #expect(m.option("fps") == .nombre(0) && m.resume.hasPrefix("640 × 360, 65 536 couleurs, 24 images/s"))
         m.changer("fps", .nombre(10))
         await m.attendreApercu()
         #expect(m.apercu.erreur?.contains("24 à 30") == true)
+    }
+
+    /// 25 images par seconde pour une vidéo à 25 ; un réglage à la main passe avant.
+    @Test func cadenceAutomatique() async throws {
+        m.ouvrir(try ffmpeg("v25.mp4", "-f", "lavfi", "-i", "testsrc2=size=480x360:rate=25", "-t", "2", "-pix_fmt", "yuv420p"))
+        await m.attendre()
+        #expect(m.resume.contains("25 images/s") && m.nombreChangees == 0)
+        m.convertir()
+        await m.attendre()
+        #expect(try resultat().details.contains("50 images"))
+        m.changer("fps", .nombre(30))
+        #expect(m.resume.contains("30 images/s") && m.nombreChangees == 1)
+        m.changer("fps", .nombre(0))
+        #expect(m.resume.contains("25 images/s") && m.nombreChangees == 0)
     }
 
     @Test func gifImageProgramme() async throws {
@@ -105,7 +131,7 @@ final class ConvertTests {
         await m.attendreApercu()
         let a = m.apercu
         #expect(a.erreur == nil && !a.enCours && a.attente == nil && a.info == "2 s")
-        #expect(a.original?.size == NSSize(width: 640, height: 360) && a.rendu?.size == NSSize(width: 320, height: 180))
+        #expect(a.original?.size == NSSize(width: 640, height: 360) && a.rendu?.size == NSSize(width: 640, height: 360))
         for k in 0...50 { m.temps = Double(k) / 10 }                    // curseur déplacé d'un coup
         await m.attendreApercu()
         #expect(m.apercu.info == "5 s")
@@ -242,7 +268,7 @@ final class ConvertTests {
         await m.attendre()
         await m.attendreApercu()
         let normal = m.apercu.rendu?.tiffRepresentation
-        #expect(m.nombreChangees == 0 && m.resume == "320 × 180, 65 536 couleurs, pour la carte graphique, avec le son")
+        #expect(m.nombreChangees == 0 && m.resume == "640 × 360, 65 536 couleurs, 24 images/s, pour une fenêtre d'Irchystem, avec le son")
         func noms() -> Set<String> { Set(m.groupesVisibles.flatMap { $0.options.map(\.nom) }) }
         #expect(noms().isSuperset(of: ["fps", "saturation"]) && !noms().contains("budget"))
         m.changer("mode", .texte("pixel"))
@@ -272,7 +298,7 @@ final class ConvertTests {
         #expect(m.etat == .pret)                                        // le résultat ne correspond plus
         m.retablir()
         await m.attendreApercu()
-        #expect(m.nombreChangees == 0 && m.apercu.rendu?.size == NSSize(width: 320, height: 180))
+        #expect(m.nombreChangees == 0 && m.apercu.rendu?.size == NSSize(width: 640, height: 360))
         m.temps = 2
         await m.attendreApercu()
         #expect(normal != nil && m.apercu.rendu?.tiffRepresentation == normal)              // retour exact au rendu d'origine
@@ -582,6 +608,11 @@ final class ConvertTests {
         try photo("5_conversion")
         m.annuler()
         await m.attendre()
+        m.changer("duree", .nombre(1))
+        m.convertir()
+        await m.attendre()
+        try photo("5c_video_finie")
+        m.changer("duree", .nombre(0))
         m.lireExtrait()
         for _ in 0..<2000 { if case .calcul(_, .some) = m.extrait { break }; try await Task.sleep(for: .milliseconds(3)) }
         try photo("5b_extrait")

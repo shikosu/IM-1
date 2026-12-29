@@ -46,6 +46,7 @@ struct Reponse: Decodable, Sendable {
     var code, message: String?                              // erreur
     var etape: String?, fait, total: Int?                   // progression
     var genre, nom: String?                                 // analyse
+    var cadence: Int?                                       // images par seconde « automatiques » en 640 × 360
     var largeur, hauteur, images: Int?
     var duree, fps, temps: Double?
     var son: Bool?

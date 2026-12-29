@@ -32,7 +32,8 @@ public enum Genre: String, Sendable {
     var profils: [Profil] {
         switch self {
         case .asm: []
-        case .video: [Profil(nom: "65 536 couleurs", options: ["mode": .texte("film")]),
+        case .video: [Profil(nom: "640 × 360", options: ["mode": .texte("film3")]),
+                      Profil(nom: "320 × 180", options: ["mode": .texte("film")]),
                       Profil(nom: "16 couleurs", options: ["mode": .texte("pixel")])]
         case .gif: [Profil(nom: "Zoom sur le dessin", options: ["cadrage": .texte("zoom")]),
                     Profil(nom: "Image entière", options: ["cadrage": .texte("entier")])]
@@ -55,6 +56,7 @@ public struct Analyse: Equatable, Sendable {
     let details: String
     let son: Bool
     let duree: Double                                       // 0 : rien à parcourir (image, programme, GIF d'une image)
+    var cadence = 24                                        // vidéo en 640 × 360 : images par seconde quand le réglage est automatique
 }
 
 public struct Resultat: Equatable, Sendable {
@@ -175,7 +177,7 @@ public final class Modele {
                 origines = [g: r.options ?? [:], .anim: r.anim ?? [:]]
                 (origine, changees) = (r.options ?? [:], memoire[g] ?? [:])
                 analyse = Analyse(genre: g, details: Self.decrire(r, g), son: r.son ?? false,
-                                  duree: g == .gif && r.images == 1 ? 0 : r.duree ?? 0)
+                                  duree: g == .gif && r.images == 1 ? 0 : r.duree ?? 0, cadence: r.cadence ?? 24)
                 nom = (r.nom as NSString?)?.deletingPathExtension ?? ""
                 etat = .pret
                 temps = g == .video ? (r.duree ?? 0) / 3 : 0         // le début d'une vidéo est souvent noir
@@ -348,7 +350,7 @@ public final class Modele {
     func changer(_ nom: String, _ v: Valeur) {
         guard let o = origine[nom], v != option(nom) else { return }
         changees[nom] = v == o ? nil : v
-        if nom == "mode", v == .texte("film"), let f = changees["fps"]?.nombre, !(24...30).contains(f) {
+        if nom == "mode", [.texte("film3"), .texte("film")].contains(v), let f = changees["fps"]?.nombre, !(24...30).contains(f) {
             changees["fps"] = nil                           // cadence permise en 16 couleurs seulement
         }
         if let g = analyse?.genre {                         // le début et la durée ne valent que pour ce fichier
@@ -419,7 +421,9 @@ public final class Modele {
         guard let analyse else { return "" }
         switch analyse.genre {
         case .video:
+            let choisie = Int(option("fps")?.nombre ?? 0), cadence = choisie > 0 ? choisie : analyse.cadence
             let image = switch option("mode")?.texte {
+            case "film3": "640 × 360, 65 536 couleurs, \(cadence) images/s, pour une fenêtre d'Irchystem"
             case "film": "320 × 180, 65 536 couleurs, pour la carte graphique"
             case "case": "256 × 192, 16 couleurs, 2 par case de 8 × 8"
             case "nb": "256 × 192, 2 couleurs"
